@@ -6,6 +6,13 @@ posture's technique, benefits, chakra connections, and muscle-group work.
 
 ## Features
 
+- **Library practice** — all 56 additional postures can be practiced individually
+  or arranged into a saved sequence at `/practice/library`. Spoken instructions,
+  synchronized live figures, adjustable holds, both sides and crossings,
+  self-paced or automatic steps, and session history. Export/import your
+  sequences as JSON. Device speech works where a suitable voice is available;
+  written guidance remains available without speech or WebGL. See
+  [the practice guide](docs/library-practice.md).
 - **Sequence** — the full class (about 87 minutes at 60 BPM, plus a
   two-minute closing rest) as a visual timeline: opening breath, standing
   series, floor series, closing breath, with a class clock.

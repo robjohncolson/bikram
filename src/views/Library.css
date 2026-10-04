@@ -85,7 +85,7 @@
   gap: 4px;
   align-content: start;
   justify-items: start;
-  height: 100%;
+  min-height: 130px;
   padding: 16px 18px;
   transition: border-color 0.18s ease, transform 0.18s ease;
 }
@@ -110,3 +110,4 @@
 .lib-card-grade {
   margin-top: 8px;
 }
+.lib-practice-link { display: block; padding: 10px 14px; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }

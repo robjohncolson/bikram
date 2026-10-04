@@ -24,8 +24,11 @@
 
   function bundledAssets(source, base) {
     const urls = new Set();
-    for (const match of source.matchAll(/["']((?:\.\/|\/)?assets\/[^"']+\.(?:js|css)|\.\/[^"']+\.(?:js|css))["']/g)) {
-      const path = match[1];
+    // Rolldown also emits literal template strings for lazy JSON/rig imports.
+    // Interpolated templates are not concrete URLs and must never be fetched.
+    for (const match of source.matchAll(/(["'`])((?:\.\/|\/)?assets\/[^"'`]+\.(?:js|css)|\.\/[^"'`]+\.(?:js|css))\1/g)) {
+      const path = match[2];
+      if (path.includes('${')) continue;
       const url = new URL(path.startsWith('assets/') ? '/' + path : path, base);
       if (url.origin === new URL(base).origin && url.pathname.startsWith('/assets/')) urls.add(url.href);
     }

@@ -15,6 +15,7 @@ import './App.css';
 // indexes they read) load only when visited
 const Library = lazy(() => import('./views/Library').then((m) => ({ default: m.Library })));
 const LibraryPose = lazy(() => import('./views/LibraryPose').then((m) => ({ default: m.LibraryPose })));
+const LibraryPractice = lazy(() => import('./views/LibraryPractice').then((m) => ({ default: m.LibraryPractice })));
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -44,7 +45,7 @@ export default function App() {
             <span className="app-brand-name">the hot sequence</span>
           </NavLink>
           <nav className="app-links" aria-label="Main navigation">
-            <NavLink to="/" end>Practice</NavLink>
+            <NavLink to="/" end className={section === 'practice' ? 'active' : ''}>Practice</NavLink>
             <NavLink to="/sequence" className={section === 'sequence' ? 'active' : ''}
               aria-current={section === 'sequence' ? 'page' : undefined}>Sequence</NavLink>
             <NavLink to="/library">Library</NavLink>
@@ -67,6 +68,7 @@ export default function App() {
         <Routes>
           <Route path="*" element={<NotFound />} />
           <Route path="/" element={<Pacer />} />
+          <Route path="/practice/library" element={<Suspense fallback={<p className="container">Loading library practice…</p>}><LibraryPractice /></Suspense>} />
           <Route path="/sequence" element={<Timeline />} />
           <Route path="/pose/:id" element={<PoseDetail />} />
           <Route path="/explore" element={<Explorer />} />

@@ -5,7 +5,7 @@ import { useReducedMotion } from '../components/figurePrefs';
 import { useSheetPlayer } from '../components/useSheetPlayer';
 import type { RigData } from '../data';
 import { loadRigData, rigDataIfLoaded } from '../data';
-import { getLibraryAsana, libraryRigId, noticeLabel, resolveLink, sourceLine, sutraInfo } from '../data/library';
+import { getLibraryAsana, libraryFamilies, libraryRigId, noticeLabel, resolveLink, sourceLine, sutraInfo } from '../data/library';
 import type { LibraryEntry } from '../data/library';
 import './LibraryPose.css';
 
@@ -89,7 +89,7 @@ function Posture({ a }: { a: LibraryEntry }) {
         </nav>
 
         <header className="lp-head">
-          <p className="eyebrow">Inversion · the library</p>
+          <p className="eyebrow">{libraryFamilies.find((f) => f.id === a.family)?.title} · the library</p>
           <h1 className="lp-title">{a.english}</h1>
           <p className="lp-sanskrit">{a.sanskrit}</p>
           {a.grade !== undefined && (
@@ -98,6 +98,8 @@ function Posture({ a }: { a: LibraryEntry }) {
             </span>
           )}
         </header>
+
+        <p className="lp-practice"><Link className="pill lp-link" to={`/practice/library?pose=${a.id}`}>Practice this posture</Link></p>
 
         <div className="lp-main">
           <div className="lp-figure">

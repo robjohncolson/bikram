@@ -1,0 +1,63 @@
+.lpr { padding-bottom: 4rem; }
+.lpr.page { padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right)); }
+.lpr-hero { display: grid; gap: 12px; margin-bottom: 24px; max-width: 72ch; }
+.lpr-hero h1 { font-size: clamp(30px, 5vw, 44px); }
+.lpr button, .lpr input, .lpr select, .lpr-import {
+  font: inherit; color: var(--text); background: var(--bg-raised);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  padding: 10px 12px; min-height: 44px; max-width: 100%;
+}
+.lpr button { cursor: pointer; }
+.lpr input, .lpr select { width: 100%; min-width: 0; }
+.lpr button:disabled { opacity: .5; cursor: default; }
+.lpr button:hover:not(:disabled) { border-color: var(--ember); }
+.lpr button:focus-visible, .lpr input:focus-visible, .lpr select:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 3px;
+}
+.lpr .lpr-primary { background: var(--ember-soft); border-color: var(--ember); color: var(--ember-text); font-weight: 600; }
+.lpr label { display: grid; gap: 6px; font-size: 14px; min-width: 0; }
+.lpr h2 { font-size: 26px; }
+.lpr h3 { font-size: 21px; }
+.lpr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0; }
+.lpr-actions a { text-decoration: underline; text-underline-offset: 3px; }
+.lpr-builder { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 28px; align-items: start; min-width: 0; border: 0; padding: 0; margin: 0; }
+.lpr-selection { padding: 22px; display: grid; gap: 16px; }
+.lpr-queue { padding-left: 24px; margin: 0; }
+.lpr-queue > li { padding: 18px 0; border-bottom: 1px solid var(--border); }
+.lpr-queue p { margin: 8px 0; font-size: 14px; }
+.lpr-item-settings, .lpr-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(80px, 1fr); gap: 10px; margin: 14px 0; }
+.lpr-catalog { min-width: 0; }
+.lpr-results { list-style: none; padding: 0; display: grid; gap: 8px; max-height: 850px; overflow: auto; }
+.lpr-results > li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px; }
+.lpr-results p { margin: 2px 0 0; font-size: 13px; }
+.lpr-results button { flex-shrink: 0; }
+.lpr-cautions { font-size: 14px; margin: 12px 0; }
+.lpr-cautions summary { cursor: pointer; color: var(--ember-text); padding: 8px 0; }
+.lpr-cautions li { margin: 8px 0; }
+.lpr-import { display: inline-grid; }
+.lpr-import input { width: 190px; font-size: 12px; padding: 4px; }
+.lpr-session { padding: clamp(16px, 3vw, 30px); }
+.lpr-session-head { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.lpr-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 24px; }
+.lpr-figure { min-height: 240px; display: grid; place-items: center; overflow: hidden; }
+.lpr-instruction { font-size: 18px; line-height: 1.6; }
+.lpr-clock { font-variant-numeric: tabular-nums; font-size: 28px; }
+.lpr-clock span { font-size: 13px; }
+.lpr-options { border: 1px solid var(--border); border-radius: var(--radius-md); display: grid; gap: 10px; padding: 14px; margin-top: 24px; }
+.lpr-options label:has(input[type='checkbox']) { display: flex; align-items: center; gap: 12px; }
+.lpr-options input[type='checkbox'] { width: 20px; min-height: 20px; accent-color: var(--ember); }
+.lpr-options p { font-size: 14px; }
+.lpr-history { margin-top: 36px; }
+.lpr-history ul { list-style: none; padding: 0; }
+.lpr-history li { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.lpr-history p { margin: 4px 0; }
+.lpr-leave { max-width: min(440px, calc(100vw - 32px)); padding: 24px; color: var(--text); background: var(--bg-raised); }
+.lpr-leave::backdrop { background: color-mix(in srgb, var(--cm-bg) 70%, transparent); }
+@media (max-width: 760px) {
+  .lpr-builder, .lpr-stage { grid-template-columns: minmax(0, 1fr); }
+  .lpr-selection { padding: 16px; }
+  .lpr-stage { gap: 8px; }
+  .lpr-filters { grid-template-columns: minmax(0, 1fr); }
+  .lpr-results { max-height: 600px; }
+  .lpr-session-head { flex-wrap: wrap; }
+}

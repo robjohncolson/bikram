@@ -12,6 +12,20 @@ tokens — no CSS framework, no other runtime deps. `npm run dev` / `npm run bui
 
 ## Architecture
 
+- `src/practice/` — guided practice for ALL 56 library postures, separate from
+  the 26 & 2 pacer. Public surface `index.ts`; `profiles.ts` explicitly binds
+  hold durations to rig stages, including sides/crossings, entry preparations,
+  and the non-looping finish of lotus sheets. `compiler.ts` preserves every
+  library instruction and intermediate stage; unanimated exits are manual
+  checkpoints. `player.ts` is the pure progression reducer, with natural
+  breathing, manual/automatic steps, pause on background/stalls, and exact
+  occurrence progress. Great Seal holds are always self-paced. `speech.ts`
+  waits for device narration to finish and cancels on interruption. Drafts
+  and history have separate versioned keys; practice days join the existing
+  journal without invented numbered spans. `views/LibraryPractice.tsx` at
+  `/practice/library` is a lazy builder/player; `?pose=<library-id>` selects
+  one posture. All library cards/pages and the idle Practice home link there.
+  See `docs/library-practice.md` for the authoring and playback contract.
 - `src/data/` is the source of truth; views import ONLY from `src/data/index.ts`
   (the access layer), never from pose files directly.
   - `types.ts` — the `Pose`/`Chakra`/`MuscleGroup` contracts, fully documented.

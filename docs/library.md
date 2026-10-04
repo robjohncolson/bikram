@@ -1,5 +1,11 @@
 # The posture library
 
+All 56 entries are now available for guided practice at `/practice/library`,
+individually or in an ordered sequence. The existing content and rig sheets
+feed explicit timing profiles and a dedicated player; the 26 & 2 class stays
+separate. See [Library practice](library-practice.md) for timing, preparation,
+spoken guidance, and session persistence.
+
 A second collection beside the 26 & 2, never mixed into it: postures from the
 wider classical repertoire, each drawn by the live figure next to our own
 instructions, its cautions, and the sutras that bear on it. The first family

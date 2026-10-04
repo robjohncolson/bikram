@@ -84,6 +84,12 @@ describe('worker pure helpers', () => {
     expect(oldCaches(['yoga-26and2-v1', 'yoga-26and2-v2', 'yoga-26and2-v3', 'yoga-voice-v1', 'yoga-motion-v1', 'other'], 'yoga-26and2-v2')).toEqual(['yoga-26and2-v1']);
   });
 
+  it('discovers literal-template rig imports without fetching interpolated templates', () => {
+    expect(bundledAssets('import(`./triangle-123.js`);import(`./${name}.js`);const css=`assets/practice-123.css`', origin + '/assets/app.js')).toEqual([
+      origin + '/assets/triangle-123.js', origin + '/assets/practice-123.css',
+    ]);
+  });
+
   it.each([
     ['bytes=0-1', [0, 1], 'bytes 0-1/5'],
     ['bytes=2-', [2, 3, 4], 'bytes 2-4/5'],

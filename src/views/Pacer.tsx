@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { UNSAFE_DataRouterContext, useBlocker, useLocation } from 'react-router-dom';
+import { Link, UNSAFE_DataRouterContext, useBlocker, useLocation } from 'react-router-dom';
 import type { CSSProperties, ReactNode } from 'react';
 import {
   BPM_MAX,
@@ -1153,6 +1153,11 @@ export function Pacer() {
         <section className="card pc-class" aria-label="Choose a class">
           {classBody}
         </section>
+        {classRun.phase === 'idle' && <section className="card pc-library-practice" aria-label="Practice from the library">
+          <h2>Practice beyond the sequence</h2>
+          <p className="text-soft">All 56 library postures, with spoken steps, adjustable holds, both sides, and the live figure. Build a sequence or practice a single posture.</p>
+          <Link className="pc-btn" to="/practice/library">Build a library practice</Link>
+        </section>}
         {classRun.phase === 'idle' && <>
           <p className="pc-class-last text-soft">
             {idleInfo?.last ? `Last class ${idleInfo.ago === 0 ? 'today' : idleInfo.ago === 1 ? 'yesterday' : `${idleInfo.ago} days ago`} · ${Math.max(1, Math.round(idleInfo.last.pacedSeconds / 60))} min` : 'Your first class begins here.'}

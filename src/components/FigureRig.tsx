@@ -110,7 +110,9 @@ export default function FigureRig({ data, size, pose, layers, breath, fadeLayers
       .then(({ RigScene }) => {
         if (!alive) return;
         made = new RigScene(); // throws when WebGL is unavailable
-        made.onContextLost(() => unavailable.current?.());
+        // Disposal deliberately loses the old context. Its delayed event must
+        // not disable the next figure after a checkpoint or posture change.
+        made.onContextLost(() => { if (alive) unavailable.current?.(); });
         setScene(made);
       })
       .catch(() => {

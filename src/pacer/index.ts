@@ -33,7 +33,7 @@ export type {
   FigurePose,
   StepBlend,
 } from './figure';
-export { speechSupported, watchVoices, speak, stopSpeaking } from './voice';
+export { speechSupported, watchVoices, speak, stopSpeaking, unlockSpeech } from './voice';
 export type { VoiceChoice, SpeakOptions } from './voice';
 export { createWakeLock, wakeLockSupported } from './wakelock';
 export type { WakeLock } from './wakelock';

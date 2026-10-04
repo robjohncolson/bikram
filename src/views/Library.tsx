@@ -16,9 +16,10 @@ export function Library() {
         <h1 className="lib-title">The posture library</h1>
         <p className="lib-lede text-soft">
           Postures from the wider classical repertoire, each drawn by the live figure and set beside our own
-          instructions, the cautions that matter, and the principles the tradition brings to them. A separate
-          collection: none of it is part of the 26&nbsp;&amp;&nbsp;2 class.
+          instructions, the cautions that matter, and the principles the tradition brings to them.
+          Practice any posture with guided steps, or arrange your own sequence.
         </p>
+        <Link className="lib-index-link" to="/practice/library">Build a library practice</Link>
       </header>
       {/* 56 cards run long on a phone: the families as in-page links to their headings */}
       <nav className="container lib-index" aria-label="Families">
@@ -53,6 +54,7 @@ export function Library() {
                     </span>
                   )}
                 </Link>
+                <Link className="lib-practice-link" to={`/practice/library?pose=${a.id}`}>Practice {a.english}</Link>
               </li>
             ))}
           </ul>

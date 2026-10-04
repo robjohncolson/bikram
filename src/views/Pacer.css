@@ -963,3 +963,6 @@
   .pc-settings { padding-inline: 14px; }
   .pc-settings .pc-controls { padding-inline: 14px; }
 }
+.pc-library-practice { padding: 24px; margin-top: 20px; }
+.pc-library-practice h2 { font-size: 24px; }
+.pc-library-practice p { margin: 12px 0; }
