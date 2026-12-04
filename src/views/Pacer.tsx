@@ -39,6 +39,8 @@ import {
 } from '../pacer';
 import type {
   BeatEvent,
+  BreathAudioCadence,
+  BreathAudioStyle,
   BreathCue,
   ClassProgram,
   CueLayer,
@@ -55,7 +57,9 @@ import {
   applyEvidence,
   band,
   daysSince,
+  dismissPoseNote,
   lastClass,
+  latestPoseNotes,
   loadJournal,
   loadStore,
   nodeP,
@@ -64,10 +68,12 @@ import {
   saveJournal,
   saveStore,
 } from '../trainer';
+import type { PoseCheckInNote } from '../trainer';
 import { PoseFigure } from '../components/PoseFigure';
 import { preloadRig } from '../components/rigPreload';
 import { PacerClassMode } from './PacerClassMode';
 import { CoachDebrief } from './CoachDebrief';
+import { ProprioceptiveCheckIn } from './ProprioceptiveCheckIn';
 import { COACH_PROGRAM_ID, loadCoachProgram } from '../coach';
 import { pacerSelection, classFigurePosition, stopClassPlayback, segmentSettings, segmentBeatPhase, rehearsalDelay, eligibleHandoff, practicedSpan, guardClassUnload, shouldReorient, practiceSaveMessage } from './pacerLifecycle';
 import { STUDY } from '../features';
@@ -90,7 +96,7 @@ type ClassRun =
       revealed: boolean;
     }
   | { phase: 'closing'; left: number; budget: number }
-  | { phase: 'done'; saved: boolean; pacedSeconds: number; handoffs: Pose[] };
+  | { phase: 'done'; saved: boolean; pacedSeconds: number; handoffs: Pose[]; practicedPoses: Pose[] };
 
 function ClassNavigationGuard({ active, onLeave }: { active: boolean; onLeave: () => void }) {
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -134,7 +140,7 @@ function dayIndex(): number {
   return Math.floor((d.getTime() - d.getTimezoneOffset() * 60_000) / 86_400_000);
 }
 
-/** Spoken-instruction preferences, persisted alongside the engine settings. */
+/** Spoken-instruction & pacer preferences, persisted alongside the engine settings. */
 interface CuePrefs {
   enabled: boolean;
   voiceName: string | null;
@@ -142,6 +148,16 @@ interface CuePrefs {
   guides: boolean;
   /** rehearsal: recall each posture before the voice announces it */
   rehearse: boolean;
+  /** breath pacer audio style: gentle breath swell, metronome ticks, or silent beats */
+  breathAudio: BreathAudioStyle;
+  /** adapt breath feel per posture (80/20 vs lengthen/deepen) */
+  adaptiveCadence: boolean;
+  /** soft harmonic chimes between Set 1, rest intervals, and Set 2 */
+  transitionChimes: boolean;
+  /** show structured proprioceptive micro-cues during active holds */
+  alignmentCues: boolean;
+  /** hide numeric countdowns on the active card */
+  hideTimer: boolean;
 }
 
 const CUE_DEFAULTS: CuePrefs = {
@@ -150,7 +166,19 @@ const CUE_DEFAULTS: CuePrefs = {
   sanskrit: false,
   guides: true,
   rehearse: false,
+  breathAudio: 'swell',
+  adaptiveCadence: true,
+  transitionChimes: true,
+  alignmentCues: true,
+  hideTimer: false,
 };
+
+function toAudioCadence(pose: Pose | undefined, segKind: string | undefined, adaptive: boolean): BreathAudioCadence {
+  if (!adaptive || !pose || segKind === 'rest' || segKind === 'situp') return 'even';
+  if (pose.breathCadence === '80-20') return '80-20';
+  if (pose.breathCadence === 'lengthen-deepen') return 'lengthen-deepen';
+  return 'even';
+}
 
 function restoreSettings(): PacerSettings {
   try {
@@ -177,6 +205,14 @@ function restoreCues(): CuePrefs {
       sanskrit: typeof c.sanskrit === 'boolean' ? c.sanskrit : CUE_DEFAULTS.sanskrit,
       guides: typeof c.guides === 'boolean' ? c.guides : CUE_DEFAULTS.guides,
       rehearse: typeof c.rehearse === 'boolean' ? c.rehearse : CUE_DEFAULTS.rehearse,
+      breathAudio:
+        c.breathAudio === 'ticks' || c.breathAudio === 'swell' || c.breathAudio === 'off'
+          ? c.breathAudio
+          : CUE_DEFAULTS.breathAudio,
+      adaptiveCadence: typeof c.adaptiveCadence === 'boolean' ? c.adaptiveCadence : CUE_DEFAULTS.adaptiveCadence,
+      transitionChimes: typeof c.transitionChimes === 'boolean' ? c.transitionChimes : CUE_DEFAULTS.transitionChimes,
+      alignmentCues: typeof c.alignmentCues === 'boolean' ? c.alignmentCues : CUE_DEFAULTS.alignmentCues,
+      hideTimer: typeof c.hideTimer === 'boolean' ? c.hideTimer : CUE_DEFAULTS.hideTimer,
     };
   } catch {
     return { ...CUE_DEFAULTS };
@@ -270,6 +306,9 @@ export function Pacer() {
     setCoachProgram(loadCoachProgram());
   }, [selectionQuery, classRun.phase]);
   const [immersed, setImmersed] = useState(false);
+  const [activeNotes, setActiveNotes] = useState<(PoseCheckInNote & { recordedAt: number })[]>(() =>
+    latestPoseNotes(loadJournal()),
+  );
 
   const settingsRef = useRef(settings);
   const cuesRef = useRef(cues);
@@ -386,13 +425,18 @@ export function Pacer() {
         if (ev.atBeat !== beatIdx) continue;
         if (ev.kind === 'warn') {
           metRef.current?.cue('warn'); // tone; engine mute already zeroes it
-        } else if (speakable && ev.text) {
-          sayCue(ev.text, ev.kind === 'announce');
-          const c = classRef.current;
-          if (ev.layer && c.phase === 'running') {
-            // the state this beat commits already reads beatIdx + 1, so the
-            // deadline counts from there: one breath (one beat in pulse mode)
-            setFlash({ layer: ev.layer, idx: c.idx, untilBeat: beatIdx + 1 + track.breathBeats });
+        } else {
+          if (ev.chime && prefs.transitionChimes && !s.muted) {
+            metRef.current?.cue(ev.chime);
+          }
+          if (speakable && ev.text) {
+            sayCue(ev.text, ev.kind === 'announce');
+            const c = classRef.current;
+            if (ev.layer && c.phase === 'running') {
+              // the state this beat commits already reads beatIdx + 1, so the
+              // deadline counts from there: one breath (one beat in pulse mode)
+              setFlash({ layer: ev.layer, idx: c.idx, untilBeat: beatIdx + 1 + track.breathBeats });
+            }
           }
         }
       }
@@ -400,13 +444,20 @@ export function Pacer() {
     [sayCue],
   );
 
-  /** Apply a segment's metronome override (or restore the user's setting). */
-  const applySegmentPacer = useCallback((key: string | null, pacer?: PoseSegment['pacer']) => {
-    if (segAppliedRef.current === key) return;
-    segAppliedRef.current = key;
-    segmentOverrideRef.current = pacer;
-    metRef.current?.update(segmentSettings(settingsRef.current, pacer));
-  }, []);
+  /** Apply a segment's metronome override and breath cadence (or restore the user's setting). */
+  const applySegmentPacer = useCallback(
+    (key: string | null, pacer?: PoseSegment['pacer'], pose?: Pose, segKind?: string) => {
+      if (segAppliedRef.current === key) return;
+      segAppliedRef.current = key;
+      segmentOverrideRef.current = pacer;
+      metRef.current?.update({
+        ...segmentSettings(settingsRef.current, pacer),
+        breathAudio: cuesRef.current.breathAudio,
+        cadence: toAudioCadence(pose, segKind, cuesRef.current.adaptiveCadence),
+      });
+    },
+    [],
+  );
 
   /** The class is over: bell, silence, journal, done screen. */
   const finishClass = useCallback((bell = true) => {
@@ -438,6 +489,7 @@ export function Pacer() {
       saved: saveJournal(journal),
       pacedSeconds: pacedRef.current,
       handoffs: posesRef.current.filter((pose) => handoffsRef.current.has(pose.order)),
+      practicedPoses: posesRef.current.filter((pose) => practicedRef.current.has(pose.order)),
     });
   }, [applySegmentPacer, clearPending, commitClass]);
 
@@ -472,7 +524,12 @@ export function Pacer() {
       }
       const segNow = track ? segmentAtBeat(track, beatIdx) : null;
       const segData = segNow ? track?.pose.segments?.[segNow.index] : undefined;
-      applySegmentPacer(segNow ? `${c.idx}:${segNow.index}` : `${c.idx}:-`, segData?.pacer);
+      applySegmentPacer(
+        segNow ? `${c.idx}:${segNow.index}` : `${c.idx}:-`,
+        segData?.pacer,
+        pose,
+        segNow?.kind,
+      );
       if (late) {
         stalledRef.current = true;
       } else {
@@ -571,7 +628,7 @@ export function Pacer() {
       return segmentBeatPhase(track, Math.min(t, track.totalBeats - 1));
     });
     metRef.current = m;
-    m.update(settingsRef.current);
+    m.update({ ...settingsRef.current, breathAudio: cuesRef.current.breathAudio, cadence: 'even' });
     return () => {
       clearPending();
       silenceVoice();
@@ -585,7 +642,10 @@ export function Pacer() {
   // One save path: engine settings and cue prefs share the one stored JSON.
   useEffect(() => {
     settingsRef.current = settings;
-    metRef.current?.update(segmentSettings(settings, segmentOverrideRef.current));
+    metRef.current?.update({
+      ...segmentSettings(settings, segmentOverrideRef.current),
+      breathAudio: cuesRef.current.breathAudio,
+    });
   }, [settings]);
 
   useEffect(() => {
@@ -604,6 +664,15 @@ export function Pacer() {
   useEffect(() => {
     cuesRef.current = cues;
     const c = classRef.current;
+    const activePose = c.phase === 'running' || c.phase === 'paused' ? posesRef.current[c.idx] : undefined;
+    const activeSeg =
+      (c.phase === 'running' || c.phase === 'paused') && trackRef.current
+        ? segmentAtBeat(trackRef.current, c.budget - c.left)
+        : null;
+    metRef.current?.update({
+      breathAudio: cues.breathAudio,
+      cadence: toAudioCadence(activePose, activeSeg?.kind, cues.adaptiveCadence),
+    });
     if (c.phase === 'running' || c.phase === 'paused') {
       trackRef.current = buildPoseTrack(posesRef.current[c.idx], 60, {
         sanskrit: cues.sanskrit,
@@ -916,6 +985,10 @@ export function Pacer() {
           ≈ {Math.max(1, Math.round(classRun.pacedSeconds / 60))} minutes of paced breathing.
         </p>
         {STUDY && <RehearsalDebrief handoffs={classRun.handoffs} />}
+        <ProprioceptiveCheckIn
+          poses={classRun.practicedPoses}
+          onSaved={() => setActiveNotes(latestPoseNotes(loadJournal()))}
+        />
         <CoachDebrief
           program={programRef.current}
           beatsPerBar={settings.beatsPerBar}
@@ -925,7 +998,14 @@ export function Pacer() {
             setStartIdx(0);
           }}
         />
-        <button type="button" className="pc-btn" onClick={() => commitClass({ phase: 'idle' })}>
+        <button
+          type="button"
+          className="pc-btn"
+          onClick={() => {
+            setActiveNotes(latestPoseNotes(loadJournal()));
+            commitClass({ phase: 'idle' });
+          }}
+        >
           Back to the pacer
         </button>
       </div>
@@ -1007,6 +1087,16 @@ export function Pacer() {
     const nextCue = track ? cueWhen(track, beatIdx) : undefined;
     // the one-breath layer flash, while its breath lasts (never in rehearsal's hidden stretch)
     const lit = flash && flash.idx === classRun.idx && beatIdx < flash.untilBeat ? flash.layer : undefined;
+    const personalNote = activeNotes.find((n) => n.poseId === pose.id);
+    const showAlignmentStrip = Boolean(
+      cues.alignmentCues &&
+        !hidden &&
+        pose.alignment &&
+        seg &&
+        !seg.entering &&
+        seg.kind !== 'rest' &&
+        seg.kind !== 'situp',
+    );
     classBody = (
       <div className="pc-class-run">
         <div className="pc-class-pose">
@@ -1032,22 +1122,68 @@ export function Pacer() {
             {seg && !hidden && (
               <p className="pc-class-seg" data-kind={seg.kind}>
                 <span className="pc-seg-label">{seg.label}</span>
-                <span className="pc-seg-time">{mss(seg.beatsLeft)}</span>
+                {!cues.hideTimer && <span className="pc-seg-time">{mss(seg.beatsLeft)}</span>}
               </p>
             )}
             {seg && (
               <p className="pc-class-breath text-soft">
                 Breath {seg.breath + 1} of {seg.breaths}
-                {seg.phase !== 'pulse' && <> · {seg.phase}</>}
+                {seg.phase !== 'pulse' && (
+                  <>
+                    {' '}
+                    ·{' '}
+                    {cues.adaptiveCadence && !seg.entering && seg.kind !== 'rest' && seg.kind !== 'situp'
+                      ? pose.breathCadence === '80-20'
+                        ? seg.phase === 'inhale'
+                          ? '80/20 sip in'
+                          : '80/20 steady out'
+                        : pose.breathCadence === 'lengthen-deepen'
+                          ? seg.phase === 'inhale'
+                            ? 'inhale · lengthen'
+                            : 'exhale · deepen'
+                          : seg.phase
+                      : seg.phase}
+                  </>
+                )}
                 {nextCue && <> · next cue {nextCue}</>}
               </p>
             )}
           </div>
-          <div className="pc-class-remain">
-            <span className="pc-remain-num">{mss(classRun.left)}</span>
-            <span className="pc-remain-cap text-faint">counts left{remainNote}</span>
-          </div>
+          {!cues.hideTimer && (
+            <div className="pc-class-remain">
+              <span className="pc-remain-num">{mss(classRun.left)}</span>
+              <span className="pc-remain-cap text-faint">counts left{remainNote}</span>
+            </div>
+          )}
         </div>
+        {showAlignmentStrip && pose.alignment && (
+          <div className="pc-align" aria-label="Proprioceptive alignment cues">
+            {personalNote && (
+              <p className="pc-align-personal">
+                <strong>Your check-in ({personalNote.tag}):</strong>{' '}
+                {personalNote.note || 'Pay extra attention to steady alignment here.'}
+              </p>
+            )}
+            <dl className="pc-align-grid">
+              <div>
+                <dt>Grounding anchor</dt>
+                <dd>{pose.alignment.groundingAnchor}</dd>
+              </div>
+              <div>
+                <dt>Axial extension</dt>
+                <dd>{pose.alignment.axialExtension}</dd>
+              </div>
+              <div>
+                <dt>Active engagement</dt>
+                <dd>{pose.alignment.antagonistEngagement}</dd>
+              </div>
+              <div>
+                <dt>Joint guardrail</dt>
+                <dd>{pose.alignment.jointGuardrail}</dd>
+              </div>
+            </dl>
+          </div>
+        )}
         <div className="pc-class-bar" aria-hidden="true">
           <span style={{ width: `${(Math.min(1, Math.max(0, progress)) * 100).toFixed(2)}%` }} />
         </div>
@@ -1123,6 +1259,10 @@ export function Pacer() {
           onTogglePause={toggleClassPause}
           onExit={exitImmersion}
           breath={breath}
+          alignmentCues={cues.alignmentCues}
+          adaptiveCadence={cues.adaptiveCadence}
+          personalNote={personalNote}
+          onToggleAlignmentCues={() => applyCues({ alignmentCues: !cues.alignmentCues })}
           figureClock={
             figSeg
               ? { segment: figSeg.index, beatsIn: figSeg.beatsIn, beats: figSeg.beats, beatSeconds: pulseClock?.beatSeconds ?? beatSeconds(settings.bpm), ...pulseClock }
@@ -1153,6 +1293,45 @@ export function Pacer() {
         <section className="card pc-class" aria-label="Choose a class">
           {classBody}
         </section>
+        {classRun.phase === 'idle' && activeNotes.length > 0 && (
+          <section className="card pc-focus-notes" aria-label="Focus from last check-in">
+            <p className="eyebrow">Focus from last check-in</p>
+            <ul className="pc-focus-list">
+              {activeNotes.map((note) => {
+                const p = poses.find((x) => x.id === note.poseId);
+                return (
+                  <li key={note.poseId} className="pc-focus-item">
+                    <div className="pc-focus-copy">
+                      <span className="pc-focus-pose">
+                        {p ? (
+                          <Link to={`/pose/${p.id}`}>
+                            {p.order}. {p.englishName}
+                          </Link>
+                        ) : (
+                          note.poseId
+                        )}
+                      </span>{' '}
+                      <span className="pill">{note.tag}</span>
+                      {note.note && <p className="text-soft pc-focus-note">{note.note}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      className="pc-btn pc-btn-sm pc-btn-quiet"
+                      onClick={() => {
+                        const j = loadJournal();
+                        dismissPoseNote(j, note.poseId, Date.now());
+                        saveJournal(j);
+                        setActiveNotes(latestPoseNotes(j));
+                      }}
+                    >
+                      Dismiss
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
         {classRun.phase === 'idle' && <section className="card pc-library-practice" aria-label="Practice from the library">
           <h2>Practice beyond the sequence</h2>
           <p className="text-soft">All 56 library postures, with spoken steps, adjustable holds, both sides, and the live figure. Build a sequence or practice a single posture.</p>
@@ -1281,6 +1460,71 @@ export function Pacer() {
                   aria-label="Volume"
                   onChange={(e) => applySettings({ volume: Number(e.target.value) / 100 })}
                 />
+              </div>
+            </div>
+
+            <div className="pc-field">
+              <div className="pc-field-head">
+                <span id="pc-breath-audio-label">Breath pacer audio</span>
+                <span className="pc-field-val">
+                  {cues.breathAudio === 'swell'
+                    ? 'Soft breath swell'
+                    : cues.breathAudio === 'ticks'
+                      ? 'Metronome ticks'
+                      : 'Silent beats'}
+                </span>
+              </div>
+              <div className="pc-seg" role="group" aria-labelledby="pc-breath-audio-label">
+                {(
+                  [
+                    ['swell', 'Breath swell'],
+                    ['ticks', 'Ticks'],
+                    ['off', 'Silent'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={cues.breathAudio === id}
+                    onClick={() => applyCues({ breathAudio: id })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="pc-cues-checks">
+                <label className="pc-cue-check">
+                  <input
+                    type="checkbox"
+                    checked={cues.adaptiveCadence}
+                    onChange={(e) => applyCues({ adaptiveCadence: e.target.checked })}
+                  />
+                  Adaptive breath cadence (80/20 &amp; lengthen/deepen)
+                </label>
+                <label className="pc-cue-check">
+                  <input
+                    type="checkbox"
+                    checked={cues.transitionChimes}
+                    onChange={(e) => applyCues({ transitionChimes: e.target.checked })}
+                  />
+                  Soft chimes between Set 1, rests &amp; Set 2
+                </label>
+                <label className="pc-cue-check">
+                  <input
+                    type="checkbox"
+                    checked={cues.alignmentCues}
+                    onChange={(e) => applyCues({ alignmentCues: e.target.checked })}
+                  />
+                  Proprioceptive alignment cues during holds
+                </label>
+                <label className="pc-cue-check">
+                  <input
+                    type="checkbox"
+                    checked={cues.hideTimer}
+                    onChange={(e) => applyCues({ hideTimer: e.target.checked })}
+                  />
+                  Hide countdown timer during holds
+                </label>
               </div>
             </div>
 

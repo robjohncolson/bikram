@@ -1,4 +1,4 @@
-﻿import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createMetronome } from './metronome';
 import { getPose } from '../data';
 import { buildPoseTrack } from './cues';
@@ -291,5 +291,33 @@ it.each([0.2, 0.45])('drops the old pulse slot after paused skips at %s seconds'
     expect(beats[0].time).toBeCloseTo(ctx.currentTime + 0.12);
     metro.pause();
   }
+  metro.dispose();
+});
+
+it('supports swell and off breath audio styles and soft rest/set chimes', () => {
+  vi.useFakeTimers();
+  const ctx = new Context();
+  vi.stubGlobal('AudioContext', function () { return ctx; });
+  const metro = createMetronome(() => {}, () => ctx.currentTime);
+  metro.update({ breathAudio: 'swell', cadence: '80-20', beatsPerBar: 4 });
+  metro.start();
+  expect(ctx.createOscillator).toHaveBeenCalledTimes(1); // bar 0 opening swell only
+  for (let t = 1; t <= 3; t++) {
+    ctx.currentTime = t;
+    vi.advanceTimersByTime(1000);
+  }
+  // beats 1, 2, 3 inside bar 0 produce zero mid-bar ticks in swell mode
+  expect(ctx.createOscillator).toHaveBeenCalledTimes(1);
+
+  metro.update({ breathAudio: 'off' });
+  ctx.currentTime = 4;
+  vi.advanceTimersByTime(1000); // bar 1 starts silently
+  expect(ctx.createOscillator).toHaveBeenCalledTimes(1);
+
+  // transition chimes still fire when beats are silent
+  metro.cue('rest');
+  expect(ctx.createOscillator).toHaveBeenCalledTimes(3);
+  metro.cue('set');
+  expect(ctx.createOscillator).toHaveBeenCalledTimes(5);
   metro.dispose();
 });

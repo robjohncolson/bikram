@@ -135,13 +135,13 @@ describe('cue sequencer', () => {
 
   it('says where the next cue lands, in words', () => {
     const track = buildPoseTrack(halfMoon, 60);
-    // first segment: two breaths of entry, then 84 beats of hold; the first
+    // first segment: two breaths of entry, then 60 beats of hold; the first
     // walk-in line comes on the exhale of the announce's breath
     expect(cueWhen(track, 0)).toBe('this breath, on the exhale');
     // past the last inhale of the segment, only the change cue is left
     const change = track.events.find((e) => e.kind === 'segment')!.atBeat;
-    expect(change).toBe(102);
-    expect(cueWhen(track, 97)).toBe('last breath, on the exhale');
+    expect(change).toBe(78);
+    expect(cueWhen(track, 73)).toBe('last breath, on the exhale');
     expect(cueWhen(track, track.totalBeats - 1)).toBeUndefined();
     const kb = buildPoseTrack(poses.find((p) => p.id === 'kapalbhati')!, 60);
     expect(cueWhen(kb, 0)).toMatch(/end of this set/);
@@ -162,6 +162,33 @@ describe('cue sequencer', () => {
         expect(inside, `${camel.segments![i].label} should be silent`).toEqual([]);
       }
     });
+  });
+
+  it('tags segment transitions with rest/set chimes and keeps coaching clear of change cues', () => {
+    const hm = buildPoseTrack(halfMoon, 60);
+    const segEvents = hm.events.filter((e) => e.kind === 'segment');
+    expect(segEvents.every((e) => e.chime === 'set')).toBe(true);
+
+    const camelTrack = buildPoseTrack(camel, 60);
+    const restChange = camelTrack.events.find((e) => e.kind === 'segment' && e.text === 'Twenty-second savasana.');
+    const setChange = camelTrack.events.find((e) => e.kind === 'segment' && e.text?.startsWith('Second set'));
+    expect(restChange?.chime).toBe('rest');
+    expect(setChange?.chime).toBe('set');
+
+    for (const track of buildClassTrack(60)) {
+      const boundaries = track.events.filter((e) => e.kind === 'segment').map((e) => e.atBeat);
+      const coaching = track.events.filter((e) => e.kind === 'guide' && e.layer !== undefined);
+      const minClearance = Math.max(4, track.barBeats + 4);
+      for (const c of coaching) {
+        const nextBoundary = boundaries.find((b) => b > c.atBeat);
+        if (nextBoundary !== undefined) {
+          expect(
+            nextBoundary - c.atBeat,
+            `${track.pose.id}: "${c.text}" at ${c.atBeat} crowds boundary ${nextBoundary}`,
+          ).toBeGreaterThanOrEqual(minClearance);
+        }
+      }
+    }
   });
 
   it('keeps at least four seconds between any two spoken lines', () => {
@@ -242,8 +269,8 @@ describe('cue sequencer', () => {
     expect(track.spans.map((sp) => sp.endBeat - sp.startBeat)).toEqual([96, 24, 48]);
     const segCues = track.events.filter((e) => e.kind === 'segment');
     expect(segCues).toEqual([
-      { atBeat: 90, kind: 'segment', text: 'Twenty-second savasana.' },
-      { atBeat: 114, kind: 'segment', text: 'Second set.' },
+      { atBeat: 90, kind: 'segment', text: 'Twenty-second savasana.', chime: 'rest' },
+      { atBeat: 114, kind: 'segment', text: 'Second set.', chime: 'set' },
     ]);
     // no fallback set events when segments are authored
     expect(track.events.filter((e) => e.kind === 'set')).toHaveLength(0);

@@ -27,3 +27,20 @@ it('omits the memory-trainer section when no store is supplied', () => {
   expect(buildSystemPrompt(ctx)).not.toMatch(/memory.trainer/i);
   expect(buildSystemPrompt({ ...ctx, store: emptyStore() })).toContain('== Memory trainer:');
 });
+
+it('includes post-session proprioceptive check-in notes in the journal lines', () => {
+  const now = Date.UTC(2026, 8, 30);
+  const journal = emptyJournal();
+  journal.classes.push({
+    startedAt: now - 3_600_000,
+    endedAt: now,
+    fromOrder: 1,
+    toOrder: 26,
+    pacedSeconds: 3_600,
+    bpm: 60,
+    rehearsed: false,
+    checkIn: [{ poseId: 'camel', tag: 'restricted', note: 'Lift sternum first' }],
+  });
+  const prompt = buildSystemPrompt({ journal, program: FULL_CLASS, now });
+  expect(prompt).toContain('check-in: camel [restricted]: Lift sternum first');
+});

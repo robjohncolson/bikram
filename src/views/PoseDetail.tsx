@@ -1,10 +1,10 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { applyFigureFlag, chakraById, getNeighbors, getPose, muscleById, poses } from '../data';
 import { NotFound } from './NotFound';
-import { band, loadStore, nodeP } from '../trainer';
-import type { ClassicalNote, MuscleId, Pose } from '../data';
+import { band, dismissPoseNote, latestPoseNotes, loadJournal, loadStore, nodeP, saveJournal } from '../trainer';
+import type { BreathCadence, ClassicalNote, MuscleId, Pose } from '../data';
 import { BodyMap } from '../components/BodyMap';
 import type { MuscleHighlight } from '../components/BodyMap';
 import { PoseFigure } from '../components/PoseFigure';
@@ -50,6 +50,14 @@ function NavCard({ pose, dir }: { pose: Pose; dir: 'prev' | 'next' }) {
 }
 
 const BAND_WORD = { unseen: 'not yet practiced', shaky: 'shaky', developing: 'developing', solid: 'solid' } as const;
+
+const CADENCE_LABEL: Record<BreathCadence, string> = {
+  pranayama: '6 · 6 pranayama',
+  'lengthen-deepen': 'Inhale lengthen · exhale deepen',
+  '80-20': '80 / 20 buoyed hold breath',
+  natural: 'Natural unmanaged breath',
+  kapalbhati: 'Kapalbhati pulse',
+};
 
 /**
  * Where this posture stands in memory, and the two doors out of the page
@@ -215,10 +223,17 @@ export function PoseDetail() {
   const { search } = useLocation();
   useEffect(() => { applyFigureFlag(search); }, [search]);
   const pose = id ? getPose(id) : undefined;
+  const [notesRev, setNotesRev] = useState(0);
 
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [id]);
+
+  const personalNote = useMemo(() => {
+    void notesRev;
+    if (!pose) return undefined;
+    return latestPoseNotes(loadJournal()).find((n) => n.poseId === pose.id);
+  }, [pose, notesRev]);
 
   if (!pose) return <NotFound />;
 
@@ -273,10 +288,34 @@ export function PoseDetail() {
                 {pose.sets} {pose.sets === 1 ? 'set' : 'sets'}
               </span>
               {pose.timing && <span className="pill">{pose.timing}</span>}
+              {pose.breathCadence && <span className="pill">{CADENCE_LABEL[pose.breathCadence]}</span>}
             </div>
           </div>
 
         </header>
+
+        {personalNote && (
+          <aside className="card pd-checkin-note" aria-label="Your check-in note">
+            <div>
+              <p className="eyebrow">Your check-in · {personalNote.tag}</p>
+              <p className="pd-checkin-text">
+                {personalNote.note || `Tagged as ${personalNote.tag} in your last class.`}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="pd-checkin-dismiss"
+              onClick={() => {
+                const j = loadJournal();
+                dismissPoseNote(j, pose.id, Date.now());
+                saveJournal(j);
+                setNotesRev((n) => n + 1);
+              }}
+            >
+              Dismiss
+            </button>
+          </aside>
+        )}
 
         {pose.summary && <p className="pd-summary">{pose.summary}</p>}
 
@@ -320,6 +359,30 @@ export function PoseDetail() {
                   <li key={i}>{cue}</li>
                 ))}
               </ul>
+            </section>
+          )}
+
+          {pose.alignment && (
+            <section className="card pd-card pd-align-card" aria-labelledby="pd-align-h">
+              <h3 className="pd-h" id="pd-align-h">Proprioceptive alignment</h3>
+              <dl className="pd-align">
+                <div>
+                  <dt>Grounding anchor</dt>
+                  <dd>{pose.alignment.groundingAnchor}</dd>
+                </div>
+                <div>
+                  <dt>Axial extension</dt>
+                  <dd>{pose.alignment.axialExtension}</dd>
+                </div>
+                <div>
+                  <dt>Active engagement</dt>
+                  <dd>{pose.alignment.antagonistEngagement}</dd>
+                </div>
+                <div>
+                  <dt>Joint guardrail</dt>
+                  <dd>{pose.alignment.jointGuardrail}</dd>
+                </div>
+              </dl>
             </section>
           )}
 

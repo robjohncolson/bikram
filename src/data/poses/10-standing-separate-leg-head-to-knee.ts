@@ -9,7 +9,7 @@ export const standingSeparateLegHeadToKnee: Pose = {
   category: 'standing',
   sets: 2,
   timing: "2 sets — ~45–55s each side first set, ~30s second",
-  approxTotalSeconds: 160,
+  approxTotalSeconds: 168,
   summary:
     'With hips squared to the side and palms pressed overhead, you tuck the chin and round down until the forehead touches the front knee. Unlike most forward folds, the rounding is the point: a deliberate throat and belly compression aimed at the thyroid and the digestive organs.',
   setup: [

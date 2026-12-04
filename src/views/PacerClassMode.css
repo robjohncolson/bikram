@@ -98,6 +98,11 @@
   transform: scale(0.84);
 }
 
+/* 80/20 buoyed breath: chest stays supported (~91%) instead of emptying fully */
+.cm-ring[data-cadence='80-20'][data-phase='out'] {
+  transform: scale(0.91);
+}
+
 .cm-ring[data-phase='idle'] {
   transform: scale(0.84);
   border-color: var(--cm-line);
@@ -238,6 +243,36 @@
 .cm-nextcue {
   font-size: 13.5px;
   color: var(--cm-faint);
+}
+
+.cm-align {
+  max-width: min(520px, 88vw);
+  margin-top: 4px;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--cm-line);
+  background: var(--cm-hover);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cm-align[data-personal] {
+  border-color: color-mix(in srgb, var(--cm-ember) 65%, transparent);
+}
+
+.cm-align-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cm-ember);
+}
+
+.cm-align-text {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--cm-text);
 }
 
 .cm-paused {

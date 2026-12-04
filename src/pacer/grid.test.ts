@@ -43,8 +43,8 @@ describe('breath grid', () => {
   });
 
   it('sums a posture on the grid', () => {
-    // half moon: 80 60 40 60 35 30 20 35 → 84 60 36 60 36 36 24 36
-    expect(poseGridSeconds(pose('half-moon'))).toBe(372);
+    // half moon: 60 60 36 60 36 36 24 36 → 348
+    expect(poseGridSeconds(pose('half-moon'))).toBe(348);
     expect(poseGridSeconds(pose('kapalbhati'))).toBe(pose('kapalbhati').approxTotalSeconds);
     expect(poseGridSeconds({ ...pose('camel'), segments: undefined })).toBe(132);
   });

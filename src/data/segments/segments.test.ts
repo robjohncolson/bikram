@@ -40,9 +40,9 @@ describe('class-time segments', () => {
     expect(authored.length).toBe(26);
   });
 
-  it('keeps the compiled class at about 87 minutes plus two minutes closing', () => {
+  it('keeps the compiled class at about 78–90 minutes plus two minutes closing', () => {
     const minutes = classMinutes(FULL_CLASS);
-    expect(minutes).toBeGreaterThanOrEqual(84);
+    expect(minutes).toBeGreaterThanOrEqual(78);
     expect(minutes).toBeLessThanOrEqual(90);
     expect(CLOSING_SECONDS).toBe(120);
     const tracks = buildClassTrack(60);
@@ -93,6 +93,45 @@ describe('class-time segments', () => {
       expect(segmentsByPose.locust.filter((s) => s.label.startsWith(`${set} set`)).map((s) => s.label))
         .toEqual(['right leg', 'left leg', 'both legs'].map((part) => `${set} set \u2014 ${part}`));
     }
+  });
+
+  it('keeps two-sided holds symmetric and honors authentic Bikram pacing', () => {
+    const symmetricIds = [
+      'half-moon',
+      'eagle',
+      'standing-head-to-knee',
+      'standing-bow',
+      'balancing-stick',
+      'triangle',
+      'standing-separate-leg-head-to-knee',
+      'tree',
+      'toe-stand',
+      'wind-removing',
+      'locust',
+      'head-to-knee-stretching',
+      'spine-twisting',
+    ];
+    for (const id of symmetricIds) {
+      const segs = segmentsByPose[id];
+      for (let i = 0; i < segs.length - 1; i++) {
+        if (/\bright\b/i.test(segs[i].label) && /\bleft\b/i.test(segs[i + 1].label)) {
+          expect(segs[i].seconds, `${id}: ${segs[i].label} vs ${segs[i + 1].label}`).toBe(segs[i + 1].seconds);
+        }
+      }
+    }
+    expect(segmentsByPose.pranayama.map((s) => s.seconds)).toEqual([120, 120]);
+    expect(segmentsByPose['balancing-stick'].map((s) => s.seconds)).toEqual([12, 12, 12, 12]);
+    for (const id of ['cobra', 'locust', 'full-locust', 'bow']) {
+      for (const seg of segmentsByPose[id]) {
+        if (seg.kind === 'rest' && seg.orientation === 'prone') {
+          expect(seg.seconds, `${id}: ${seg.label}`).toBe(20);
+        }
+      }
+    }
+    expect(segmentsByPose['head-to-knee-stretching'].slice(-2)).toMatchObject([
+      { kind: 'rest', label: 'Twenty-second savasana', seconds: 20 },
+      { kind: 'situp', label: 'Sit-up', seconds: 10 },
+    ]);
   });
 });
 

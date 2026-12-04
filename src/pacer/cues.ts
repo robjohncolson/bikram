@@ -35,6 +35,8 @@ export interface CueEvent {
    * lights for one breath after the line (see `cueLayer`)
    */
   layer?: CueLayer;
+  /** soft acoustic chime kind to sound at a set/rest transition */
+  chime?: 'rest' | 'set';
 }
 
 /** A teaching layer of the figure: the alignment guides or the common-mistake ghost. */
@@ -230,7 +232,7 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
   );
   const buckets = opts.guides === false ? new Map<number, string[]>() : walkInBuckets(pose, shape);
   const spans: SegSpan[] = [];
-  const boundaryCues: { atBeat: number; text: string }[] = [];
+  const boundaryCues: { atBeat: number; text: string; chime: 'rest' | 'set' }[] = [];
   let totalBeats = 0;
   shape.forEach((sh, i) => {
     const seconds = segs ? segs[i].seconds : pose.approxTotalSeconds;
@@ -248,7 +250,11 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
   });
   if (segs) {
     for (let i = 1; i < spans.length; i++) {
-      boundaryCues.push({ atBeat: spans[i].startBeat - barBeats, text: segs[i].cue });
+      boundaryCues.push({
+        atBeat: spans[i].startBeat - barBeats,
+        text: segs[i].cue,
+        chime: segs[i].kind === 'rest' ? 'rest' : 'set',
+      });
     }
   }
   const gap = Math.round(SPEECH_GAP_S * (bpm / 60));
@@ -270,7 +276,7 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
 
   if (segs) {
     for (const b of boundaryCues) {
-      events.push({ atBeat: b.atBeat, kind: 'segment', text: b.text });
+      events.push({ atBeat: b.atBeat, kind: 'segment', text: b.text, chime: b.chime });
       spoken.push(b.atBeat);
     }
   } else {
@@ -278,7 +284,7 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
       // set changes sit on the grid too: the last exhale before the set's first breath
       const setStart = Math.round((breathsIn(spans[0]) * set) / pose.sets) * breath;
       const atBeat = Math.max(delay + gap, setStart - barBeats);
-      events.push({ atBeat, kind: 'set', text: set === 1 ? 'Second set.' : `Set ${set + 1}.` });
+      events.push({ atBeat, kind: 'set', text: set === 1 ? 'Second set.' : `Set ${set + 1}.`, chime: 'set' });
       spoken.push(atBeat);
     }
   }
@@ -304,12 +310,15 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
     const material = coachingMaterial(pose, opts.rotation ?? 0);
     const phrases = [...new Set(spans.map((sp) => sp.phrase))];
     const used = new Set<string>();
+    const boundaryClearance = Math.max(gap, barBeats + 4);
     for (const sp of spans) {
       if (!working(sp)) continue;
       const n = breathsIn(sp);
       const h0 = holdFromBreath(sp); // coaching lives in the hold, not the entry
       const hold = n - h0;
       if (hold < COACH_MIN_BREATHS) continue;
+      const nextBoundary = boundaryCues.find((bc) => bc.atBeat > sp.startBeat)?.atBeat;
+      const hasClosingBoundary = nextBoundary !== undefined && nextBoundary < sp.endBeat;
       const fracs = hold >= COACH_DOUBLE_BREATHS ? [0.35, 0.7] : [0.5];
       for (const frac of fracs) {
         const line = material.find((l) => !used.has(l) && lineFitsSegment(l, sp, phrases));
@@ -319,7 +328,9 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
         for (let d = 0; d < hold && place === null; d++) {
           for (const k of d === 0 ? [want] : [want + d, want - d]) {
             if (k < h0 || k > n - 1) continue;
+            if (hasClosingBoundary && hold >= 2 && k === n - 1) continue;
             const b = inhaleStart(sp, k);
+            if (nextBoundary !== undefined && nextBoundary - b < boundaryClearance) continue;
             if (b > delay && free(b)) {
               place = b;
               break;

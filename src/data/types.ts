@@ -79,6 +79,19 @@ export interface MuscleGroup {
 
 export type PoseCategory = 'breathing' | 'standing' | 'floor';
 
+export type BreathCadence = 'pranayama' | 'lengthen-deepen' | '80-20' | 'natural' | 'kapalbhati';
+
+export interface ProprioceptiveAlignment {
+  /** Base of support and weight distribution (e.g., four corners of standing foot, pelvic neutrality) */
+  groundingAnchor: string;
+  /** Spinal lengthening cue before entering a fold, twist, or backbend */
+  axialExtension: string;
+  /** Opposing muscle contraction to safely release the target via reciprocal inhibition */
+  antagonistEngagement: string;
+  /** Clear distinction between productive muscular work/stretch and sharp joint compression */
+  jointGuardrail: string;
+}
+
 /**
  * One timed piece of a posture's class time: a side, a set, the
  * savasana/sit-up interludes of the floor series, or a breathing round.
@@ -270,6 +283,10 @@ export interface Pose {
   segments?: PoseSegment[];
   /** the classical (Light on Yoga) view of the posture; merged in by poses/index.ts */
   classical?: ClassicalNote;
+  /** Structured proprioceptive alignment micro-cues; merged in by poses/index.ts */
+  alignment?: ProprioceptiveAlignment;
+  /** Breath cadence profile for the posture; merged in by poses/index.ts */
+  breathCadence?: BreathCadence;
 }
 
 // ---------------------------------------------------------------- live rig

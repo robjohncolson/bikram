@@ -9,10 +9,10 @@ import type { PoseSegment } from '../types';
  */
 export const segments2026: Record<string, PoseSegment[]> = {
   'fixed-firm': [
-    { kind: 'set', label: 'First set', cue: 'Kneel between the heels — walk back onto the elbows, then the shoulders.', seconds: 45 },
+    { kind: 'set', label: 'First set', cue: 'Kneel between the heels — walk back onto the elbows, then the shoulders.', seconds: 48 },
     { kind: 'rest', label: 'Twenty-second savasana', cue: 'Twenty-second savasana.', seconds: 20 },
     { kind: 'situp', label: 'Sit-up', cue: 'Sit-up.', seconds: 10 },
-    { kind: 'set', label: 'Second set', cue: 'Second set — only as deep as the knees allow, arms overhead on the floor.', seconds: 40 },
+    { kind: 'set', label: 'Second set', cue: 'Second set — only as deep as the knees allow, arms overhead on the floor.', seconds: 48 },
     { kind: 'rest', label: 'Twenty-second savasana', cue: 'Twenty-second savasana.', seconds: 20 },
     { kind: 'situp', label: 'Sit-up', cue: 'Sit-up.', seconds: 10 },
   ],
@@ -53,11 +53,13 @@ export const segments2026: Record<string, PoseSegment[]> = {
     { kind: 'side', label: 'Second set — right leg', cue: 'Second set — right leg, head to the knee.', seconds: 25 },
     { kind: 'side', label: 'Second set — left leg', cue: 'Change legs.', seconds: 25 },
     { kind: 'set', label: 'Second set — stretching', cue: 'Both legs — grip the toes, pull, and stretch forward.', seconds: 25 },
+    { kind: 'rest', label: 'Twenty-second savasana', cue: 'Twenty-second savasana.', seconds: 20 },
+    { kind: 'situp', label: 'Sit-up', cue: 'Sit-up.', seconds: 10 },
   ],
 
   'spine-twisting': [
-    { kind: 'side', label: 'Right side', cue: 'Left leg folded, right foot over the knee — twist to the right, look over the right shoulder.', seconds: 50 },
-    { kind: 'side', label: 'Left side', cue: 'Other side — twist to the left, look over the left shoulder.', seconds: 40 },
+    { kind: 'side', label: 'Right side', cue: 'Left leg folded, right foot over the knee — twist to the right, look over the right shoulder.', seconds: 36 },
+    { kind: 'side', label: 'Left side', cue: 'Other side — twist to the left, look over the left shoulder.', seconds: 36 },
   ],
 
   kapalbhati: [

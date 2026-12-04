@@ -10,6 +10,14 @@ export const JOURNAL_KEY = 'yoga-journal-v1';
 const MAX_CLASSES = 400;
 const DAY_MS = 86_400_000;
 
+export type CheckInTag = 'restricted' | 'unstable';
+
+export interface PoseCheckInNote {
+  poseId: string;
+  tag: CheckInTag;
+  note: string;
+}
+
 export interface ClassRecord {
   startedAt: number;
   endedAt: number;
@@ -24,6 +32,8 @@ export interface ClassRecord {
   /** rehearsal debrief, once saved */
   handoffs?: number;
   recalled?: number;
+  /** post-session proprioceptive check-in notes (1-2 poses) */
+  checkIn?: PoseCheckInNote[];
 }
 
 export interface Journal {
@@ -31,6 +41,8 @@ export interface Journal {
   classes: ClassRecord[];
   /** local calendar days with any practice, 'YYYY-MM-DD', unique, sorted */
   days: string[];
+  /** poseId -> timestamp when its latest check-in highlight was dismissed */
+  dismissedNotes?: Record<string, number>;
 }
 
 export function emptyJournal(): Journal {
@@ -53,6 +65,30 @@ function newerJournal(data: unknown): boolean {
     typeof data.version === 'number' && data.version > 1;
 }
 
+function sanitizeCheckIn(raw: unknown): PoseCheckInNote[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: PoseCheckInNote[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const x = item as Partial<PoseCheckInNote>;
+    if (typeof x.poseId !== 'string' || x.poseId.length === 0 || x.poseId.length > 64) continue;
+    if (x.tag !== 'restricted' && x.tag !== 'unstable') continue;
+    const note = typeof x.note === 'string' ? x.note.trim().slice(0, 240) : '';
+    out.push({ poseId: x.poseId, tag: x.tag, note });
+    if (out.length >= 2) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeDismissed(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (k.length > 0 && k.length <= 64 && isNum(v)) out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function sanitize(data: unknown): Journal | null {
   if (!data || typeof data !== 'object') return null;
   const d = data as Partial<Journal>;
@@ -62,6 +98,7 @@ function sanitize(data: unknown): Journal | null {
     if (!c || typeof c !== 'object') continue;
     const r = c as Partial<ClassRecord>;
     if (!isNum(r.startedAt) || !isNum(r.endedAt) || !isNum(r.fromOrder) || !isNum(r.toOrder)) continue;
+    const checkIn = sanitizeCheckIn(r.checkIn);
     j.classes.push({
       startedAt: r.startedAt,
       endedAt: r.endedAt,
@@ -75,6 +112,7 @@ function sanitize(data: unknown): Journal | null {
         : {}),
       ...(isNum(r.handoffs) ? { handoffs: Math.floor(r.handoffs) } : {}),
       ...(isNum(r.recalled) ? { recalled: Math.floor(r.recalled) } : {}),
+      ...(checkIn ? { checkIn } : {}),
     });
   }
   j.classes = j.classes.slice(-MAX_CLASSES);
@@ -82,6 +120,8 @@ function sanitize(data: unknown): Journal | null {
   for (const k of Array.isArray(d.days) ? d.days : []) if (typeof k === 'string' && DAY_RE.test(k)) days.add(k);
   for (const c of j.classes) days.add(dayKey(c.endedAt));
   j.days = [...days].sort();
+  const dismissed = sanitizeDismissed(d.dismissedNotes);
+  if (dismissed) j.dismissedNotes = dismissed;
   return j;
 }
 
@@ -183,4 +223,31 @@ export function practiceStreak(j: Journal, now: number): number {
 /** Classes finished within the last `days` local days (today counts). */
 export function classesInLast(j: Journal, days: number, now: number): number {
   return j.classes.filter((c) => daysSince(c.endedAt, now) < days).length;
+}
+
+/**
+ * Latest active proprioceptive check-in note per pose (newest first),
+ * excluding any pose whose latest note was dismissed afterwards.
+ */
+export function latestPoseNotes(j: Journal): (PoseCheckInNote & { recordedAt: number })[] {
+  const seen = new Set<string>();
+  const out: (PoseCheckInNote & { recordedAt: number })[] = [];
+  for (let i = j.classes.length - 1; i >= 0; i--) {
+    const cls = j.classes[i];
+    if (!cls.checkIn?.length) continue;
+    for (const item of cls.checkIn) {
+      if (seen.has(item.poseId)) continue;
+      seen.add(item.poseId);
+      const dismissedAt = j.dismissedNotes?.[item.poseId] ?? 0;
+      if (cls.endedAt > dismissedAt) {
+        out.push({ ...item, recordedAt: cls.endedAt });
+      }
+    }
+  }
+  return out;
+}
+
+/** Dismiss a pose's active check-in highlight until a newer check-in is logged. */
+export function dismissPoseNote(j: Journal, poseId: string, now: number): void {
+  j.dismissedNotes = { ...(j.dismissedNotes ?? {}), [poseId]: now };
 }

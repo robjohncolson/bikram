@@ -773,3 +773,60 @@
     gap: 40px;
   }
 }
+
+/* ——— proprioceptive alignment & personal check-in banner */
+.pd-checkin-note {
+  margin-top: 22px;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-color: color-mix(in srgb, var(--ember) 45%, var(--border));
+  background: color-mix(in srgb, var(--ember) 7%, var(--bg-raised));
+}
+
+.pd-checkin-text {
+  margin-top: 4px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.pd-checkin-dismiss {
+  flex: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.pd-checkin-dismiss:hover {
+  color: var(--text);
+  border-color: var(--text-faint);
+}
+
+.pd-align {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px 24px;
+}
+
+.pd-align dt {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ember-text);
+  margin-bottom: 4px;
+}
+
+.pd-align dd {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--text-soft);
+}

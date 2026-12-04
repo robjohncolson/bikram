@@ -7,6 +7,7 @@ import { dayKey, emptyJournal, recordClass } from '../trainer';
 import { eligibleHandoff, guardClassUnload, practicedSpan, rehearsalDelay, shouldReorient, practiceSaveMessage, segmentSettings, segmentBeatPhase, stopClassPlayback } from './pacerLifecycle';
 import { RehearsalDebrief } from './Pacer';
 import { PacerClassMode } from './PacerClassMode';
+import { ProprioceptiveCheckIn } from './ProprioceptiveCheckIn';
 
 describe('pacer lifecycle', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -138,4 +139,72 @@ it('addresses pulse counts from the hold and silences entry and recovery', () =>
     expect(segmentBeatPhase(track, end - 1).quiet).toBe(false);
     expect(segmentBeatPhase(track, end)).toMatchObject({ quiet: true, pulseBeat: 60 / (i + 1) });
   });
+});
+
+it('shows proprioceptive alignment cues only during active working holds in class mode', () => {
+  vi.stubGlobal('document', { fullscreenEnabled: false });
+  const camel = poses.find((p) => p.id === 'camel')!;
+  const baseProps = {
+    pose: camel,
+    alignmentCues: true,
+    adaptiveCadence: true,
+    breath: { phase: 'inhale' as const, seconds: 6 },
+    paused: false,
+    progress: 0.5,
+    posture: 22,
+    postureCount: 26,
+    canBack: true,
+    canNext: true,
+    onBack: () => {},
+    onNext: () => {},
+    onTogglePause: () => {},
+    onExit: () => {},
+  };
+
+  // active working hold shows 80/20 cadence and alignment micro-cue
+  const camelTrack = buildPoseTrack(camel, 60);
+  const activeHtml = renderToStaticMarkup(
+    <MemoryRouter>
+      <PacerClassMode
+        {...baseProps}
+        track={camelTrack}
+        segmentKind="set"
+        position={{ index: 0, label: 'First set', kind: 'set', beatsLeft: 36, beatsIn: 36, beats: 72, breath: 3, breaths: 6, phase: 'inhale', beatInBar: 0, barBeats: 6, entering: false }}
+      />
+    </MemoryRouter>,
+  );
+  expect(activeHtml).toContain('80/20 · sip in');
+  expect(activeHtml).toContain(camel.alignment!.groundingAnchor);
+
+  // walk-in transition (entering: true) hides alignment cues
+  const enteringHtml = renderToStaticMarkup(
+    <MemoryRouter>
+      <PacerClassMode
+        {...baseProps}
+        segmentKind="set"
+        position={{ index: 0, label: 'First set', kind: 'set', beatsLeft: 66, beatsIn: 6, beats: 72, breath: 0, breaths: 6, phase: 'inhale', beatInBar: 0, barBeats: 6, entering: true }}
+      />
+    </MemoryRouter>,
+  );
+  expect(enteringHtml).not.toContain(camel.alignment!.groundingAnchor);
+
+  // rest segment hides alignment cues
+  const restHtml = renderToStaticMarkup(
+    <MemoryRouter>
+      <PacerClassMode
+        {...baseProps}
+        segmentKind="rest"
+        position={{ index: 1, label: 'Twenty-second savasana', kind: 'rest', beatsLeft: 18, beatsIn: 6, beats: 24, breath: 0, breaths: 2, phase: 'inhale', beatInBar: 0, barBeats: 6, entering: false }}
+      />
+    </MemoryRouter>,
+  );
+  expect(restHtml).not.toContain(camel.alignment!.groundingAnchor);
+});
+
+it('renders the post-session proprioceptive check-in picker cleanly', () => {
+  const html = renderToStaticMarkup(<ProprioceptiveCheckIn poses={[poses[1], poses[21]]} />);
+  expect(html).toContain('Proprioceptive check-in');
+  expect(html).toContain(poses[1].englishName);
+  expect(html).toContain(poses[21].englishName);
+  expect(html).toContain('Save check-in (0/2)');
 });

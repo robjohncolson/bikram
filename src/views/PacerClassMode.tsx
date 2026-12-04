@@ -8,6 +8,7 @@ import { holdUntilLoaded } from '../components/rigFallback';
 import type { BreathPhase } from '../components/PoseMotion';
 import { clipSeconds, figureFrameAt, figurePlan, figurePoseAt, planEnd, segmentTimeline } from '../pacer';
 import type { CueLayer, FigureFrame, FigurePlan, FigurePose, PoseTrack, SegmentPosition } from '../pacer';
+import type { PoseCheckInNote } from '../trainer';
 import { figureBeatProgress, keepPausedPulseFrame } from './pacerLifecycle';
 import './PacerClassMode.css';
 
@@ -56,6 +57,14 @@ export interface PacerClassModeProps {
   eyebrow?: string;
   /** false disables the pause control (final savasana just runs) */
   canPause?: boolean;
+  /** show one proprioceptive alignment cue at a time during active working holds */
+  alignmentCues?: boolean;
+  /** adapt breath ring & label to 80/20 or lengthen/deepen cadence */
+  adaptiveCadence?: boolean;
+  /** personal check-in reminder for this posture from a prior session */
+  personalNote?: PoseCheckInNote;
+  /** toggle alignment cues from inside class mode */
+  onToggleAlignmentCues?: () => void;
   /** whole-class progress, 0–1 */
   progress: number;
   posture: number;
@@ -348,7 +357,46 @@ export function PacerClassMode(props: PacerClassModeProps) {
   const ringPhase = pulse ? 'pulse' : props.breath ? (props.breath.phase === 'inhale' ? 'in' : 'out') : 'idle';
   const ringRef = usePausableTransition(props.paused);
   const ringStyle = { '--phase-dur': `${props.breath?.seconds ?? 6}s` } as CSSProperties;
-  const phaseWord = pulse ? 'Pulse' : props.breath ? (props.breath.phase === 'inhale' ? 'Inhale' : 'Exhale') : '';
+  const isWorkingHold = Boolean(pos && !pos.entering && props.segmentKind !== 'rest' && props.segmentKind !== 'situp' && !props.hidden);
+  const activeCadence = props.adaptiveCadence && isWorkingHold ? props.pose.breathCadence : undefined;
+  const phaseWord = pulse
+    ? 'Pulse'
+    : props.breath
+      ? activeCadence === '80-20'
+        ? props.breath.phase === 'inhale'
+          ? '80/20 · sip in'
+          : '80/20 · steady out'
+        : activeCadence === 'lengthen-deepen'
+          ? props.breath.phase === 'inhale'
+            ? 'Inhale · lengthen'
+            : 'Exhale · deepen'
+          : props.breath.phase === 'inhale'
+            ? 'Inhale'
+            : 'Exhale'
+      : '';
+
+  const activeCue = useMemo(() => {
+    if (!props.alignmentCues || !isWorkingHold || !props.pose.alignment || !pos) return null;
+    const a = props.pose.alignment;
+    const items: { label: string; text: string; personal?: boolean }[] = [];
+    if (props.personalNote) {
+      items.push({
+        label: `Your focus · ${props.personalNote.tag}`,
+        text: props.personalNote.note || `Marked ${props.personalNote.tag} last class — move deliberately.`,
+        personal: true,
+      });
+    }
+    items.push(
+      { label: 'Grounding anchor', text: a.groundingAnchor },
+      { label: 'Axial extension', text: a.axialExtension },
+      { label: 'Active engagement', text: a.antagonistEngagement },
+      { label: 'Joint guardrail', text: a.jointGuardrail },
+    );
+    const span = track?.spans[pos.index];
+    const entryBreaths = span && track.breathBeats > 0 ? Math.round(span.entryBeats / track.breathBeats) : 0;
+    const holdBreath = Math.max(0, pos.breath - entryBreaths);
+    return items[holdBreath % items.length];
+  }, [props.alignmentCues, isWorkingHold, props.pose.alignment, props.personalNote, pos, track]);
 
   // announce segment changes politely; the beat-by-beat state stays silent
   const [announced, setAnnounced] = useState('');
@@ -383,6 +431,7 @@ export function PacerClassMode(props: PacerClassModeProps) {
             ref={ringRef}
             className="cm-ring"
             data-phase={ringPhase}
+            data-cadence={activeCadence === '80-20' ? '80-20' : undefined}
             style={ringStyle}
             key={pulse ? `p${pos?.beatsIn ?? 0}` : 'ring'}
             aria-hidden="true"
@@ -440,6 +489,12 @@ export function PacerClassMode(props: PacerClassModeProps) {
             )}
           </p>
           {props.nextCue && <p className="cm-nextcue">Next cue · {props.nextCue}</p>}
+          {activeCue && (
+            <div className="cm-align" data-personal={activeCue.personal ? '' : undefined}>
+              <span className="cm-align-label">{activeCue.label}</span>
+              <p className="cm-align-text">{activeCue.text}</p>
+            </div>
+          )}
           {props.paused && <p className="cm-paused">paused</p>}
         </div>
       </main>
@@ -472,6 +527,15 @@ export function PacerClassMode(props: PacerClassModeProps) {
           <button type="button" onClick={props.onNext} disabled={!props.canNext} aria-label="Skip forward one posture">
             Next ›
           </button>
+          {props.onToggleAlignmentCues && (
+            <button
+              type="button"
+              aria-pressed={Boolean(props.alignmentCues)}
+              onClick={props.onToggleAlignmentCues}
+            >
+              {props.alignmentCues ? 'Cues: On' : 'Cues: Off'}
+            </button>
+          )}
           {document.fullscreenEnabled && (
             <button type="button" onClick={toggleFullscreen}>
               {isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}

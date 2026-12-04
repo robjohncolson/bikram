@@ -66,9 +66,12 @@ function journalLines(j: Journal, now: number): string {
     .map((c) => {
       const d = new Date(c.startedAt).toISOString().slice(0, 10);
       const ago = Math.round((now - c.endedAt) / 86_400_000);
+      const notes = c.checkIn?.length
+        ? `; check-in: ${c.checkIn.map((n) => `${n.poseId} [${n.tag}]${n.note ? `: ${n.note}` : ''}`).join(' | ')}`
+        : '';
       return `${d} (${ago} d ago): program ${c.program ?? 'full'}, postures ${c.fromOrder}–${c.toOrder}, ${Math.round(
         c.pacedSeconds / 60,
-      )} min at ${c.bpm} BPM${c.rehearsed ? ', rehearsed' : ''}`;
+      )} min at ${c.bpm} BPM${c.rehearsed ? ', rehearsed' : ''}${notes}`;
     })
     .join('\n');
 }

@@ -966,3 +966,89 @@
 .pc-library-practice { padding: 24px; margin-top: 20px; }
 .pc-library-practice h2 { font-size: 24px; }
 .pc-library-practice p { margin: 12px 0; }
+
+/* ————————————————————————————————————————————— active alignment strip & check-in focus */
+.pc-align {
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pc-align-personal {
+  font-size: 13.5px;
+  color: var(--ember-text);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pc-align-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px 16px;
+}
+
+.pc-align-grid dt {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ember-text);
+  margin-bottom: 2px;
+}
+
+.pc-align-grid dd {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+.pc-focus-notes {
+  margin-top: 18px;
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pc-focus-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pc-focus-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.pc-focus-item:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.pc-focus-pose {
+  font-weight: 700;
+  font-size: 14.5px;
+}
+
+.pc-focus-pose a:hover {
+  color: var(--ember-text);
+}
+
+.pc-focus-note {
+  margin-top: 3px;
+  font-size: 13.5px;
+}

@@ -12,6 +12,8 @@ import {
   recordClass,
   saveJournal,
   touchPracticeDay,
+  latestPoseNotes,
+  dismissPoseNote,
 } from './journal';
 
 const DAY = 86_400_000;
@@ -156,5 +158,57 @@ describe('practice journal', () => {
     const recovered = loadJournal();
     window.localStorage.setItem = () => { throw new Error('quota'); };
     expect(saveJournal(recovered)).toBe(false);
+  });
+
+  it('persists, sanitizes, surfaces, and dismisses post-session proprioceptive check-ins', () => {
+    const j = emptyJournal();
+    recordClass(j, rec(NOW - DAY));
+    amendLastClass(j, {
+      checkIn: [
+        { poseId: 'camel', tag: 'restricted', note: 'Lift sternum upward before dropping back.' },
+        { poseId: 'standing-bow', tag: 'unstable', note: 'Root standing big toe mound.' },
+      ],
+    });
+    saveJournal(j);
+    const loaded = loadJournal();
+    expect(lastClass(loaded)?.checkIn).toHaveLength(2);
+    expect(latestPoseNotes(loaded)).toEqual([
+      { poseId: 'camel', tag: 'restricted', note: 'Lift sternum upward before dropping back.', recordedAt: NOW - DAY },
+      { poseId: 'standing-bow', tag: 'unstable', note: 'Root standing big toe mound.', recordedAt: NOW - DAY },
+    ]);
+
+    dismissPoseNote(loaded, 'camel', NOW);
+    saveJournal(loaded);
+    const afterDismiss = loadJournal();
+    expect(latestPoseNotes(afterDismiss).map((n) => n.poseId)).toEqual(['standing-bow']);
+
+    // a newer class check-in re-surfaces the pose
+    recordClass(afterDismiss, rec(NOW + 10_000, {
+      checkIn: [{ poseId: 'camel', tag: 'restricted', note: 'Keep glutes active.' }],
+    }));
+    expect(latestPoseNotes(afterDismiss).map((n) => n.poseId)).toEqual(['camel', 'standing-bow']);
+
+    // invalid tags or >2 entries are sanitized cleanly
+    window.localStorage.setItem(
+      JOURNAL_KEY,
+      JSON.stringify({
+        version: 1,
+        classes: [{
+          ...rec(NOW),
+          checkIn: [
+            { poseId: 'eagle', tag: 'bad', note: 'skip' },
+            { poseId: 'tree', tag: 'unstable', note: '  ' + 'x'.repeat(300) },
+            { poseId: 'cobra', tag: 'restricted', note: 'keep ribs long' },
+            { poseId: 'bow', tag: 'restricted', note: 'extra' },
+          ],
+        }],
+        days: [],
+      }),
+    );
+    const sanitized = loadJournal();
+    expect(lastClass(sanitized)?.checkIn).toHaveLength(2);
+    expect(lastClass(sanitized)?.checkIn?.[0].poseId).toBe('tree');
+    expect(lastClass(sanitized)?.checkIn?.[0].note.length).toBe(240);
+    expect(lastClass(sanitized)?.checkIn?.[1].poseId).toBe('cobra');
   });
 });

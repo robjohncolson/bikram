@@ -20,8 +20,10 @@ export {
   daysSince,
   practiceStreak,
   classesInLast,
+  latestPoseNotes,
+  dismissPoseNote,
 } from './journal';
-export type { Journal, ClassRecord } from './journal';
+export type { Journal, ClassRecord, CheckInTag, PoseCheckInNote } from './journal';
 export {
   NEW_PER_SESSION,
   QUEUE_CAP,

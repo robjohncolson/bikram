@@ -50,8 +50,8 @@ describe('class programs', () => {
     }
     // a spine posture keeps its face-down rest after the first set
     expect(firstSetOnly(byId('cobra')).segments!.map((s) => s.kind)).toEqual(['set', 'rest']);
-    expect(firstSetOnly(byId('cobra')).approxTotalSeconds).toBe(55);
-    expect(firstSetOnly(byId('half-moon')).approxTotalSeconds).toBe(240);
+    expect(firstSetOnly(byId('cobra')).approxTotalSeconds).toBe(32);
+    expect(firstSetOnly(byId('half-moon')).approxTotalSeconds).toBe(216);
     // no second set authored: taken whole, same object
     expect(firstSetOnly(byId('spine-twisting'))).toBe(byId('spine-twisting'));
   });

@@ -54,7 +54,15 @@ export interface BeatPhase {
   quiet?: boolean;
 }
 
-type MetronomeSettings = PacerSettings & Pick<NonNullable<PoseSegment['pacer']>, 'pulsesPerBeat' | 'pulses'>;
+export type BreathAudioStyle = 'ticks' | 'swell' | 'off';
+export type BreathAudioCadence = 'even' | 'lengthen-deepen' | '80-20';
+export type CueToneKind = 'warn' | 'change' | 'end' | 'rest' | 'set';
+
+type MetronomeSettings = PacerSettings &
+  Pick<NonNullable<PoseSegment['pacer']>, 'pulsesPerBeat' | 'pulses'> & {
+    breathAudio?: BreathAudioStyle;
+    cadence?: BreathAudioCadence;
+  };
 
 export interface Metronome {
   /** create/resume audio and start ticking (call from a user gesture) */
@@ -74,8 +82,8 @@ export interface Metronome {
   now(): number;
   /** gentle two-note chime (class pacer pose changes) */
   chime(): void;
-  /** sampler tones: 'warn' pre-change tick, 'change' hand-off chime, 'end' closing bell */
-  cue(kind: 'warn' | 'change' | 'end'): void;
+  /** sampler tones: 'warn' pre-change tick, 'change' hand-off chime, 'rest'/'set' soft bowls, 'end' closing bell */
+  cue(kind: CueToneKind): void;
   /** silence the beat ticks (chimes, bells and cues still sound) — final savasana */
   setQuiet(quiet: boolean): void;
   /**
@@ -151,8 +159,54 @@ export function createMetronome(
     osc.stop(time + decay + 0.05);
   }
 
+  function bowl(time: number, freq: number, peak: number, attack: number, decay: number) {
+    if (!ctx || !master) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, time);
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.exponentialRampToValueAtTime(peak, time + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + attack + decay);
+    osc.connect(gain).connect(master);
+    osc.start(time);
+    osc.stop(time + attack + decay + 0.05);
+  }
+
+  function swellSound(time: number, currentBar: number) {
+    if (!ctx || !master) return;
+    const barDur = Math.max(0.6, currentBarBeats * stepSeconds * divisions);
+    const span = Math.min(4.8, barDur * 0.75);
+    const inhale = currentBar % 2 === 0;
+    const is8020 = settings.cadence === '80-20';
+    const fStart = inhale ? (is8020 ? 261.63 : 220) : is8020 ? 293.66 : 261.63;
+    const fEnd = inhale ? (is8020 ? 293.66 : 261.63) : is8020 ? 246.94 : 196.0;
+    const attack = inhale ? Math.min(0.9, span * (is8020 ? 0.25 : 0.4)) : Math.min(0.45, span * 0.2);
+    const release = Math.max(0.35, span - attack);
+    const peak = is8020 ? 0.24 : 0.22;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(fStart, time);
+    osc.frequency.exponentialRampToValueAtTime(fEnd, time + span);
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.exponentialRampToValueAtTime(peak, time + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + attack + release);
+    osc.connect(gain).connect(master);
+    tickOsc = osc;
+    osc.start(time);
+    osc.stop(time + attack + release + 0.05);
+  }
+
   function tickSound(time: number, b: number, currentBar: number) {
     const pulse = currentBarBeats === 1;
+    const style = settings.breathAudio ?? 'ticks';
+    if (style === 'off') return;
+    if (style === 'swell' && !pulse) {
+      if (b === 0) swellSound(time, currentBar);
+      return;
+    }
     if (b === 0) {
       if (pulse) {
         blip(time, 560, 0.85, 0.09); // kapalbhati: every pulse firm
@@ -284,7 +338,13 @@ export function createMetronome(
     },
     update(partial) {
       const merged = { ...settings, ...partial };
-      settings = { ...clampSettings(merged), pulsesPerBeat: merged.pulsesPerBeat, pulses: merged.pulses };
+      settings = {
+        ...clampSettings(merged),
+        pulsesPerBeat: merged.pulsesPerBeat,
+        pulses: merged.pulses,
+        breathAudio: merged.breathAudio ?? settings.breathAudio,
+        cadence: merged.cadence ?? settings.cadence,
+      };
       if (master && ctx) {
         master.gain.setTargetAtTime(settings.muted ? 0 : settings.volume, ctx.currentTime, 0.02);
       }
@@ -307,14 +367,20 @@ export function createMetronome(
       if (!ensureAudio() || !ctx) return;
       const t = ctx.currentTime + 0.02;
       if (kind === 'warn') {
-        blip(t, 880, 0.45, 0.08); // one bright tick
+        blip(t, 880, 0.45, 0.08); // one subtle tick
       } else if (kind === 'change') {
-        blip(t, 523.25, 0.6, 0.25); // C5
-        blip(t + 0.18, 659.25, 0.6, 0.35); // E5
+        bowl(t, 523.25, 0.42, 0.02, 0.45); // C5
+        bowl(t + 0.18, 659.25, 0.42, 0.02, 0.55); // E5
+      } else if (kind === 'rest') {
+        bowl(t, 329.63, 0.36, 0.028, 0.7); // E4 -> B3, releasing chime
+        bowl(t + 0.22, 246.94, 0.38, 0.028, 0.85);
+      } else if (kind === 'set') {
+        bowl(t, 293.66, 0.36, 0.028, 0.65); // D4 -> A4, gathering chime
+        bowl(t + 0.2, 440.0, 0.38, 0.028, 0.75);
       } else {
-        blip(t, 659.25, 0.55, 0.3); // E5 → C5 → G4, a settling bell
-        blip(t + 0.35, 523.25, 0.55, 0.3);
-        blip(t + 0.7, 392.0, 0.6, 0.6);
+        bowl(t, 659.25, 0.48, 0.025, 0.5); // E5 -> C5 -> G4, settling bell
+        bowl(t + 0.35, 523.25, 0.48, 0.025, 0.55);
+        bowl(t + 0.7, 392.0, 0.52, 0.025, 0.85);
       }
     },
     dispose() {
