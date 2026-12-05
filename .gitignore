@@ -35,3 +35,6 @@ __pycache__/
 
 # agent worktrees (Claude Code)
 .claude/worktrees/
+
+# OpenCode wave worker logs
+.opencode-logs/

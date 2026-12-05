@@ -22,7 +22,7 @@ describe('posture practice surfaces', () => {
     expect(html).not.toContain('/train?drill=');
     expect(html).not.toContain('memory ·');
     expect(html).not.toContain('hand-off ·');
-    expect(html).toContain('href="/?from=2"');
+    expect(html).toContain('href="/bikram?from=2"');
   });
 
   it('restores both drills and memory status with study on', () => {
@@ -32,7 +32,7 @@ describe('posture practice surfaces', () => {
     expect(html).toContain('/train?drill=tr:2');
     expect(html).toContain('memory ·');
     expect(html).toContain('hand-off ·');
-    expect(html).toContain('href="/?from=2"');
+    expect(html).toContain('href="/bikram?from=2"');
   });
 
   it('keeps cautions before the closed classical disclosure and its anchor', () => {

@@ -92,7 +92,7 @@ function PracticeRow({ pose, next }: { pose: Pose; next?: Pose }) {
             Drill the hand-off →
           </Link>
         )}
-        <Link className="pd-practice-link" to={`/?from=${pose.order}`}>
+        <Link className="pd-practice-link" to={`/bikram?from=${pose.order}`}>
           Practise from here →
         </Link>
       </span>

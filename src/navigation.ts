@@ -8,8 +8,12 @@ export function moreItems(study = STUDY) {
   ];
 }
 
-export function navigationSection(path: string): 'practice' | 'sequence' | 'library' | 'more' | undefined {
-  if (path === '/' || path === '/pace' || path === '/practice/library') return 'practice';
+export function navigationSection(
+  path: string,
+): 'qigong' | 'bikram' | 'practice' | 'sequence' | 'library' | 'more' | undefined {
+  if (path === '/' || path === '/qigong' || path.startsWith('/qigong/')) return 'qigong';
+  if (path === '/bikram' || path === '/pace' || path.startsWith('/bikram/')) return 'bikram';
+  if (path === '/practice/library') return 'practice';
   if (path === '/sequence' || path.startsWith('/pose/')) return 'sequence';
   if (path === '/library' || path.startsWith('/library/')) return 'library';
   if (['/explore', '/today', '/train'].some((route) => path === route || path.startsWith(`${route}/`))) return 'more';

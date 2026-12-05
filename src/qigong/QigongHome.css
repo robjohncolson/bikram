@@ -1,0 +1,538 @@
+/* ————————————————————————————————————————————————————————————————
+   Qigong landing page.
+
+   Everything here is scoped under `.qg-home`, which also carries
+   `.sanctuary-root` from `qigong.css`. Colours come only from those
+   tokens (no hex/rgb literals), every fixed text size is >= 12px, and
+   links keep fingertip-sized targets on coarse pointers.
+   ———————————————————————————————————————————————————————————————— */
+
+.qg-home {
+  min-height: 100%;
+  background:
+    radial-gradient(
+      circle at 82% -12%,
+      color-mix(in srgb, var(--sanctuary-amber) 10%, transparent),
+      transparent 46%
+    ),
+    linear-gradient(180deg, var(--sanctuary-bg-top), var(--sanctuary-bg) 34%, var(--sanctuary-bg));
+}
+
+.qg-home-shell {
+  width: min(100%, 1080px);
+  margin: 0 auto;
+  padding: clamp(32px, 6vw, 64px) max(20px, env(safe-area-inset-right))
+    max(64px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: clamp(32px, 5vw, 52px);
+}
+
+/* ——————————————————————————————————————————————— hero */
+
+.qg-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+}
+
+.qg-hero-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(32px, 6vw, 52px);
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  color: var(--sanctuary-text);
+  text-wrap: balance;
+}
+
+.qg-hero-lede {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--sanctuary-soft);
+  max-width: 58ch;
+}
+
+/* ——————————————————————————————————————————————— weekly state-transfer */
+
+.qg-anchor-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  padding: clamp(20px, 3vw, 28px);
+  background:
+    radial-gradient(
+      circle at 0% 0%,
+      color-mix(in srgb, var(--sanctuary-amber) 12%, transparent),
+      transparent 48%
+    ),
+    var(--sanctuary-surface);
+  border: 1px solid var(--sanctuary-border);
+  border-radius: var(--sanctuary-radius);
+}
+
+@media (min-width: 860px) {
+  .qg-anchor-band {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 32px;
+  }
+}
+
+.qg-anchor-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.qg-anchor-copy .qg-eyebrow {
+  margin: 0;
+}
+
+.qg-anchor-quote {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(20px, 2.6vw, 26px);
+  line-height: 1.35;
+  color: var(--sanctuary-amber-strong);
+  text-wrap: pretty;
+}
+
+.qg-anchor-meta {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--sanctuary-soft);
+}
+
+.qg-anchor-empty {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--sanctuary-soft);
+  max-width: 48ch;
+}
+
+/* seven-day strip */
+
+.qg-week {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.qg-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 2px 8px;
+  border-radius: var(--sanctuary-radius-sm);
+  border: 1px solid var(--sanctuary-border);
+  background: color-mix(in srgb, var(--sanctuary-bg) 46%, transparent);
+}
+
+.qg-day[data-practiced='true'] {
+  border-color: color-mix(in srgb, var(--sanctuary-jade) 45%, var(--sanctuary-border));
+  background: color-mix(in srgb, var(--sanctuary-jade) 10%, transparent);
+}
+
+.qg-day[data-anchor='true'] {
+  border-color: var(--sanctuary-amber);
+  background: color-mix(in srgb, var(--sanctuary-amber) 14%, transparent);
+}
+
+.qg-day[data-today='true'] {
+  box-shadow: inset 0 0 0 1px var(--sanctuary-amber);
+}
+
+.qg-day-name {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sanctuary-faint);
+}
+
+.qg-day[data-today='true'] .qg-day-name {
+  color: var(--sanctuary-amber-strong);
+}
+
+.qg-day-num {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--sanctuary-text);
+}
+
+.qg-day-marks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 18px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.qg-mark--baseline {
+  color: var(--sanctuary-jade);
+}
+
+.qg-mark--sacramental {
+  color: var(--sanctuary-amber-strong);
+}
+
+.qg-day-empty {
+  color: var(--sanctuary-faint);
+}
+
+.qg-week-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 2px;
+}
+
+.qg-week-legend,
+.qg-week-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--sanctuary-faint);
+}
+
+.qg-week-legend .qg-mark--baseline,
+.qg-week-legend .qg-mark--sacramental {
+  margin-left: 4px;
+}
+
+.qg-week-legend .qg-mark--baseline:first-child {
+  margin-left: 0;
+}
+
+/* ——————————————————————————————————————————————— quick launchers */
+
+.qg-launchers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (min-width: 760px) {
+  .qg-launchers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.qg-launch {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 26px 26px 24px;
+  border-radius: var(--sanctuary-radius);
+  border: 1px solid var(--sanctuary-border);
+  background: var(--sanctuary-surface);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color 0.2s ease,
+    background 0.2s ease,
+    transform 0.2s ease;
+}
+
+.qg-launch:hover {
+  border-color: var(--sanctuary-amber);
+  transform: translateY(-2px);
+}
+
+.qg-launch:focus-visible {
+  outline: 2px solid var(--sanctuary-amber);
+  outline-offset: 2px;
+}
+
+.qg-launch--ceremony {
+  background:
+    radial-gradient(
+      circle at 100% 0%,
+      color-mix(in srgb, var(--sanctuary-amber) 12%, transparent),
+      transparent 55%
+    ),
+    var(--sanctuary-surface-raised);
+  border-color: color-mix(in srgb, var(--sanctuary-amber) 34%, var(--sanctuary-border));
+}
+
+.qg-launch-title {
+  font-family: var(--font-display);
+  font-size: clamp(21px, 2.4vw, 25px);
+  font-weight: 600;
+  line-height: 1.18;
+  color: var(--sanctuary-text);
+  text-wrap: balance;
+}
+
+.qg-launch-desc {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--sanctuary-soft);
+  max-width: 46ch;
+}
+
+.qg-launch-meta {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--sanctuary-faint);
+}
+
+.qg-launch-go {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sanctuary-amber-strong);
+}
+
+/* ——————————————————————————————————————————————— course grid */
+
+.qg-course-section {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.qg-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-width: 640px;
+}
+
+.qg-section-head .qg-eyebrow {
+  margin: 0;
+}
+
+.qg-section-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(24px, 3.4vw, 32px);
+  font-weight: 600;
+  line-height: 1.16;
+  color: var(--sanctuary-text);
+  text-wrap: balance;
+}
+
+.qg-section-lede {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--sanctuary-soft);
+}
+
+.qg-course {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (min-width: 760px) {
+  .qg-course {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.qg-module {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 22px 22px 20px;
+  border-radius: var(--sanctuary-radius);
+  border: 1px solid var(--sanctuary-border);
+  background: var(--sanctuary-surface);
+}
+
+.qg-module-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.qg-module-order {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--sanctuary-amber);
+}
+
+.qg-module-duration {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--sanctuary-faint);
+}
+
+.qg-module-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--sanctuary-text);
+  text-wrap: balance;
+}
+
+.qg-module-sub {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--sanctuary-soft);
+}
+
+.qg-module-checkpoint {
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--sanctuary-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--sanctuary-jade) 28%, transparent);
+  background: color-mix(in srgb, var(--sanctuary-jade) 7%, transparent);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--sanctuary-soft);
+}
+
+.qg-module-checkpoint-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--sanctuary-jade);
+  margin-bottom: 3px;
+}
+
+.qg-module-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.qg-module-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sanctuary-faint);
+}
+
+.qg-module-start {
+  text-decoration: none;
+}
+
+/* ——————————————————————————————————————————————— doorways */
+
+.qg-doors-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 6px;
+  border-top: 1px solid var(--sanctuary-border);
+}
+
+.qg-doors-title {
+  font-size: clamp(20px, 2.6vw, 24px);
+  margin-top: 16px;
+}
+
+.qg-doors {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 680px) {
+  .qg-doors {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.qg-door {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 18px 20px;
+  border-radius: var(--sanctuary-radius-sm);
+  border: 1px solid var(--sanctuary-border);
+  background: color-mix(in srgb, var(--sanctuary-surface) 78%, transparent);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease;
+}
+
+.qg-door:hover {
+  border-color: var(--sanctuary-amber);
+  background: var(--sanctuary-surface);
+}
+
+.qg-door:focus-visible {
+  outline: 2px solid var(--sanctuary-amber);
+  outline-offset: 2px;
+}
+
+.qg-door-title {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--sanctuary-text);
+}
+
+.qg-door-desc {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--sanctuary-soft);
+}
+
+.qg-door-go {
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--sanctuary-amber-strong);
+}
+
+/* ——————————————————————————————————————————————— motion & touch */
+
+@media (pointer: coarse) {
+  .qg-launch,
+  .qg-door,
+  .qg-module-start {
+    min-height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qg-launch,
+  .qg-door {
+    transition: none;
+  }
+
+  .qg-launch:hover {
+    transform: none;
+  }
+}

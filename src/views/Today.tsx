@@ -183,7 +183,7 @@ function Lens({ lens, now, onDisable }: { lens: TodayLens; now: number; onDisabl
           <p className="td-links">
             <Link to={`/pose/${potd.id}`}>Read the posture →</Link>
             {STUDY && <Link to={`/train?drill=id:${potd.id}`}>Drill it →</Link>}
-            <Link to={`/?from=${potd.order}`}>Class from here →</Link>
+            <Link to={`/bikram?from=${potd.order}`}>Class from here →</Link>
           </p>
         </div>
         <PoseFigure pose={potd} size={110} />

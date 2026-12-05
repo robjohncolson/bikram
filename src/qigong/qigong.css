@@ -1,0 +1,550 @@
+/* ————————————————————————————————————————————————————————————————
+   Qigong Sanctuary theme.
+
+   All colours live here as `--sanctuary-*` custom properties scoped to
+   `.sanctuary-root`, so the warm 26&2 palette in `src/styles/global.css`
+   (and the tests that pin it) are never touched. Views that mount under
+   the Qigong experience add `sanctuary-root` to their page wrapper; the
+   threshold card and the debrief carry the class themselves so they also
+   work when rendered on their own.
+
+   Shared primitives other Qigong views may reuse:
+     .qg-panel            raised surface card
+     .qg-eyebrow          small amber label above a heading
+     .qg-title / .qg-sub  dialog headings
+     .qg-label / .qg-hint form labels and quiet helper text
+     .qg-btn              pill button (--primary / --quiet modifiers)
+     .qg-input/.qg-textarea  form fields
+     .qg-choice / .qg-seg segmented choice buttons (aria-pressed)
+     .qg-switch           checkbox row
+     .qg-slider           labelled 1–5 range row
+     .qg-modal-layer/.qg-modal  centred overlay and its panel
+
+   No hex/rgb literals appear outside the token block; the two Qigong
+   views that use these primitives live outside `src/views/*.css` and
+   `src/components/*.css`, which the Android/contrast tests police.
+   ———————————————————————————————————————————————————————————————— */
+
+.sanctuary-root {
+  --sanctuary-bg: #0c110e;
+  --sanctuary-bg-top: #121a15;
+  --sanctuary-surface: #17211a;
+  --sanctuary-surface-raised: #1f2b23;
+  --sanctuary-border: #33443a;
+  --sanctuary-border-strong: #4f6555;
+  --sanctuary-amber: #dfa863;
+  --sanctuary-amber-strong: #f4c98c;
+  --sanctuary-jade: #8dbd9c;
+  --sanctuary-text: #edf2e9;
+  --sanctuary-soft: #b7c2b1;
+  --sanctuary-faint: #9caa96;
+  --sanctuary-on-amber: #1b140a;
+  --sanctuary-danger: #e09a86;
+  --sanctuary-radius: 18px;
+  --sanctuary-radius-sm: 12px;
+
+  color: var(--sanctuary-text);
+  color-scheme: dark;
+  font-family: var(--font-body);
+}
+
+.sanctuary-root ::selection {
+  background: color-mix(in srgb, var(--sanctuary-amber) 38%, transparent);
+  color: var(--sanctuary-text);
+}
+
+/* ——————————————————————————————————————————————— shared primitives */
+
+.qg-panel {
+  background: var(--sanctuary-surface);
+  border: 1px solid var(--sanctuary-border);
+  border-radius: var(--sanctuary-radius);
+}
+
+.qg-eyebrow {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--sanctuary-amber);
+}
+
+.qg-title {
+  font-family: var(--font-display);
+  font-size: clamp(22px, 3.2vw, 28px);
+  font-weight: 600;
+  line-height: 1.18;
+  color: var(--sanctuary-text);
+  margin: 0;
+  text-wrap: balance;
+}
+
+.qg-sub {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--sanctuary-soft);
+  margin: 0;
+}
+
+.qg-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--sanctuary-text);
+}
+
+.qg-hint {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--sanctuary-faint);
+}
+
+.qg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--sanctuary-border-strong);
+  background: color-mix(in srgb, var(--sanctuary-surface-raised) 72%, transparent);
+  color: var(--sanctuary-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.qg-btn:hover {
+  background: var(--sanctuary-surface-raised);
+  border-color: var(--sanctuary-amber);
+}
+
+.qg-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.qg-btn--primary {
+  background: var(--sanctuary-amber);
+  border-color: var(--sanctuary-amber);
+  color: var(--sanctuary-on-amber);
+}
+
+.qg-btn--primary:hover {
+  background: var(--sanctuary-amber-strong);
+  border-color: var(--sanctuary-amber-strong);
+}
+
+.qg-btn--quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--sanctuary-soft);
+}
+
+.qg-btn--quiet:hover {
+  background: color-mix(in srgb, var(--sanctuary-text) 8%, transparent);
+  border-color: transparent;
+  color: var(--sanctuary-text);
+}
+
+.qg-input,
+.qg-textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--sanctuary-text);
+  background: color-mix(in srgb, var(--sanctuary-bg) 55%, var(--sanctuary-surface));
+  border: 1px solid var(--sanctuary-border-strong);
+  border-radius: var(--sanctuary-radius-sm);
+  padding: 10px 12px;
+}
+
+.qg-input::placeholder,
+.qg-textarea::placeholder {
+  color: var(--sanctuary-faint);
+}
+
+.qg-input:focus,
+.qg-textarea:focus {
+  outline: 2px solid var(--sanctuary-amber);
+  outline-offset: 1px;
+  border-color: var(--sanctuary-amber);
+}
+
+.qg-textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.qg-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 12px;
+  text-align: left;
+  border-radius: var(--sanctuary-radius-sm);
+  border: 1px solid var(--sanctuary-border);
+  background: color-mix(in srgb, var(--sanctuary-bg) 40%, transparent);
+  color: var(--sanctuary-soft);
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.qg-choice:hover {
+  border-color: var(--sanctuary-border-strong);
+  color: var(--sanctuary-text);
+}
+
+.qg-choice[aria-pressed='true'] {
+  border-color: var(--sanctuary-amber);
+  background: color-mix(in srgb, var(--sanctuary-amber) 12%, transparent);
+  color: var(--sanctuary-text);
+}
+
+.qg-choice strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: inherit;
+}
+
+.qg-choice span {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--sanctuary-faint);
+}
+
+.qg-choice[aria-pressed='true'] span {
+  color: var(--sanctuary-soft);
+}
+
+.qg-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qg-seg button {
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--sanctuary-border);
+  background: transparent;
+  color: var(--sanctuary-soft);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.qg-seg button:hover {
+  border-color: var(--sanctuary-border-strong);
+  color: var(--sanctuary-text);
+}
+
+.qg-seg button[aria-pressed='true'] {
+  border-color: var(--sanctuary-amber);
+  background: color-mix(in srgb, var(--sanctuary-amber) 14%, transparent);
+  color: var(--sanctuary-amber-strong);
+}
+
+.qg-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--sanctuary-radius-sm);
+  border: 1px solid var(--sanctuary-border);
+  background: color-mix(in srgb, var(--sanctuary-bg) 40%, transparent);
+  cursor: pointer;
+}
+
+.qg-switch input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--sanctuary-amber);
+  flex: none;
+}
+
+.qg-switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qg-switch-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sanctuary-text);
+}
+
+.qg-switch-desc {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--sanctuary-faint);
+}
+
+.qg-suggest {
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px dashed var(--sanctuary-border-strong);
+  background: transparent;
+  color: var(--sanctuary-soft);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.qg-suggest:hover {
+  border-color: var(--sanctuary-amber);
+  color: var(--sanctuary-amber-strong);
+}
+
+/* ——————————————————————————————————————————————— modal shell */
+
+.qg-modal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  overflow-y: auto;
+  background: color-mix(in srgb, var(--sanctuary-bg) 84%, transparent);
+  backdrop-filter: blur(7px);
+}
+
+.qg-modal {
+  width: min(100%, 660px);
+  max-height: min(90dvh, 900px);
+  overflow-y: auto;
+  padding: 26px 26px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  background: linear-gradient(180deg, var(--sanctuary-surface-raised), var(--sanctuary-surface));
+  border: 1px solid var(--sanctuary-border);
+  border-radius: var(--sanctuary-radius);
+  box-shadow: 0 26px 72px color-mix(in srgb, var(--sanctuary-bg) 82%, transparent);
+  animation: qg-modal-rise 0.3s ease both;
+}
+
+@keyframes qg-modal-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.qg-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.qg-modal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.qg-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.qg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qg-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.qg-modal-foot .qg-meta {
+  margin-right: auto;
+  font-size: 12.5px;
+  color: var(--sanctuary-faint);
+}
+
+/* ——————————————————————————————————————————————— threshold card */
+
+.qg-contexts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 8px;
+}
+
+.qg-suggests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qg-anchor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 15px;
+  border-radius: var(--sanctuary-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--sanctuary-amber) 38%, transparent);
+  background: color-mix(in srgb, var(--sanctuary-amber) 9%, transparent);
+}
+
+.qg-anchor-quote {
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--sanctuary-amber-strong);
+  margin: 0;
+}
+
+.qg-anchor-meta {
+  font-size: 12.5px;
+  color: var(--sanctuary-soft);
+}
+
+.qg-module-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 13px;
+  color: var(--sanctuary-faint);
+}
+
+.qg-module-line strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sanctuary-text);
+}
+
+/* ——————————————————————————————————————————————— somatic debrief */
+
+.qg-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px 22px;
+}
+
+.qg-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qg-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.qg-slider-value {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--sanctuary-amber-strong);
+}
+
+.qg-slider input[type='range'] {
+  width: 100%;
+  accent-color: var(--sanctuary-amber);
+}
+
+.qg-slider-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--sanctuary-faint);
+}
+
+.qg-compare {
+  padding: 13px 15px;
+  border-radius: var(--sanctuary-radius-sm);
+  border: 1px solid var(--sanctuary-border);
+  background: color-mix(in srgb, var(--sanctuary-bg) 45%, transparent);
+}
+
+.qg-compare ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 13px;
+  color: var(--sanctuary-soft);
+}
+
+.qg-compare-delta {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--sanctuary-jade);
+}
+
+.qg-compare-delta[data-dir='down'] {
+  color: var(--sanctuary-danger);
+}
+
+.qg-summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 18px;
+  font-size: 13.5px;
+  color: var(--sanctuary-soft);
+  margin: 0;
+}
+
+.qg-summary-row {
+  display: contents;
+}
+
+.qg-summary dt {
+  color: var(--sanctuary-faint);
+}
+
+.qg-summary dd {
+  margin: 0;
+  color: var(--sanctuary-text);
+}
+
+.qg-saved-note {
+  font-size: 13px;
+  color: var(--sanctuary-jade);
+}
+
+@media (pointer: coarse) {
+  .qg-choice,
+  .qg-switch,
+  .qg-suggest,
+  .qg-btn {
+    min-height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qg-modal {
+    animation: none;
+  }
+}

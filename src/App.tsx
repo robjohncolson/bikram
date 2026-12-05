@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef } from 'react';
-import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Timeline } from './views/Timeline';
 import { PoseDetail } from './views/PoseDetail';
 import { NotFound } from './views/NotFound';
@@ -8,6 +8,7 @@ import { Trainer } from './views/Trainer';
 import { KnowledgeMap } from './views/KnowledgeMap';
 import { Pacer } from './views/Pacer';
 import { Today } from './views/Today';
+import { QigongHome } from './qigong/QigongHome';
 import { moreItems, navigationSection } from './navigation';
 import './App.css';
 
@@ -16,6 +17,11 @@ import './App.css';
 const Library = lazy(() => import('./views/Library').then((m) => ({ default: m.Library })));
 const LibraryPose = lazy(() => import('./views/LibraryPose').then((m) => ({ default: m.LibraryPose })));
 const LibraryPractice = lazy(() => import('./views/LibraryPractice').then((m) => ({ default: m.LibraryPractice })));
+// the active player pulls the audio engine, rig bridge and threshold card;
+// keep it out of the landing bundle until a module is actually opened
+const QigongPlayer = lazy(() =>
+  import('./qigong/QigongPlayer').then((m) => ({ default: m.QigongPlayer })),
+);
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -27,7 +33,14 @@ function ScrollToTop() {
 
 function PaceRedirect() {
   const { search, hash } = useLocation();
-  return <Navigate replace to={{ pathname: '/', search, hash }} />;
+  return <Navigate replace to={{ pathname: '/bikram', search, hash }} />;
+}
+
+/** The module in the URL drives the player; leaving returns to Qigong home. */
+function QigongPracticeRoute() {
+  const { moduleId } = useParams<{ moduleId: string }>();
+  const navigate = useNavigate();
+  return <QigongPlayer moduleId={moduleId} onExit={() => navigate('/')} />;
 }
 
 export default function App() {
@@ -41,14 +54,15 @@ export default function App() {
       <header className="app-nav">
         <div className="container app-nav-inner">
           <NavLink to="/" className="app-brand">
-            <span className="app-brand-mark">26&2</span>
-            <span className="app-brand-name">the hot sequence</span>
+            <span className="app-brand-mark">氣</span>
+            <span className="app-brand-name">qigong · weekly state transfer</span>
           </NavLink>
           <nav className="app-links" aria-label="Main navigation">
-            <NavLink to="/" end className={section === 'practice' ? 'active' : ''}>Practice</NavLink>
+            <NavLink to="/" end className={section === 'qigong' ? 'active' : ''}>Qigong</NavLink>
+            <NavLink to="/bikram" className={section === 'bikram' ? 'active' : ''}>26&amp;2</NavLink>
             <NavLink to="/sequence" className={section === 'sequence' ? 'active' : ''}
               aria-current={section === 'sequence' ? 'page' : undefined}>Sequence</NavLink>
-            <NavLink to="/library">Library</NavLink>
+            <NavLink to="/library" className={section === 'library' ? 'active' : ''}>Library</NavLink>
             <details className="app-more" ref={more} onKeyDown={(event) => {
               if (event.key === 'Escape' && more.current) {
                 more.current.open = false;
@@ -67,7 +81,16 @@ export default function App() {
       <main>
         <Routes>
           <Route path="*" element={<NotFound />} />
-          <Route path="/" element={<Pacer />} />
+          <Route path="/" element={<QigongHome />} />
+          <Route
+            path="/qigong/practice/:moduleId"
+            element={
+              <Suspense fallback={<p className="container">Loading qigong practice…</p>}>
+                <QigongPracticeRoute />
+              </Suspense>
+            }
+          />
+          <Route path="/bikram" element={<Pacer />} />
           <Route path="/practice/library" element={<Suspense fallback={<p className="container">Loading library practice…</p>}><LibraryPractice /></Suspense>} />
           <Route path="/sequence" element={<Timeline />} />
           <Route path="/pose/:id" element={<PoseDetail />} />

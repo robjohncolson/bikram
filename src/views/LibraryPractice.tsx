@@ -276,7 +276,7 @@ export function LibraryPractice() {
       <p className="eyebrow">Practice · the whole library</p>
       <h1>Make the library your practice</h1>
       <p className="text-soft">Choose from all 56 postures. Arrange your sequence, adjust the holds, and follow the spoken steps with the live figure.</p>
-      <div className="lpr-actions"><Link to="/">26 &amp; 2 classes</Link><Link to="/library">Browse the posture guides</Link></div>
+      <div className="lpr-actions"><Link to="/bikram">26 &amp; 2 classes</Link><Link to="/library">Browse the posture guides</Link></div>
     </header>
     {plan ? <>
       <p className="text-soft">About {Math.ceil(plan.estimatedSeconds / 60)} minutes with automatic steps, plus your pauses and hand-offs.</p>

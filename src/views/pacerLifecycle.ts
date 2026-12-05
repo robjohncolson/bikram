@@ -93,8 +93,8 @@ export function keepPausedPulseFrame(
 }
 
 /**
- * `/?program=short|coach` picks a program; `/?from=<order>` implies
- * the full class; `/?build=<base64 json>` carries a proposed class in
+ * `/bikram?program=short|coach` picks a program; `/bikram?from=<order>` implies
+ * the full class; `/bikram?build=<base64 json>` carries a proposed class in
  * the coach's format (a link handed over after a debrief elsewhere) — it
  * is validated like any proposal and, when it holds, saved as the coach's
  * build and started from.
