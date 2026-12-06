@@ -25,6 +25,9 @@ const QigongPlayer = lazy(() =>
 const DawnGrounding = lazy(() =>
   import('./qigong/DawnGrounding').then((m) => ({ default: m.DawnGrounding })),
 );
+const QigongPreview = lazy(() =>
+  import('./qigong/QigongPreview').then((m) => ({ default: m.QigongPreview })),
+);
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -113,6 +116,14 @@ export default function App() {
             element={
               <Suspense fallback={<p className="container">Loading qigong practice…</p>}>
                 <QigongPracticeRoute />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/qigong/preview"
+            element={
+              <Suspense fallback={<p className="container">Loading pose inspector…</p>}>
+                <QigongPreview />
               </Suspense>
             }
           />

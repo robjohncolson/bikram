@@ -18,5 +18,6 @@ export * from './SomaticDebrief';
 export * from './EnergyOverlay';
 export * from './QigongHome';
 export * from './QigongPlayer';
+export * from './QigongPreview';
 export * from './DawnGrounding';
 export * from './SaturdayArcCard';

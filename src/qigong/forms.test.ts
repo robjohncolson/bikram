@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { QIGONG_FORMS, QIGONG_FORM_IDS, getQigongForm } from './forms';
 import { COURSE_MODULES, ONSET_WARMUP, getCourseModule, resolveCourseModule } from './course';
+import { solveQigongPose } from './rigBridge';
 import type { CourseModule, EnergyPointId, PracticeContext, QigongForm, QigongRigKeyframe } from './types';
 import type { RigBoneEntry } from '../data/types';
 import { BONE_NAMES } from '../rig/skeleton';
@@ -279,5 +280,119 @@ describe('Qigong course modules', () => {
     // for the teacher's pacing and the settling between them.
     expect(module.estimatedMinutes).toBeGreaterThanOrEqual(formsMinutes);
     expect(module.estimatedMinutes).toBeLessThanOrEqual(formsMinutes + 30);
+  });
+});
+
+describe('Qigong anatomy', () => {
+  it('keeps every authored clavicle level', () => {
+    for (const form of QIGONG_FORMS) {
+      for (const keyframe of form.keyframes) {
+        for (const bone of ['clavicle.L', 'clavicle.R']) {
+          const entry = keyframe.pose[bone];
+          if (!entry) continue;
+          expect(
+            Math.abs(entryOf(entry).dir[2]),
+            `${form.id} @${keyframe.phase} ${bone}: no vertical clavicle`,
+          ).toBeLessThan(0.5);
+        }
+      }
+    }
+  });
+
+  it('gives the circular forms four to six keyframes', () => {
+    const circular = [
+      'hold-up-heavens',
+      'two-hands-hold-feet',
+      'pulling-down-heavens',
+      'swaying-head-tail',
+      'cloud-hands',
+      'knocking-door-of-life',
+    ];
+    for (const id of circular) {
+      const form = getQigongForm(id);
+      expect(form, `${id} is missing`).toBeDefined();
+      const count = form?.keyframes.length ?? 0;
+      expect(count, `${id}: at least four keyframes`).toBeGreaterThanOrEqual(4);
+      expect(count, `${id}: at most six keyframes`).toBeLessThanOrEqual(6);
+    }
+  });
+
+  it('marks exactly the bilateral forms', () => {
+    const bilateral = [
+      'knocking-door-of-life',
+      'drawing-the-bow',
+      'separating-heaven-earth',
+      'wise-owl-gazes',
+      'swaying-head-tail',
+      'clenching-fists',
+      'cloud-hands',
+    ];
+    for (const form of QIGONG_FORMS) {
+      expect(form.bilateral === true, `${form.id}: bilateral flag`).toBe(bilateral.includes(form.id));
+    }
+  });
+
+  it('assigns bounce and heel-drop only to their own forms', () => {
+    expect(getQigongForm('shaking-nine-gates')?.motionCurve).toBe('bounce');
+    expect(getQigongForm('bouncing-on-toes')?.motionCurve).toBe('heel-drop');
+    for (const form of QIGONG_FORMS) {
+      if (form.id === 'shaking-nine-gates' || form.id === 'bouncing-on-toes') continue;
+      expect(['breath', undefined], `${form.id}: motion curve`).toContain(form.motionCurve);
+    }
+  });
+
+  it('pulls down the heavens through wide, overhead and descending arms', () => {
+    const form = getQigongForm('pulling-down-heavens');
+    expect(form).toBeDefined();
+    if (!form) return;
+
+    const upperarmAt = (phase: number) => {
+      const keyframe = form.keyframes.find((entry) => entry.phase === phase);
+      expect(keyframe, `phase ${phase} is authored`).toBeDefined();
+      return entryOf((keyframe as QigongRigKeyframe).pose['upperarm.L']).dir;
+    };
+
+    const wide = upperarmAt(0.25);
+    expect(wide[2], 'inhale: arms wide and lifting').toBeGreaterThan(0.2);
+    expect(Math.abs(wide[0]), 'inhale: arms wide').toBeGreaterThan(0.7);
+
+    const overhead = upperarmAt(0.5);
+    expect(overhead[2], 'peak inhale: overhead').toBeGreaterThan(0.9);
+
+    const descending = upperarmAt(0.75);
+    expect(descending[2], 'exhale: descending').toBeLessThan(0);
+  });
+
+  it('solves every form at every phase and rep without a NaN', () => {
+    const phases = [0, 0.25, 0.5, 0.75, 1];
+    for (const form of QIGONG_FORMS) {
+      for (const phase of phases) {
+        for (const repIndex of [0, 1]) {
+          const solved = solveQigongPose(form, phase, repIndex);
+          for (const [bone, joint] of Object.entries(solved)) {
+            for (const value of [...joint.head, ...joint.tail]) {
+              expect(
+                Number.isFinite(value),
+                `${form.id} @${phase} rep${repIndex} ${bone}: finite coordinate`,
+              ).toBe(true);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps the shaking form arms down', () => {
+    const form = getQigongForm('shaking-nine-gates');
+    expect(form).toBeDefined();
+    if (!form) return;
+    for (const keyframe of form.keyframes) {
+      for (const bone of ['upperarm.L', 'upperarm.R']) {
+        expect(
+          entryOf(keyframe.pose[bone]).dir[2],
+          `${bone} @${keyframe.phase}: arms stay down`,
+        ).toBeLessThan(0.5);
+      }
+    }
   });
 });

@@ -7,10 +7,13 @@ import {
   breathPhaseAt,
   formToRigData,
   microcosmicOrbitPoint,
+  motionPhaseAt,
   rigPoseForPhase,
+  solveQigongPose,
 } from './rigBridge';
 import EnergyOverlay from './EnergyOverlay';
 import { QIGONG_FORMS, getQigongForm } from './forms';
+import { mirrorStage } from '../rig/mirror';
 import type { BreathCycleConfig, EnergyPointId, QigongForm } from './types';
 
 const CYCLE: BreathCycleConfig = {
@@ -196,26 +199,35 @@ describe('formToRigData', () => {
 });
 
 describe('rigPoseForPhase', () => {
-  it('walks a three-keyframe form from keyframe to keyframe', () => {
-    const form = getQigongForm('hold-up-heavens');
-    expect(form?.keyframes.map((keyframe) => keyframe.phase)).toEqual([0, 0.5, 1]);
+  // A local clock, independent of the live forms' keyframe counts.
+  const localForm = (phases: number[]): QigongForm => {
+    const base = getQigongForm('wuji-stance')!;
+    return {
+      ...base,
+      keyframes: phases.map((phase) => ({ ...base.keyframes[0], phase })),
+    };
+  };
 
-    expect(rigPoseForPhase(form!, 0)).toEqual({ from: 0, to: 1, t: 0 });
-    expect(rigPoseForPhase(form!, 0.25)).toEqual({ from: 0, to: 1, t: 0.5 });
-    expect(rigPoseForPhase(form!, 0.5)).toEqual({ from: 1, to: 2, t: 0 });
-    expect(rigPoseForPhase(form!, 0.75)).toEqual({ from: 1, to: 2, t: 0.5 });
-    expect(rigPoseForPhase(form!, 1)).toEqual({ from: 1, to: 2, t: 1 });
+  it('walks a three-keyframe form from keyframe to keyframe', () => {
+    const form = localForm([0, 0.5, 1]);
+    expect(form.keyframes.map((keyframe) => keyframe.phase)).toEqual([0, 0.5, 1]);
+
+    expect(rigPoseForPhase(form, 0)).toEqual({ from: 0, to: 1, t: 0 });
+    expect(rigPoseForPhase(form, 0.25)).toEqual({ from: 0, to: 1, t: 0.5 });
+    expect(rigPoseForPhase(form, 0.5)).toEqual({ from: 1, to: 2, t: 0 });
+    expect(rigPoseForPhase(form, 0.75)).toEqual({ from: 1, to: 2, t: 0.5 });
+    expect(rigPoseForPhase(form, 1)).toEqual({ from: 1, to: 2, t: 1 });
   });
 
   it('clamps phases outside [0, 1] to the opening or closing pose', () => {
-    const form = getQigongForm('hold-up-heavens')!;
+    const form = localForm([0, 0.5, 1]);
     expect(rigPoseForPhase(form, -2)).toEqual({ from: 0, to: 1, t: 0 });
     expect(rigPoseForPhase(form, 2)).toEqual({ from: 1, to: 2, t: 1 });
     expect(rigPoseForPhase(form, Number.NaN)).toEqual({ from: 0, to: 1, t: 0 });
   });
 
   it('handles a two-keyframe stillness form', () => {
-    const form = getQigongForm('wuji-stance')!;
+    const form = localForm([0, 1]);
     expect(form.keyframes).toHaveLength(2);
     expect(rigPoseForPhase(form, 0.25)).toEqual({ from: 0, to: 1, t: 0.25 });
     expect(rigPoseForPhase(form, 1)).toEqual({ from: 0, to: 1, t: 1 });
@@ -309,5 +321,182 @@ describe('EnergyOverlay', () => {
     expect(html).toContain('data-energy-point="baihui"');
     expect(html).toContain('cx="25"');
     expect(html).toContain('cy="10"');
+  });
+});
+
+// ------------------------------------------------- motion curves & mirroring
+
+// A small synthetic form, so these tests do not depend on Phase 2 re-authoring.
+// The left and right arms deliberately point different ways, so a mirror is
+// visible: POSE_A's left arm has +x and its right arm +x, so the mirrored
+// left arm lands on -x.
+const SYNTH_KEYFRAMES: QigongForm['keyframes'] = [
+  {
+    phase: 0,
+    label: 'opening',
+    pose: { 'upperarm.L': [0.8, 0, 0.2], 'upperarm.R': [0.5, 0, 0.2] },
+  },
+  {
+    phase: 0.5,
+    label: 'lifting',
+    pose: { 'upperarm.L': [0.5, -0.3, 0.5], 'upperarm.R': [0.2, -0.3, 0.7] },
+  },
+  {
+    phase: 1,
+    label: 'high',
+    pose: { 'upperarm.L': [0.2, 0, 0.9], 'upperarm.R': [0.6, 0, 0.4] },
+  },
+];
+
+const synthForm = (overrides: Partial<QigongForm> = {}): QigongForm => {
+  const base: QigongForm = { ...getQigongForm('hold-up-heavens')! };
+  // Every live form now sets `motionCurve` explicitly; the synthetic form is
+  // the one place that still exercises the "absent means breath" default.
+  delete base.motionCurve;
+  return { ...base, defaultCycle: CYCLE, keyframes: SYNTH_KEYFRAMES, ...overrides };
+};
+
+const HEEL_CYCLE: BreathCycleConfig = {
+  reps: 1,
+  inhaleSec: 4,
+  topPauseSec: 1,
+  exhaleSec: 4,
+  bottomPauseSec: 1,
+};
+// Total = 10 s, so u = elapsed / 10 for the heel-drop clock.
+
+describe('motionPhaseAt', () => {
+  it('breath is exactly breathPhaseAt normalizedPhase, and absent means breath', () => {
+    const form = synthForm(); // no motionCurve
+    expect(form.motionCurve).toBeUndefined();
+    const samples = [0, CYCLE.inhaleSec / 2, CYCLE.inhaleSec, TOTAL / 2, TOTAL * 0.9];
+    for (const t of samples) {
+      expect(motionPhaseAt(form, t)).toBe(breathPhaseAt(t, CYCLE).normalizedPhase);
+    }
+    // Mid-inhale on the file's own CYCLE is ≈ 0.25.
+    expect(motionPhaseAt(form, CYCLE.inhaleSec / 2)).toBeCloseTo(0.25, 8);
+
+    const explicit = synthForm({ motionCurve: 'breath' });
+    for (const t of samples) {
+      expect(motionPhaseAt(explicit, t)).toBe(breathPhaseAt(t, CYCLE).normalizedPhase);
+    }
+  });
+
+  it('bounce is a continuous 2.2 Hz oscillation, decoupled from the breath', () => {
+    const form = synthForm({ motionCurve: 'bounce' });
+    expect(motionPhaseAt(form, 0)).toBe(0);
+    expect(motionPhaseAt(form, 1 / 4.4)).toBeCloseTo(1, 6);
+    expect(motionPhaseAt(form, 1 / 2.2)).toBeCloseTo(0, 6);
+    // It does not follow the slow breath clock at these instants.
+    expect(motionPhaseAt(form, 1 / 4.4)).not.toBeCloseTo(breathPhaseAt(1 / 4.4, CYCLE).normalizedPhase, 2);
+  });
+
+  it('heel-drop maps the linear cycle fraction onto rise, hold, drop and settle', () => {
+    const form = synthForm({ motionCurve: 'heel-drop', defaultCycle: HEEL_CYCLE });
+
+    expect(motionPhaseAt(form, 0)).toBe(0);
+    expect(motionPhaseAt(form, 5.5)).toBeCloseTo(0.5, 8); // u = 0.55, top reached
+    expect(motionPhaseAt(form, 6.0)).toBeCloseTo(0.5, 8); // top pause
+    expect(motionPhaseAt(form, 6.5)).toBeCloseTo(0.5, 8); // top pause ends
+    expect(motionPhaseAt(form, 7.6)).toBeCloseTo(0.85, 8); // drop complete
+    expect(motionPhaseAt(form, 10)).toBe(0); // wraps to the next rep's 0
+    expect(motionPhaseAt(form, 20)).toBe(0);
+
+    // The rise is a cosine ease-in-out: its exact midpoint is halfway, while a
+    // quarter in it still sits well below the linear fraction (flat start).
+    expect(motionPhaseAt(form, 2.75)).toBeCloseTo(0.5 * (0.5 - 0.5 * Math.cos(Math.PI * 0.5)), 8);
+    const quarterRise = motionPhaseAt(form, 1.375); // u = 0.1375, t = 0.25
+    expect(quarterRise).toBeCloseTo(0.5 * (0.5 - 0.5 * Math.cos(Math.PI * 0.25)), 6);
+    expect(quarterRise).toBeLessThan(0.25 * 0.5); // below the linear fraction of 0.125
+
+    // The drop is a quadratic ease-in, so its midpoint is behind linear.
+    const dropMid = motionPhaseAt(form, 7.05); // u = 0.705, t = 0.5
+    expect(dropMid).toBeCloseTo(0.5 + 0.25 * 0.35, 8);
+    expect(dropMid).toBeLessThan(0.675);
+  });
+
+  it('returns 0 for non-finite (and negative) elapsed time on every curve', () => {
+    for (const curve of ['breath', 'bounce', 'heel-drop'] as const) {
+      const form = synthForm({ motionCurve: curve });
+      expect(motionPhaseAt(form, Number.NaN)).toBe(0);
+      expect(motionPhaseAt(form, Number.POSITIVE_INFINITY)).toBe(0);
+      expect(motionPhaseAt(form, Number.NEGATIVE_INFINITY)).toBe(0);
+      expect(motionPhaseAt(form, -3)).toBe(0);
+    }
+  });
+
+  it('returns 0 for breath and heel-drop when the cycle total is zero', () => {
+    const empty: BreathCycleConfig = {
+      reps: 1,
+      inhaleSec: 0,
+      topPauseSec: 0,
+      exhaleSec: 0,
+      bottomPauseSec: 0,
+    };
+    expect(motionPhaseAt(synthForm({ motionCurve: 'breath', defaultCycle: empty }), 3)).toBe(0);
+    expect(motionPhaseAt(synthForm({ motionCurve: 'heel-drop', defaultCycle: empty }), 3)).toBe(0);
+  });
+});
+
+describe('formToRigData mirroring', () => {
+  it('mirrors every stage through mirrorStage when asked, and keeps the reference otherwise', () => {
+    const form = synthForm();
+    const mirrored = formToRigData(form, { mirror: true });
+    mirrored.stages.forEach((stage, index) => {
+      const keyframe = form.keyframes[index];
+      expect(stage.pose).toEqual(mirrorStage(keyframe.pose));
+      expect(stage.pose).not.toBe(keyframe.pose);
+    });
+
+    const plain = formToRigData(form);
+    plain.stages.forEach((stage, index) => {
+      expect(stage.pose).toBe(form.keyframes[index].pose);
+    });
+
+    // An explicit false is the same as omitting the option.
+    const notMirrored = formToRigData(form, { mirror: false });
+    notMirrored.stages.forEach((stage, index) => {
+      expect(stage.pose).toBe(form.keyframes[index].pose);
+    });
+  });
+});
+
+describe('solveQigongPose', () => {
+  const phases = [0, 0.25, 0.5, 0.75, 1];
+  const bones = ['upperarm.L', 'upperarm.R', 'forearm.L', 'forearm.R', 'pelvis'];
+
+  it('returns finite coordinates for every phase and rep', () => {
+    const form = synthForm({ bilateral: true });
+    for (const rep of [0, 1]) {
+      for (const phase of phases) {
+        const solved = solveQigongPose(form, phase, rep);
+        for (const name of bones) {
+          const bone = solved[name];
+          for (const value of [...bone.head, ...bone.tail]) {
+            expect(Number.isFinite(value)).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('mirrors odd reps of a bilateral form and leaves even reps alone', () => {
+    const form = synthForm({ bilateral: true });
+    const even = solveQigongPose(form, 0, 0);
+    const odd = solveQigongPose(form, 0, 1);
+
+    const evenX = even['upperarm.L'].tail[0] - even['upperarm.L'].head[0];
+    const oddX = odd['upperarm.L'].tail[0] - odd['upperarm.L'].head[0];
+    expect(Math.abs(evenX)).toBeGreaterThan(1e-6);
+    expect(Math.abs(oddX)).toBeGreaterThan(1e-6);
+    // The mirrored left arm points the other way.
+    expect(Math.sign(evenX)).toBe(-Math.sign(oddX));
+  });
+
+  it('does not mirror a non-bilateral form', () => {
+    const form = synthForm({ bilateral: false });
+    for (const phase of phases) {
+      expect(solveQigongPose(form, phase, 1)).toEqual(solveQigongPose(form, phase, 0));
+    }
   });
 });

@@ -29,6 +29,7 @@ it('mounts Qigong home at / and keeps the Pacer and player routes', () => {
     '/',
     '/qigong/practice/:moduleId',
     '/qigong/dawn',
+    '/qigong/preview',
     '/bikram',
     '/pace',
   ]));

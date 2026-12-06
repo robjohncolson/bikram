@@ -277,6 +277,10 @@ export function QigongHome({ sessions, now, bikramClasses, location }: QigongHom
           </ol>
         </section>
 
+        <p className="qg-inspector-link">
+          <Link to="/qigong/preview">Pose Inspector</Link>
+        </p>
+
         <section className="qg-doors-section" aria-labelledby="qg-doors-title">
           <h2 className="qg-section-title qg-doors-title" id="qg-doors-title">
             Other practices

@@ -136,7 +136,23 @@ export interface QigongForm {
   keyframes: QigongRigKeyframe[];
   /** Draw the travelling Microcosmic Orbit orb (Du Mai up, Ren Mai down). */
   showMicrocosmicOrbit?: boolean;
+  /**
+   * How elapsed time maps onto the keyframe clock. Absent means `'breath'`,
+   * the cosine-eased breath phase the halo and overlay keep. `'bounce'` and
+   * `'heel-drop'` decouple the figure from that breath clock.
+   */
+  motionCurve?: QigongMotionCurve;
+  /** When true, odd reps (rep % 2 === 1) mirror the solved pose via mirrorStage. */
+  bilateral?: boolean;
 }
+
+/**
+ * How a form's figure advances through its keyframes. `'breath'` rides the
+ * cosine-eased breath phase; `'bounce'` is a continuous 2.2 Hz oscillation;
+ * `'heel-drop'` maps the linear breath fraction onto a rise, a held top, a
+ * quick drop and a settle.
+ */
+export type QigongMotionCurve = 'breath' | 'bounce' | 'heel-drop';
 
 /** One of the four ordered course modules. */
 export interface CourseModule {

@@ -11,9 +11,11 @@
  *
  * Timing is deliberately simple and honest: every form has a fixed length
  * (`formDurationSec`), a module is the sum of its forms, and a single
- * elapsed-seconds clock walks that timeline (`timelineAt`). The breath is
- * derived from the current form's own cycle, so the figure, the halo, the
- * energy orb and the spoken cue all share one clock.
+ * elapsed-seconds clock walks that timeline (`timelineAt`). The halo, the
+ * energy orb and the spoken cue all stay on the breath clock
+ * (`breathPhaseAt`); the figure follows its own `motionPhaseAt` clock, so a
+ * `bounce` or `heel-drop` form can move off that breath. Odd reps of a
+ * `bilateral` form mirror the figure left/right through `mirrorStage`.
  *
  * Everything is SSR-safe: the audio engine and the wake lock are created in
  * effects, the three.js figure mounts only after the first client effect,
@@ -34,6 +36,7 @@ import {
   DEFAULT_BREATH_CYCLE,
   breathPhaseAt,
   formToRigData,
+  motionPhaseAt,
   rigPoseForPhase,
 } from './rigBridge';
 import type { BreathPhase } from './rigBridge';
@@ -362,12 +365,13 @@ export function QigongPlayer({
   const cycle = currentForm?.defaultCycle ?? DEFAULT_BREATH_CYCLE;
   const breath = breathPhaseAt(formElapsedSec, cycle);
   const figureBreath = figureBreathFor(breath);
+  const mirrorFigure = currentForm?.bilateral === true && breath.rep % 2 === 1;
   const rigData = useMemo(
-    () => (currentForm ? formToRigData(currentForm) : null),
-    [currentForm],
+    () => (currentForm ? formToRigData(currentForm, { mirror: mirrorFigure }) : null),
+    [currentForm, mirrorFigure],
   );
   const figurePose = currentForm
-    ? rigPoseForPhase(currentForm, breath.normalizedPhase)
+    ? rigPoseForPhase(currentForm, motionPhaseAt(currentForm, formElapsedSec))
     : { from: 0, to: 0, t: 0 };
 
   // A new form announces itself once: one bowl and, in voice mode, its cue.
@@ -543,6 +547,7 @@ export function QigongPlayer({
                   pose={figurePose}
                   layers={{ guides: false, ghost: false }}
                   breath={figureBreath}
+                  grounded={true}
                   onUnavailable={() => setFigureOff(true)}
                 />
               </Suspense>
