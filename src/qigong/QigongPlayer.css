@@ -45,6 +45,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 18px;
+  padding-top: 64px;
 }
 
 .qg-player-heading {
@@ -103,12 +104,39 @@
   opacity: 0.35;
 }
 
+/* The between-forms line stays legible even in familiar flow. */
+.qg-player[data-transition='true'] .qg-player-head,
+.qg-player[data-transition='true'] .qg-player-cue {
+  opacity: 1;
+}
+
 .qg-player-step {
   margin: 0;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   color: var(--sanctuary-faint);
   white-space: nowrap;
+}
+
+/* ——————————————————————————————————————————————— comfort cluster */
+
+/* A sibling of the header so familiar flow's header opacity cannot fade it. */
+.qg-comfort {
+  position: absolute;
+  z-index: 4;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.qg-comfort .qg-btn {
+  pointer-events: auto;
+  min-height: 48px;
+  opacity: 1;
 }
 
 /* ——————————————————————————————————————————————— module progress */
@@ -234,6 +262,82 @@
   font-size: 13px;
 }
 
+.qg-breath-pace {
+  padding: 0 4px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sanctuary-faint);
+}
+
+/* ——————————————————————————————————————————————— settle */
+
+.qg-settle-copy {
+  width: min(100%, 640px);
+  margin: 0 auto;
+  text-align: center;
+  font-size: clamp(15px, 2vw, 18px);
+  line-height: 1.6;
+  color: var(--sanctuary-soft);
+  text-wrap: balance;
+}
+
+.qg-settle-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 14px;
+}
+
+.qg-settle-actions .qg-btn {
+  min-height: 48px;
+  padding: 9px 18px;
+  font-size: 13.5px;
+}
+
+/* ——————————————————————————————————————————————— dim */
+
+/* Full-viewport and above every control: a tap only brightens. */
+.qg-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--sanctuary-dim) 94%, transparent);
+}
+
+.qg-dim-halo {
+  width: min(42vmin, 280px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--sanctuary-dim-amber) 14%, transparent),
+    transparent 70%
+  );
+  transform: scale(var(--qg-halo-scale, 0.9));
+  transition: transform 0.16s linear;
+}
+
+.qg-dim-hint {
+  position: absolute;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--sanctuary-faint);
+  opacity: 1;
+  transition: opacity 0.8s ease;
+}
+
+.qg-dim-hint[data-hidden='true'] {
+  opacity: 0;
+}
+
 /* ——————————————————————————————————————————————— responsive */
 
 @media (max-height: 620px) and (orientation: landscape) {
@@ -263,7 +367,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .qg-player-halo,
-  .qg-player-progress span {
+  .qg-player-progress span,
+  .qg-dim-halo,
+  .qg-dim-hint {
     transition: none;
   }
 }

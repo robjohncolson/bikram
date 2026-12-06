@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { getCourseModule } from './course';
-import { SomaticDebrief, debriefSession } from './SomaticDebrief';
+import { SomaticDebrief, debriefNotesStartOpen, debriefSession } from './SomaticDebrief';
 
 const module = getCourseModule('m1-rooting');
 if (!module) throw new Error('missing rooting module');
@@ -77,5 +77,33 @@ describe('SomaticDebrief', () => {
     expect(html).not.toContain('Save &amp; Continue');
     expect(html).toContain('Skip check-in');
     expect(html).toContain('Save session');
+    expect(html).toContain('id="qg-somatic-notes"');
+    expect(html).not.toContain('+ Add a quick note');
+  });
+});
+
+describe('debriefNotesStartOpen', () => {
+  it('starts the journal closed only on a sacramental onset', () => {
+    expect(debriefNotesStartOpen('sacramental-onset')).toBe(false);
+    expect(debriefNotesStartOpen('baseline')).toBe(true);
+  });
+
+  it('makes the onset save zero-typing: no textarea, action first', () => {
+    const html = renderToStaticMarkup(
+      <SomaticDebrief
+        module={module}
+        context="sacramental-onset"
+        durationSec={1200}
+        styleMode="familiar-flow"
+        onContinue={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(html).toContain('+ Add a quick note (optional)');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('Save &amp; Continue into 26 &amp; 2');
+    expect(html).toContain('value="3"');
+    expect(html).not.toContain('id="qg-somatic-notes"');
+    expect(html).toContain('Processing / Heavy');
   });
 });

@@ -22,7 +22,7 @@
  * and every pure helper below can be tested without a DOM.
  */
 
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { RigBoundary } from '../components/RigBoundary';
 import { createWakeLock } from '../pacer';
@@ -33,17 +33,28 @@ import { resolveCourseModule } from './course';
 import { EnergyOverlay } from './EnergyOverlay';
 import { getQigongForm } from './forms';
 import {
+  BREATH_SCALE_MAX,
+  BREATH_SCALE_MIN,
   DEFAULT_BREATH_CYCLE,
   breathPhaseAt,
   formToRigData,
   motionPhaseAt,
+  nudgeBreathScale,
   rigPoseForPhase,
+  scaleBreathCycle,
 } from './rigBridge';
 import type { BreathPhase } from './rigBridge';
 import { SomaticDebrief } from './SomaticDebrief';
 import { ThresholdModal, openingSettings } from './ThresholdModal';
 import type { ThresholdSettings } from './ThresholdModal';
-import type { CourseModule, PracticeStyleMode, QigongAudioMode, QigongForm } from './types';
+import type {
+  BreathCycleConfig,
+  CourseModule,
+  PracticeContext,
+  PracticeStyleMode,
+  QigongAudioMode,
+  QigongForm,
+} from './types';
 import './qigong.css';
 import './QigongPlayer.css';
 
@@ -85,6 +96,12 @@ export interface TimelineProgress {
   complete: boolean;
 }
 
+/** A still, form-transition buffer held between two timeline entries. */
+interface TransitionBuffer {
+  remainingSec: number;
+  nextIndex: number;
+}
+
 /** Settings for a pending practice session (the threshold card's answer). */
 export type PlayerPhase = 'threshold' | 'practicing' | 'debrief';
 
@@ -102,6 +119,11 @@ export interface QigongPlayerProps {
    * the module's own default: familiar flow for the onset warmup.
    */
   initialStyleMode?: PracticeStyleMode;
+  /**
+   * The route's full query string, for the one-tap launch (`autostart`,
+   * `mode`, `audio`, `context`). Omitted means no launch parameters.
+   */
+  launchSearch?: string;
   /** After the debrief saves, or when the debrief is skipped, open 26 & 2. */
   onContinueToBikram?: () => void;
   /** Injectable audio engine (tests); otherwise one is created and disposed here. */
@@ -235,6 +257,112 @@ export function repProgressLabel(
   return `Rep ${Math.min(reps, Math.max(1, phase.rep + 1))} of ${reps}`;
 }
 
+/** What a practice URL asks the player to open with (beyond the route's module). */
+export interface PracticeLaunch {
+  autoStart: boolean;
+  styleMode?: PracticeStyleMode;
+  audioMode?: QigongAudioMode;
+  context?: PracticeContext;
+}
+
+const LAUNCH_STYLE_MODES: readonly PracticeStyleMode[] = ['rehearsal', 'familiar-flow'];
+const LAUNCH_AUDIO_MODES: readonly QigongAudioMode[] = [
+  'chimes-only',
+  'chimes-and-sparse-voice',
+  'silent',
+];
+const LAUNCH_CONTEXTS: readonly PracticeContext[] = [
+  'baseline',
+  'sacramental-onset',
+  'sacramental-plateau',
+  'integration',
+];
+
+/**
+ * Read the one-tap launch query. The leading `?` is optional, unknown values
+ * are ignored, and a garbage string never throws — it simply opens on the
+ * threshold card.
+ */
+export function practiceLaunchFromSearch(search: string): PracticeLaunch {
+  const launch: PracticeLaunch = { autoStart: false };
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  } catch {
+    return launch;
+  }
+
+  launch.autoStart = params.get('autostart') === '1';
+
+  const style = params.get('style');
+  const mode = params.get('mode');
+  const styleMode =
+    style !== null && LAUNCH_STYLE_MODES.includes(style as PracticeStyleMode)
+      ? (style as PracticeStyleMode)
+      : mode !== null && LAUNCH_STYLE_MODES.includes(mode as PracticeStyleMode)
+        ? (mode as PracticeStyleMode)
+        : undefined;
+  if (styleMode) launch.styleMode = styleMode;
+
+  const audio = params.get('audio');
+  if (audio !== null && LAUNCH_AUDIO_MODES.includes(audio as QigongAudioMode)) {
+    launch.audioMode = audio as QigongAudioMode;
+  }
+
+  const context = params.get('context');
+  if (context !== null && LAUNCH_CONTEXTS.includes(context as PracticeContext)) {
+    launch.context = context as PracticeContext;
+  }
+
+  return launch;
+}
+
+/** How long the player holds a still Wuji frame between two forms. */
+export function transitionBufferSec(style: PracticeStyleMode): number {
+  return style === 'familiar-flow' ? 7 : 4;
+}
+
+/** Seconds left in a between-forms stillness after one frame. `<= 0` means the next form begins. */
+export function advanceBuffer(remainingSec: number, dt: number): number {
+  const base = Number.isFinite(remainingSec) ? remainingSec : 0;
+  const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  return base - step;
+}
+
+/** The settle breath: a long, quiet 4-in / 6-out with no pauses. */
+export const SETTLE_CYCLE: BreathCycleConfig = {
+  reps: 1,
+  inhaleSec: 4,
+  topPauseSec: 0,
+  exhaleSec: 6,
+  bottomPauseSec: 0,
+};
+
+/** The two comfort flags the practice keeps outside the clock. */
+export interface PracticeComfort {
+  dimmed: boolean;
+  settled: boolean;
+}
+
+/** `D` toggles dim. `S` toggles settle. Any other key returns null. */
+export function applyComfortKey(state: PracticeComfort, key: string): PracticeComfort | null {
+  if (key === 'd' || key === 'D') return { dimmed: !state.dimmed, settled: state.settled };
+  if (key === 's' || key === 'S') return { dimmed: state.dimmed, settled: !state.settled };
+  return null;
+}
+
+/**
+ * Whether the screen should stay awake: an actively running practice, or
+ * one the practitioner has dimmed or settled into.
+ */
+export function practiceKeepsAwake(
+  phase: PlayerPhase,
+  running: boolean,
+  comfort: PracticeComfort,
+): boolean {
+  return phase === 'practicing' && (running || comfort.dimmed || comfort.settled);
+}
+
 // ------------------------------------------------------------------ player
 
 export function QigongPlayer({
@@ -243,27 +371,43 @@ export function QigongPlayer({
   now,
   onExit,
   initialStyleMode,
+  launchSearch,
   onContinueToBikram,
   audioEngine,
   wakeLock: injectedWakeLock,
 }: QigongPlayerProps) {
   const module = useMemo(() => resolveCourseModule(moduleId), [moduleId]);
-  const opening = useMemo(
-    () => openingSettings(module, initialStyleMode),
-    [module, initialStyleMode],
-  );
+  const launch = useMemo(() => practiceLaunchFromSearch(launchSearch ?? ''), [launchSearch]);
+  const started = autoStart || launch.autoStart;
+  const styleMode = initialStyleMode ?? launch.styleMode;
+  const opening = useMemo(() => {
+    const defaults = openingSettings(module, styleMode);
+    if (!started) return defaults;
+    return {
+      ...defaults,
+      ...(launch.audioMode ? { audioMode: launch.audioMode } : {}),
+      ...(launch.context ? { context: launch.context } : {}),
+    };
+  }, [module, styleMode, started, launch]);
   const timeline = useMemo(() => moduleTimeline(module), [module]);
   const totalSec = useMemo(() => {
     const last = timeline[timeline.length - 1];
     return last ? last.startSec + last.durationSec : 0;
   }, [timeline]);
 
-  const [phase, setPhase] = useState<PlayerPhase>(autoStart ? 'practicing' : 'threshold');
+  const [phase, setPhase] = useState<PlayerPhase>(started ? 'practicing' : 'threshold');
   const [settings, setSettings] = useState<ThresholdSettings>(() => opening);
   const [audioMode, setAudioMode] = useState<QigongAudioMode>(() => opening.audioMode);
   const [showOverlay, setShowOverlay] = useState(() => opening.showEnergyOverlay);
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [running, setRunning] = useState(autoStart);
+  const [breathElapsed, setBreathElapsed] = useState(0);
+  const [breathScale, setBreathScale] = useState(1);
+  const [buffer, setBuffer] = useState<TransitionBuffer | null>(null);
+  const [running, setRunning] = useState(started);
+  const [dimmed, setDimmed] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const [settleElapsed, setSettleElapsed] = useState(0);
+  const [dimHintHidden, setDimHintHidden] = useState(false);
   const [canMountFigure, setCanMountFigure] = useState(false);
   const [figureOff, setFigureOff] = useState(false);
   const [size, setSize] = useState(() =>
@@ -273,7 +417,69 @@ export function QigongPlayer({
   const [lock, setLock] = useState<WakeLock | null>(() => injectedWakeLock ?? null);
   const announcedRef = useRef('');
   const moduleIdRef = useRef(module.id);
-  const styleRef = useRef(initialStyleMode);
+  const styleRef = useRef(styleMode);
+  const bufferRef = useRef<TransitionBuffer | null>(null);
+  const bufferBowlRef = useRef<number | null>(null);
+  const elapsedRef = useRef(0);
+  const breathScaleRef = useRef(1);
+  const settingsRef = useRef(settings);
+  const settleCueRef = useRef('');
+  const comfortRef = useRef<PracticeComfort>({ dimmed: false, settled: false });
+  const wujiForm = useMemo(() => getQigongForm('wuji-stance'), []);
+  const wujiRigData = useMemo(() => (wujiForm ? formToRigData(wujiForm) : null), [wujiForm]);
+  const wujiPose = useMemo(
+    () => (wujiForm ? rigPoseForPhase(wujiForm, 0) : { from: 0, to: 0, t: 0 }),
+    [wujiForm],
+  );
+
+  // The clock and buffer refs are mirrored so the interval tick never reads a
+  // stale React closure.
+  useEffect(() => {
+    bufferRef.current = buffer;
+  }, [buffer]);
+  useEffect(() => {
+    elapsedRef.current = elapsedSec;
+  }, [elapsedSec]);
+  useEffect(() => {
+    breathScaleRef.current = breathScale;
+  }, [breathScale]);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+  useEffect(() => {
+    comfortRef.current = { dimmed, settled };
+  }, [dimmed, settled]);
+
+  // Comfort changes share one rule with the keyboard: the pure helper flips
+  // the flag, the player owns the clock and audio side effects.
+  const enterSettle = useCallback(() => {
+    settleCueRef.current = '';
+    comfortRef.current = { ...comfortRef.current, settled: true };
+    setSettleElapsed(0);
+    setSettled(true);
+    setRunning(false);
+  }, []);
+
+  const resumeFlow = useCallback(() => {
+    comfortRef.current = { ...comfortRef.current, settled: false };
+    setSettled(false);
+    setRunning(true);
+  }, []);
+
+  const toggleDim = useCallback(() => {
+    const next = applyComfortKey(comfortRef.current, 'd');
+    if (!next) return;
+    comfortRef.current = next;
+    setDimmed(next.dimmed);
+  }, []);
+
+  const toggleSettle = useCallback(() => {
+    const next = applyComfortKey(comfortRef.current, 's');
+    if (!next) return;
+    comfortRef.current = next;
+    if (next.settled) enterSettle();
+    else resumeFlow();
+  }, [enterSettle, resumeFlow]);
 
   // The engine and wake lock are owned here unless a caller injected them.
   // Creating them in effects (and disposing in the effect's cleanup) is
@@ -312,33 +518,49 @@ export function QigongPlayer({
 
   // A different module resets the session rather than mixing two playlists.
   useEffect(() => {
-    if (moduleIdRef.current === module.id && styleRef.current === initialStyleMode) return;
+    if (moduleIdRef.current === module.id && styleRef.current === styleMode) return;
     moduleIdRef.current = module.id;
-    styleRef.current = initialStyleMode;
-    const defaults = openingSettings(module, initialStyleMode);
-    setSettings(defaults);
-    setAudioMode(defaults.audioMode);
-    setShowOverlay(defaults.showEnergyOverlay);
+    styleRef.current = styleMode;
+    setSettings(opening);
+    setAudioMode(opening.audioMode);
+    setShowOverlay(opening.showEnergyOverlay);
     setElapsedSec(0);
-    setRunning(autoStart);
-    setPhase(autoStart ? 'practicing' : 'threshold');
+    setBreathElapsed(0);
+    setBreathScale(1);
+    bufferRef.current = null;
+    setBuffer(null);
+    setRunning(started);
+    setPhase(started ? 'practicing' : 'threshold');
     setFigureOff(false);
+    setDimmed(false);
+    setSettled(false);
+    setSettleElapsed(0);
+    settleCueRef.current = '';
     announcedRef.current = '';
     engine?.stopVoice();
-  }, [module, autoStart, engine, initialStyleMode]);
+  }, [module, started, engine, styleMode, opening]);
 
   useEffect(() => {
     engine?.setMode(audioMode);
   }, [engine, audioMode]);
 
-  // Keep the screen awake only while the practice is actually running.
+  // Entering practice starts the audio context once; the announce effect owns
+  // the opening bowl, so there is never a second one here.
+  useEffect(() => {
+    if (phase !== 'practicing') return;
+    engine?.start();
+  }, [phase, engine]);
+
+  // Keep the screen awake while the practice is running, dimmed or settled.
   useEffect(() => {
     if (!lock) return;
-    if (phase === 'practicing' && running) lock.acquire();
+    if (practiceKeepsAwake(phase, running, { dimmed, settled })) lock.acquire();
     else lock.release();
-  }, [lock, phase, running]);
+  }, [lock, phase, running, dimmed, settled]);
 
   // The one clock: wall-time deltas, capped so a background tab never jumps.
+  // The form clock stays unscaled; the breath clock runs at the chosen pace,
+  // and a form-transition buffer freezes both while Wuji is shown.
   useEffect(() => {
     if (phase !== 'practicing' || !running || totalSec <= 0) return;
     if (typeof window === 'undefined') return;
@@ -347,10 +569,44 @@ export function QigongPlayer({
       const wall = Date.now();
       const dt = Math.min(0.5, Math.max(0, (wall - last) / 1000));
       last = wall;
-      setElapsedSec((value) => advanceElapsed(value, dt, totalSec));
+      if (dt <= 0) return;
+
+      const active = bufferRef.current;
+      if (active) {
+        const remainingSec = advanceBuffer(active.remainingSec, dt);
+        if (remainingSec > 0) {
+          bufferRef.current = { remainingSec, nextIndex: active.nextIndex };
+          setBuffer(bufferRef.current);
+        } else {
+          bufferRef.current = null;
+          setBuffer(null);
+          setBreathElapsed(0);
+        }
+        return;
+      }
+
+      const from = elapsedRef.current;
+      const next = advanceElapsed(from, dt, totalSec);
+      if (next <= from) return;
+      const fromIndex = timelineAt(timeline, from).index;
+      const toIndex = timelineAt(timeline, next).index;
+      if (toIndex > fromIndex && toIndex < timeline.length) {
+        const entry = timeline[toIndex];
+        elapsedRef.current = entry.startSec;
+        setElapsedSec(entry.startSec);
+        bufferRef.current = {
+          remainingSec: transitionBufferSec(settingsRef.current.styleMode),
+          nextIndex: toIndex,
+        };
+        setBuffer(bufferRef.current);
+        return;
+      }
+      elapsedRef.current = next;
+      setElapsedSec(next);
+      setBreathElapsed((value) => value + dt / breathScaleRef.current);
     }, 100);
     return () => window.clearInterval(id);
-  }, [phase, running, totalSec]);
+  }, [phase, running, totalSec, timeline]);
 
   const current = timelineAt(timeline, elapsedSec);
   const activeIndex = timeline.length > 0 ? Math.min(current.index, timeline.length - 1) : -1;
@@ -363,7 +619,9 @@ export function QigongPlayer({
         : current.formElapsedSec;
 
   const cycle = currentForm?.defaultCycle ?? DEFAULT_BREATH_CYCLE;
-  const breath = breathPhaseAt(formElapsedSec, cycle);
+  const scaledCycle = scaleBreathCycle(cycle, breathScale);
+  const breath = breathPhaseAt(breathElapsed, cycle);
+  const settleBreath = breathPhaseAt(settleElapsed, SETTLE_CYCLE);
   const figureBreath = figureBreathFor(breath);
   const mirrorFigure = currentForm?.bilateral === true && breath.rep % 2 === 1;
   const rigData = useMemo(
@@ -371,17 +629,30 @@ export function QigongPlayer({
     [currentForm, mirrorFigure],
   );
   const figurePose = currentForm
-    ? rigPoseForPhase(currentForm, motionPhaseAt(currentForm, formElapsedSec))
+    ? rigPoseForPhase(currentForm, motionPhaseAt(currentForm, breathElapsed))
     : { from: 0, to: 0, t: 0 };
 
   // A new form announces itself once: one bowl and, in voice mode, its cue.
+  // During a transition buffer the incoming form waits for the buffer to clear.
   useEffect(() => {
-    if (phase !== 'practicing' || !currentForm || !engine) return;
+    if (phase !== 'practicing' || buffer || !currentForm || !engine) return;
     if (announcedRef.current === currentForm.id) return;
     announcedRef.current = currentForm.id;
     engine.playBowl();
     engine.speakCue(`${currentForm.name}. ${currentForm.somaticCue}`);
-  }, [phase, currentForm, engine]);
+  }, [phase, currentForm, engine, buffer]);
+
+  // One bowl per transition, guarded by the buffer's next index so the
+  // remaining-time updates and StrictMode cannot ring it twice.
+  useEffect(() => {
+    if (!buffer) {
+      bufferBowlRef.current = null;
+      return;
+    }
+    if (!engine || bufferBowlRef.current === buffer.nextIndex) return;
+    bufferBowlRef.current = buffer.nextIndex;
+    engine.playBowl();
+  }, [buffer, engine]);
 
   // The last form's final second opens the somatic check-in.
   useEffect(() => {
@@ -392,14 +663,81 @@ export function QigongPlayer({
     engine?.playBowl();
   }, [phase, elapsedSec, totalSec, engine]);
 
+  // D dims and S settles from anywhere in the practice, unless a text field
+  // owns the keystroke. The pure helper decides which key means what.
+  useEffect(() => {
+    if (phase !== 'practicing') return;
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (target.isContentEditable) return;
+      }
+      if (event.key === 'd' || event.key === 'D') toggleDim();
+      else if (event.key === 's' || event.key === 'S') toggleSettle();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [phase, toggleDim, toggleSettle]);
+
+  // Settle keeps its own 4-in / 6-out breath clock; it never writes the form
+  // or practice clocks, and a paused buffer keeps its remaining time.
+  useEffect(() => {
+    if (phase !== 'practicing' || !settled) return;
+    if (typeof window === 'undefined') return;
+    let last = Date.now();
+    const id = window.setInterval(() => {
+      const wall = Date.now();
+      const dt = Math.min(0.5, Math.max(0, (wall - last) / 1000));
+      last = wall;
+      if (dt <= 0) return;
+      setSettleElapsed((value) => value + dt);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [phase, settled]);
+
+  // One breath cue per settle phase, and only when sound is not silent.
+  useEffect(() => {
+    if (phase !== 'practicing' || !settled || !engine) return;
+    if (audioMode === 'silent') return;
+    const phaseName = settleBreath.phaseName;
+    if (phaseName !== 'inhale' && phaseName !== 'exhale') return;
+    if (settleCueRef.current === phaseName) return;
+    settleCueRef.current = phaseName;
+    engine.playBreathCue(phaseName);
+  }, [phase, settled, engine, audioMode, settleBreath.phaseName]);
+
+  // The dim hint fades out on its own; reduced motion only drops the fade.
+  useEffect(() => {
+    if (!dimmed) {
+      setDimHintHidden(false);
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    setDimHintHidden(false);
+    const id = window.setTimeout(() => setDimHintHidden(true), 3000);
+    return () => window.clearTimeout(id);
+  }, [dimmed]);
+
   const startPractice = (next: ThresholdSettings) => {
     setSettings(next);
     setAudioMode(next.audioMode);
     setShowOverlay(next.showEnergyOverlay);
     setElapsedSec(0);
+    setBreathElapsed(0);
+    setBreathScale(1);
+    bufferRef.current = null;
+    setBuffer(null);
     setRunning(true);
     setPhase('practicing');
     setFigureOff(false);
+    setDimmed(false);
+    setSettled(false);
+    setSettleElapsed(0);
+    settleCueRef.current = '';
     announcedRef.current = '';
     engine?.setMode(next.audioMode);
     engine?.start();
@@ -425,13 +763,20 @@ export function QigongPlayer({
   };
 
   const skipForm = () => {
-    const next = timeline[current.index + 1];
     engine?.stopVoice();
+    if (buffer) {
+      bufferRef.current = null;
+      setBuffer(null);
+      setBreathElapsed(0);
+      return;
+    }
+    const next = timeline[current.index + 1];
     if (!next) {
       setElapsedSec(totalSec);
       return;
     }
     setElapsedSec(next.startSec);
+    setBreathElapsed(0);
   };
 
   const cycleAudio = () => {
@@ -446,10 +791,30 @@ export function QigongPlayer({
     setRunning(false);
     setPhase('threshold');
     setElapsedSec(0);
-    setSettings(openingSettings(module, initialStyleMode));
+    setBreathElapsed(0);
+    setBreathScale(1);
+    bufferRef.current = null;
+    setBuffer(null);
+    setSettings(openingSettings(module, styleMode));
     setFigureOff(false);
+    setDimmed(false);
+    setSettled(false);
+    setSettleElapsed(0);
+    settleCueRef.current = '';
     announcedRef.current = '';
     onExit?.();
+  };
+
+  // Seal from the settle view: one closing bowl, then the existing debrief.
+  // `elapsedSec` is left where it paused, so a partial exit logs that place.
+  const endAndSeal = () => {
+    engine?.stopVoice();
+    engine?.playBowl();
+    comfortRef.current = { dimmed: false, settled: false };
+    setRunning(false);
+    setSettled(false);
+    setDimmed(false);
+    setPhase('debrief');
   };
 
   if (phase === 'threshold') {
@@ -471,7 +836,7 @@ export function QigongPlayer({
         context={settings.context}
         intention={settings.intention}
         styleMode={settings.styleMode}
-        durationSec={totalSec}
+        durationSec={elapsedSec}
         now={now}
         onClose={leave}
         onContinue={onContinueToBikram}
@@ -497,8 +862,15 @@ export function QigongPlayer({
   const haloStyle = {
     '--qg-halo-scale': haloScale(breath.normalizedPhase),
   } as CSSProperties;
+  const dimHaloStyle = {
+    '--qg-halo-scale': haloScale(settled ? settleBreath.normalizedPhase : breath.normalizedPhase),
+  } as CSSProperties;
   const progress = totalSec > 0 ? Math.min(100, (elapsedSec / totalSec) * 100) : 0;
   const remainingSec = Math.max(0, (timeline[activeIndex]?.durationSec ?? 0) - formElapsedSec);
+  const buffering = buffer !== null;
+  const nextForm = buffer ? timeline[buffer.nextIndex]?.form : undefined;
+  const displayRigData = buffering ? wujiRigData : rigData;
+  const displayPose = buffering ? wujiPose : figurePose;
 
   return (
     <section
@@ -506,28 +878,61 @@ export function QigongPlayer({
       aria-label={`${module.title} — ${currentForm.name}`}
       data-phase={phase}
       data-style={settings.styleMode}
+      data-transition={buffering ? 'true' : undefined}
+      data-dim={dimmed ? 'true' : 'false'}
+      data-settled={settled ? 'true' : 'false'}
     >
       <header className="qg-player-head">
-        <div className="qg-player-heading">
-          {settings.styleMode === 'rehearsal' && <p className="qg-eyebrow">{module.title}</p>}
-          <h1 className="qg-player-form">{currentForm.name}</h1>
-          {settings.styleMode === 'rehearsal' && (
-            <p className="qg-player-pinyin">{currentForm.pinyin}</p>
-          )}
-          {settings.styleMode === 'rehearsal' && currentForm.meridians.length > 0 && (
-            <ul className="qg-player-meridians" aria-label="Meridians">
-              {currentForm.meridians.map((name) => (
-                <li key={name}>{name}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-        {settings.styleMode === 'rehearsal' && (
-          <p className="qg-player-step" aria-live="polite">
-            Form {activeIndex + 1} of {timeline.length}
-          </p>
+        {buffering && nextForm ? (
+          <div className="qg-player-heading">
+            <h1 className="qg-player-form">Next: {nextForm.name}</h1>
+          </div>
+        ) : (
+          <>
+            <div className="qg-player-heading">
+              {settings.styleMode === 'rehearsal' && <p className="qg-eyebrow">{module.title}</p>}
+              <h1 className="qg-player-form">{currentForm.name}</h1>
+              {settings.styleMode === 'rehearsal' && (
+                <p className="qg-player-pinyin">{currentForm.pinyin}</p>
+              )}
+              {settings.styleMode === 'rehearsal' && currentForm.meridians.length > 0 && (
+                <ul className="qg-player-meridians" aria-label="Meridians">
+                  {currentForm.meridians.map((name) => (
+                    <li key={name}>{name}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            {settings.styleMode === 'rehearsal' && (
+              <p className="qg-player-step" aria-live="polite">
+                Form {activeIndex + 1} of {timeline.length}
+              </p>
+            )}
+          </>
         )}
       </header>
+
+      <div className="qg-comfort">
+        <button
+          type="button"
+          className="qg-btn qg-btn--quiet"
+          aria-pressed={dimmed}
+          aria-keyshortcuts="D"
+          onClick={toggleDim}
+        >
+          Dim
+        </button>
+        {!settled && (
+          <button
+            type="button"
+            className="qg-btn qg-btn--quiet"
+            aria-keyshortcuts="S"
+            onClick={toggleSettle}
+          >
+            Settle
+          </button>
+        )}
+      </div>
 
       <div className="qg-player-progress" aria-hidden>
         <span style={{ width: `${progress}%` }} />
@@ -536,15 +941,15 @@ export function QigongPlayer({
       <div className="qg-player-stage">
         <div className="qg-player-halo" style={haloStyle} aria-hidden />
         <div className="qg-player-figure" style={{ width: size, height: size }}>
-          {canMountFigure && !figureOff && rigData ? (
+          {canMountFigure && !figureOff && displayRigData ? (
             <RigBoundary onFail={() => setFigureOff(true)}>
               <Suspense
                 fallback={<p className="qg-player-fallback">Preparing the figure…</p>}
               >
                 <FigureRig
-                  data={rigData}
+                  data={displayRigData}
                   size={size}
-                  pose={figurePose}
+                  pose={displayPose}
                   layers={{ guides: false, ghost: false }}
                   breath={figureBreath}
                   grounded={true}
@@ -563,7 +968,7 @@ export function QigongPlayer({
             </div>
           )}
 
-          {showOverlay && settings.styleMode === 'rehearsal' && (
+          {showOverlay && settings.styleMode === 'rehearsal' && !buffering && (
             <EnergyOverlay
               activePoints={currentForm.activePoints}
               showMicrocosmicOrbit={currentForm.showMicrocosmicOrbit}
@@ -573,7 +978,17 @@ export function QigongPlayer({
         </div>
       </div>
 
-      {settings.styleMode === 'rehearsal' ? (
+      {settled ? (
+        <p className="qg-settle-copy">
+          Drop the shoulders. Feel the weight in your heels. Stay here as long as you like.
+        </p>
+      ) : buffering && nextForm ? (
+        <div className="qg-player-cue">
+          <p className="qg-player-somatic" aria-live="polite">
+            {nextForm.somaticCue}
+          </p>
+        </div>
+      ) : settings.styleMode === 'rehearsal' ? (
         <div className="qg-player-cue">
           <p className="qg-player-somatic" aria-live="polite">
             {currentForm.somaticCue}
@@ -585,46 +1000,103 @@ export function QigongPlayer({
         <div className="qg-player-cue" />
       )}
 
-      <footer className="qg-player-controls">
-        <button type="button" className="qg-btn qg-btn--primary" onClick={togglePause}>
-          {running ? 'Pause' : 'Resume'}
-        </button>
-        <button type="button" className="qg-btn" onClick={skipForm}>
-          Skip form
-        </button>
-        <button
-          type="button"
-          className="qg-btn qg-btn--quiet"
-          aria-pressed={settings.styleMode === 'familiar-flow'}
-          aria-label={
-            settings.styleMode === 'familiar-flow'
-              ? 'Practice style: Familiar flow'
-              : 'Practice style: Rehearsal'
-          }
-          onClick={toggleStyle}
+      {settled ? (
+        <footer className="qg-settle-actions">
+          <button type="button" className="qg-btn qg-btn--primary" onClick={resumeFlow}>
+            Resume Flow
+          </button>
+          <button type="button" className="qg-btn qg-btn--quiet" onClick={endAndSeal}>
+            End & Seal
+          </button>
+        </footer>
+      ) : (
+        <footer className="qg-player-controls">
+          <button type="button" className="qg-btn qg-btn--primary" onClick={togglePause}>
+            {running ? 'Pause' : 'Resume'}
+          </button>
+          <button type="button" className="qg-btn" onClick={skipForm}>
+            Skip form
+          </button>
+          <button
+            type="button"
+            className="qg-btn qg-btn--quiet"
+            onClick={() => setBreathScale((value) => nudgeBreathScale(value, -1))}
+            disabled={breathScale <= BREATH_SCALE_MIN}
+          >
+            Faster
+          </button>
+          <output className="qg-breath-pace" aria-label="Breath pace" aria-live="polite">
+            {scaledCycle.inhaleSec.toFixed(1)}s / {scaledCycle.exhaleSec.toFixed(1)}s
+          </output>
+          <button
+            type="button"
+            className="qg-btn qg-btn--quiet"
+            onClick={() => setBreathScale((value) => nudgeBreathScale(value, 1))}
+            disabled={breathScale >= BREATH_SCALE_MAX}
+          >
+            Slower
+          </button>
+          <button
+            type="button"
+            className="qg-btn qg-btn--quiet"
+            aria-pressed={settings.styleMode === 'familiar-flow'}
+            aria-label={
+              settings.styleMode === 'familiar-flow'
+                ? 'Practice style: Familiar flow'
+                : 'Practice style: Rehearsal'
+            }
+            onClick={toggleStyle}
+          >
+            {settings.styleMode === 'familiar-flow' ? 'Familiar flow' : 'Rehearsal'}
+          </button>
+          <button
+            type="button"
+            className="qg-btn qg-btn--quiet"
+            aria-label={`Sound: ${AUDIO_MODE_LABELS[audioMode]}`}
+            onClick={cycleAudio}
+          >
+            {AUDIO_MODE_LABELS[audioMode]}
+          </button>
+          <button
+            type="button"
+            className="qg-btn qg-btn--quiet"
+            aria-pressed={showOverlay}
+            onClick={() => setShowOverlay((value) => !value)}
+          >
+            Overlay
+          </button>
+          <button type="button" className="qg-btn qg-btn--quiet" onClick={leave}>
+            Leave
+          </button>
+        </footer>
+      )}
+
+      {dimmed && (
+        <div
+          className="qg-dim"
+          role="button"
+          tabIndex={0}
+          aria-label="Tap anywhere to brighten"
+          onClick={(event) => {
+            event.stopPropagation();
+            comfortRef.current = { ...comfortRef.current, dimmed: false };
+            setDimmed(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ' || event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              comfortRef.current = { ...comfortRef.current, dimmed: false };
+              setDimmed(false);
+            }
+          }}
         >
-          {settings.styleMode === 'familiar-flow' ? 'Familiar flow' : 'Rehearsal'}
-        </button>
-        <button
-          type="button"
-          className="qg-btn qg-btn--quiet"
-          aria-label={`Sound: ${AUDIO_MODE_LABELS[audioMode]}`}
-          onClick={cycleAudio}
-        >
-          {AUDIO_MODE_LABELS[audioMode]}
-        </button>
-        <button
-          type="button"
-          className="qg-btn qg-btn--quiet"
-          aria-pressed={showOverlay}
-          onClick={() => setShowOverlay((value) => !value)}
-        >
-          Overlay
-        </button>
-        <button type="button" className="qg-btn qg-btn--quiet" onClick={leave}>
-          Leave
-        </button>
-      </footer>
+          <div className="qg-dim-halo" aria-hidden style={dimHaloStyle} />
+          <p className="qg-dim-hint" data-hidden={dimHintHidden ? 'true' : undefined}>
+            Tap anywhere to brighten
+          </p>
+        </div>
+      )}
     </section>
   );
 }

@@ -76,6 +76,11 @@ const DEFAULT_METRICS: MetricScores = {
   stillnessDepth: 3,
 };
 
+/** The journal starts closed on a 3 AM onset so the save needs no typing. */
+export function debriefNotesStartOpen(context: PracticeContext): boolean {
+  return context !== 'sacramental-onset';
+}
+
 export const EMOTIONAL_TONE_OPTIONS: readonly { id: EmotionalTone; label: string }[] = [
   { id: 'processing', label: 'Processing / Heavy' },
   { id: 'clearing', label: 'Clearing' },
@@ -168,6 +173,7 @@ export function SomaticDebrief({
   const [recallAnchor, setRecallAnchor] = useState('');
   const [notes, setNotes] = useState('');
   const [emotionalTone, setEmotionalTone] = useState<EmotionalTone | undefined>(undefined);
+  const [notesOpen, setNotesOpen] = useState(() => debriefNotesStartOpen(context));
   const [saved, setSaved] = useState<{ session: QigongSessionLog; persisted: boolean } | null>(null);
 
   const prior = draft.prior;
@@ -202,6 +208,25 @@ export function SomaticDebrief({
     event.preventDefault();
     persist(false);
   };
+
+  const debriefFooter = (
+    <footer className="qg-modal-foot">
+      <span className="qg-meta">{Math.round(Math.max(0, durationSec) / 60)} min</span>
+      {onClose && (
+        <button type="button" className="qg-btn qg-btn--quiet" onClick={onClose}>
+          Skip check-in
+        </button>
+      )}
+      <button type="submit" className="qg-btn qg-btn--primary">
+        Save session
+      </button>
+      {onContinue && (
+        <button type="button" className="qg-btn qg-btn--primary" onClick={() => persist(true)}>
+          Save & Continue into 26 & 2
+        </button>
+      )}
+    </footer>
+  );
 
   return (
     <div className="sanctuary-root qg-modal-layer">
@@ -274,6 +299,7 @@ export function SomaticDebrief({
           </div>
         ) : (
           <form className="qg-modal-body" onSubmit={submit}>
+            {context === 'sacramental-onset' && debriefFooter}
             <div className="qg-metrics">
               {METRIC_FIELDS.map(({ key, label, low, high }) => (
                 <div className="qg-slider" key={key}>
@@ -362,36 +388,35 @@ export function SomaticDebrief({
             </div>
 
             <div className="qg-field">
-              <label className="qg-label" htmlFor="qg-somatic-notes">
-                Somatic notes
-              </label>
-              <textarea
-                id="qg-somatic-notes"
-                className="qg-textarea"
-                rows={3}
-                value={notes}
-                maxLength={2000}
-                placeholder="Anything the breath, the waist or the stillness left behind…"
-                onChange={(event) => setNotes(event.target.value)}
-              />
+              {!debriefNotesStartOpen(context) && (
+                <button
+                  type="button"
+                  className="qg-text-link"
+                  aria-expanded={notesOpen}
+                  onClick={() => setNotesOpen((open) => !open)}
+                >
+                  + Add a quick note (optional)
+                </button>
+              )}
+              {(debriefNotesStartOpen(context) || notesOpen) && (
+                <>
+                  <label className="qg-label" htmlFor="qg-somatic-notes">
+                    Somatic notes
+                  </label>
+                  <textarea
+                    id="qg-somatic-notes"
+                    className="qg-textarea"
+                    rows={3}
+                    value={notes}
+                    maxLength={2000}
+                    placeholder="Anything the breath, the waist or the stillness left behind…"
+                    onChange={(event) => setNotes(event.target.value)}
+                  />
+                </>
+              )}
             </div>
 
-            <footer className="qg-modal-foot">
-              <span className="qg-meta">{Math.round(Math.max(0, durationSec) / 60)} min</span>
-              {onClose && (
-                <button type="button" className="qg-btn qg-btn--quiet" onClick={onClose}>
-                  Skip check-in
-                </button>
-              )}
-              <button type="submit" className="qg-btn qg-btn--primary">
-                Save session
-              </button>
-              {onContinue && (
-                <button type="button" className="qg-btn qg-btn--primary" onClick={() => persist(true)}>
-                  Save & Continue into 26 & 2
-                </button>
-              )}
-            </footer>
+            {context !== 'sacramental-onset' && debriefFooter}
           </form>
         )}
       </div>

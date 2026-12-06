@@ -114,6 +114,12 @@ export function SaturdayArcCard({
           From the 3:00 AM onset through the mid-morning walk. Sunrise is computed for {placeLabel},
           offline.
         </p>
+        <Link
+          className="qg-btn qg-btn--quiet qg-arc-start"
+          to="/qigong/practice/m0-onset-warmup?autostart=1&style=familiar-flow&mode=familiar-flow&audio=chimes-only&context=sacramental-onset"
+        >
+          Start 3 AM Flow
+        </Link>
         <ol className="qg-arc-timeline" aria-label="Saturday ritual arc">
           <li className="qg-arc-row">
             <span className="qg-arc-time">3:00 AM</span>

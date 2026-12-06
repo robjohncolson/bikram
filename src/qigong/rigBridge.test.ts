@@ -5,10 +5,13 @@ import {
   DEFAULT_BREATH_CYCLE,
   ENERGY_POINT_ANCHORS,
   breathPhaseAt,
+  clampBreathScale,
   formToRigData,
   microcosmicOrbitPoint,
   motionPhaseAt,
+  nudgeBreathScale,
   rigPoseForPhase,
+  scaleBreathCycle,
   solveQigongPose,
 } from './rigBridge';
 import EnergyOverlay from './EnergyOverlay';
@@ -498,5 +501,33 @@ describe('solveQigongPose', () => {
     for (const phase of phases) {
       expect(solveQigongPose(form, phase, 1)).toEqual(solveQigongPose(form, phase, 0));
     }
+  });
+});
+
+describe('breath pace helpers', () => {
+  it('clamps a scale into the live range, treating garbage as 1', () => {
+    expect(clampBreathScale(Number.NaN)).toBe(1);
+    expect(clampBreathScale(0)).toBe(0.75);
+    expect(clampBreathScale(99)).toBe(1.45);
+    expect(clampBreathScale(1)).toBe(1);
+  });
+
+  it('steps the scale one press at a time without leaving the range', () => {
+    expect(nudgeBreathScale(1, 1)).toBe(1.1);
+    expect(nudgeBreathScale(1, -1)).toBe(0.9);
+    expect(nudgeBreathScale(0.75, -1)).toBe(0.75);
+    expect(nudgeBreathScale(1.45, 1)).toBe(1.45);
+  });
+
+  it('scales only the inhale and exhale and leaves the input unchanged', () => {
+    const stretched = scaleBreathCycle(CYCLE, 1.1);
+    expect(stretched.inhaleSec).toBeCloseTo(6.05, 6);
+    expect(stretched.exhaleSec).toBeCloseTo(6.05, 6);
+    expect(stretched.topPauseSec).toBe(CYCLE.topPauseSec);
+    expect(stretched.bottomPauseSec).toBe(CYCLE.bottomPauseSec);
+    expect(stretched.reps).toBe(CYCLE.reps);
+    expect(scaleBreathCycle(CYCLE, 99).inhaleSec).toBeCloseTo(5.5 * 1.45, 6);
+    expect(CYCLE.inhaleSec).toBe(5.5);
+    expect(CYCLE.exhaleSec).toBe(5.5);
   });
 });

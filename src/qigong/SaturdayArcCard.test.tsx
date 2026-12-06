@@ -32,6 +32,11 @@ describe('SaturdayArcCard', () => {
     expect(html).toContain('3 AM prep checklist');
     expect(html).toContain('Reset checklist');
     expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('Start 3 AM Flow');
+    expect(html).toContain(
+      'href="/qigong/practice/m0-onset-warmup?autostart=1&amp;style=familiar-flow&amp;mode=familiar-flow&amp;audio=chimes-only&amp;context=sacramental-onset"',
+    );
+    expect(html).toContain('href="/qigong/practice/m0-onset-warmup?style=familiar-flow"');
   });
 
   it('checks only the known prep ids it is given', () => {

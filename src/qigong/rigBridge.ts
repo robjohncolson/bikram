@@ -58,6 +58,44 @@ export const DEFAULT_BREATH_CYCLE: BreathCycleConfig = {
 /** A breath's length when a stillness form supplies no cycle at all. */
 const FALLBACK_BREATH_SEC = 8;
 
+/** The fastest live breath pace: the inhale and exhale shorten to 0.75×. */
+export const BREATH_SCALE_MIN = 0.75;
+/** The slowest live breath pace: the inhale and exhale stretch to 1.45×. */
+export const BREATH_SCALE_MAX = 1.45;
+/** One press of the pace controls. */
+export const BREATH_SCALE_STEP = 0.1;
+
+/**
+ * Keep a breath scale finite and inside the live range, rounded to two
+ * decimal places so repeated ±0.1 steps cannot drift.
+ */
+export function clampBreathScale(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  const clamped = Math.min(BREATH_SCALE_MAX, Math.max(BREATH_SCALE_MIN, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+/**
+ * One press of the pace controls. `+1` stretches the breath (slower), `-1`
+ * shortens it (faster); the result is always clamped to the live range.
+ */
+export function nudgeBreathScale(current: number, direction: 1 | -1): number {
+  return clampBreathScale(clampBreathScale(current) + direction * BREATH_SCALE_STEP);
+}
+
+/**
+ * A copy of the cycle with only the inhale and exhale stretched by `scale`.
+ * Pauses, reps and every other field are left untouched.
+ */
+export function scaleBreathCycle(cycle: BreathCycleConfig, scale: number): BreathCycleConfig {
+  const factor = clampBreathScale(scale);
+  return {
+    ...cycle,
+    inhaleSec: cycle.inhaleSec * factor,
+    exhaleSec: cycle.exhaleSec * factor,
+  };
+}
+
 /** Sheet frames between two stages (only a hint; the player drives `pose`). */
 const TRANSITION_FRAMES = Math.max(1, Math.round(FPS * 0.4));
 
@@ -134,9 +172,15 @@ export function breathPhaseAt(
  *
  * A non-finite or negative `elapsedSeconds` returns 0. When the cycle's total
  * length is zero, breath and heel-drop return 0; bounce still runs on the
- * elapsed time, since it never reads the cycle.
+ * elapsed time, since it never reads the cycle. `breathScale` stretches the
+ * breath and heel-drop cycles (bounce ignores it); it defaults to `1`, which
+ * is the authored pace.
  */
-export function motionPhaseAt(form: QigongForm, elapsedSeconds: number): number {
+export function motionPhaseAt(
+  form: QigongForm,
+  elapsedSeconds: number,
+  breathScale = 1,
+): number {
   if (!Number.isFinite(elapsedSeconds) || elapsedSeconds < 0) return 0;
   const curve = form.motionCurve ?? 'breath';
 
@@ -144,7 +188,10 @@ export function motionPhaseAt(form: QigongForm, elapsedSeconds: number): number 
     return clamp01(0.5 - 0.5 * Math.cos(2 * Math.PI * 2.2 * elapsedSeconds));
   }
 
-  const cycle = form.defaultCycle ?? DEFAULT_BREATH_CYCLE;
+  const cycle = scaleBreathCycle(
+    form.defaultCycle ?? DEFAULT_BREATH_CYCLE,
+    Number.isFinite(breathScale) ? breathScale : 1,
+  );
   const inhale = Math.max(0, cycle.inhaleSec);
   const topPause = Math.max(0, cycle.topPauseSec);
   const exhale = Math.max(0, cycle.exhaleSec);

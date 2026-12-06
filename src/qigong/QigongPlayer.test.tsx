@@ -2,7 +2,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import QigongPlayer, {
   AUDIO_MODE_ORDER,
+  SETTLE_CYCLE,
+  advanceBuffer,
   advanceElapsed,
+  applyComfortKey,
   figureBreathFor,
   formDurationSec,
   formatClock,
@@ -10,9 +13,13 @@ import QigongPlayer, {
   moduleFormDuration,
   moduleTimeline,
   nextAudioMode,
+  practiceKeepsAwake,
+  practiceLaunchFromSearch,
   repProgressLabel,
   timelineAt,
+  transitionBufferSec,
 } from './QigongPlayer';
+import { breathPhaseAt } from './rigBridge';
 import { ONSET_WARMUP, getCourseModule } from './course';
 import { audioModeForStyle, openingSettings, thresholdDefaults } from './ThresholdModal';
 import type { BreathPhase } from './rigBridge';
@@ -216,5 +223,105 @@ describe('SSR', () => {
     expect(html).not.toContain('data-energy-overlay');
     expect(html).toContain('Chimes only');
     expect(html).toContain('Practice style: Familiar flow');
+  });
+});
+
+describe('one-tap launch', () => {
+  it('reads the familiar-flow onset query without typing', () => {
+    expect(
+      practiceLaunchFromSearch(
+        '?autostart=1&style=familiar-flow&mode=familiar-flow&audio=chimes-only&context=sacramental-onset',
+      ),
+    ).toEqual({
+      autoStart: true,
+      styleMode: 'familiar-flow',
+      audioMode: 'chimes-only',
+      context: 'sacramental-onset',
+    });
+  });
+
+  it('ignores unknown values and never throws on garbage', () => {
+    expect(practiceLaunchFromSearch('autostart=0&audio=nope')).toEqual({ autoStart: false });
+    expect(() => practiceLaunchFromSearch('not a query')).not.toThrow();
+    expect(practiceLaunchFromSearch('not a query').autoStart).toBe(false);
+  });
+
+  it('opens straight into the HUD from a complete launch query', () => {
+    const html = renderToStaticMarkup(
+      <QigongPlayer
+        moduleId="m0-onset-warmup"
+        launchSearch="autostart=1&style=familiar-flow&audio=chimes-only&context=sacramental-onset"
+      />,
+    );
+    expect(html).not.toContain('Before you begin');
+    expect(html).toContain('data-style="familiar-flow"');
+    expect(html).toContain('Chimes only');
+    expect(html).toContain('data-dim="false"');
+    expect(html).toContain('data-settled="false"');
+    expect(html).toContain('>Dim<');
+    expect(html).toContain('>Settle<');
+  });
+
+  it('still opens the threshold card when the query does not autostart', () => {
+    const html = renderToStaticMarkup(
+      <QigongPlayer moduleId="m0-onset-warmup" launchSearch="style=familiar-flow" />,
+    );
+    expect(html).toContain('Before you begin');
+  });
+});
+
+describe('transition buffer', () => {
+  it('holds a longer still frame in familiar flow', () => {
+    expect(transitionBufferSec('familiar-flow')).toBe(7);
+    expect(transitionBufferSec('rehearsal')).toBe(4);
+  });
+
+  it('counts the buffer down to the next form', () => {
+    const first = advanceBuffer(7, 0.5);
+    expect(first).toBe(6.5);
+    expect(advanceBuffer(first, 6.5)).toBe(0);
+    expect(advanceBuffer(0.2, 0.5)).toBeLessThanOrEqual(0);
+    expect(advanceBuffer(Number.NaN, Number.NaN)).toBe(0);
+  });
+});
+
+describe('comfort keys and wake lock', () => {
+  it('toggles dim and settle independently from either case', () => {
+    const start = { dimmed: false, settled: false };
+    expect(applyComfortKey(start, 'd')).toEqual({ dimmed: true, settled: false });
+    expect(applyComfortKey({ dimmed: true, settled: false }, 'D')).toEqual({
+      dimmed: false,
+      settled: false,
+    });
+    expect(applyComfortKey(start, 's')).toEqual({ dimmed: false, settled: true });
+    expect(applyComfortKey({ dimmed: false, settled: true }, 'S')).toEqual({
+      dimmed: false,
+      settled: false,
+    });
+    expect(applyComfortKey({ dimmed: false, settled: true }, 'd')).toEqual({
+      dimmed: true,
+      settled: true,
+    });
+    expect(applyComfortKey(start, 'x')).toBeNull();
+  });
+
+  it('keeps the screen awake only during a live or settled practice', () => {
+    expect(practiceKeepsAwake('practicing', false, { dimmed: true, settled: false })).toBe(true);
+    expect(practiceKeepsAwake('practicing', false, { dimmed: false, settled: true })).toBe(true);
+    expect(practiceKeepsAwake('practicing', false, { dimmed: false, settled: false })).toBe(false);
+    expect(practiceKeepsAwake('debrief', true, { dimmed: true, settled: true })).toBe(false);
+    expect(practiceKeepsAwake('threshold', true, { dimmed: false, settled: false })).toBe(false);
+  });
+});
+
+describe('the settle breath', () => {
+  it('is a long, quiet 4-in / 6-out with no pauses', () => {
+    expect(SETTLE_CYCLE.inhaleSec).toBe(4);
+    expect(SETTLE_CYCLE.exhaleSec).toBe(6);
+    expect(SETTLE_CYCLE.topPauseSec).toBe(0);
+    expect(SETTLE_CYCLE.bottomPauseSec).toBe(0);
+    expect(breathPhaseAt(0, SETTLE_CYCLE).phaseName).toBe('inhale');
+    expect(breathPhaseAt(4, SETTLE_CYCLE).phaseName).toBe('exhale');
+    expect(breathPhaseAt(10, SETTLE_CYCLE)).toMatchObject({ phaseName: 'inhale', rep: 1 });
   });
 });

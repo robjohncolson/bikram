@@ -53,6 +53,7 @@ function QigongPracticeRoute() {
     <QigongPlayer
       moduleId={moduleId}
       initialStyleMode={initialStyleMode}
+      launchSearch={params.toString()}
       onExit={() => navigate('/')}
       onContinueToBikram={() => navigate('/bikram')}
     />
