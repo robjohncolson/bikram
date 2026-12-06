@@ -38,9 +38,9 @@ import {
 } from './rigBridge';
 import type { BreathPhase } from './rigBridge';
 import { SomaticDebrief } from './SomaticDebrief';
-import { ThresholdModal, thresholdDefaults } from './ThresholdModal';
+import { ThresholdModal, openingSettings } from './ThresholdModal';
 import type { ThresholdSettings } from './ThresholdModal';
-import type { CourseModule, QigongAudioMode, QigongForm } from './types';
+import type { CourseModule, PracticeStyleMode, QigongAudioMode, QigongForm } from './types';
 import './qigong.css';
 import './QigongPlayer.css';
 
@@ -94,6 +94,13 @@ export interface QigongPlayerProps {
   now?: number;
   /** Leave the player (the router may navigate home); falls back to the threshold card. */
   onExit?: () => void;
+  /**
+   * Style from the route (`?style=rehearsal|familiar-flow`). Omitted means
+   * the module's own default: familiar flow for the onset warmup.
+   */
+  initialStyleMode?: PracticeStyleMode;
+  /** After the debrief saves, or when the debrief is skipped, open 26 & 2. */
+  onContinueToBikram?: () => void;
   /** Injectable audio engine (tests); otherwise one is created and disposed here. */
   audioEngine?: QigongAudio;
   /** Injectable wake lock (tests); otherwise one is created and disposed here. */
@@ -101,6 +108,17 @@ export interface QigongPlayerProps {
 }
 
 // ------------------------------------------------------------- pure helpers
+
+/**
+ * How long this form lasts inside a module. A positive `formDurations`
+ * entry wins, so the onset warmup can hold Wuji for 90 seconds while the
+ * form itself stays at its authored length everywhere else.
+ */
+export function moduleFormDuration(module: CourseModule, form: QigongForm): number {
+  const override = module.formDurations?.[form.id];
+  if (typeof override === 'number' && Number.isFinite(override) && override > 0) return override;
+  return formDurationSec(form);
+}
 
 /** The length of one form: a cycle's breaths × reps, or a stillness hold. */
 export function formDurationSec(form: QigongForm): number {
@@ -127,7 +145,7 @@ export function moduleTimeline(module: CourseModule): TimelineEntry[] {
   for (const id of module.formIds) {
     const form = getQigongForm(id);
     if (!form) continue;
-    const durationSec = formDurationSec(form);
+    const durationSec = moduleFormDuration(module, form);
     entries.push({ form, startSec: cursor, durationSec });
     cursor += durationSec;
   }
@@ -221,10 +239,16 @@ export function QigongPlayer({
   autoStart = false,
   now,
   onExit,
+  initialStyleMode,
+  onContinueToBikram,
   audioEngine,
   wakeLock: injectedWakeLock,
 }: QigongPlayerProps) {
   const module = useMemo(() => resolveCourseModule(moduleId), [moduleId]);
+  const opening = useMemo(
+    () => openingSettings(module, initialStyleMode),
+    [module, initialStyleMode],
+  );
   const timeline = useMemo(() => moduleTimeline(module), [module]);
   const totalSec = useMemo(() => {
     const last = timeline[timeline.length - 1];
@@ -232,9 +256,9 @@ export function QigongPlayer({
   }, [timeline]);
 
   const [phase, setPhase] = useState<PlayerPhase>(autoStart ? 'practicing' : 'threshold');
-  const [settings, setSettings] = useState<ThresholdSettings>(() => thresholdDefaults(module));
-  const [audioMode, setAudioMode] = useState<QigongAudioMode>('chimes-only');
-  const [showOverlay, setShowOverlay] = useState(() => thresholdDefaults(module).showEnergyOverlay);
+  const [settings, setSettings] = useState<ThresholdSettings>(() => opening);
+  const [audioMode, setAudioMode] = useState<QigongAudioMode>(() => opening.audioMode);
+  const [showOverlay, setShowOverlay] = useState(() => opening.showEnergyOverlay);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [running, setRunning] = useState(autoStart);
   const [canMountFigure, setCanMountFigure] = useState(false);
@@ -246,6 +270,7 @@ export function QigongPlayer({
   const [lock, setLock] = useState<WakeLock | null>(() => injectedWakeLock ?? null);
   const announcedRef = useRef('');
   const moduleIdRef = useRef(module.id);
+  const styleRef = useRef(initialStyleMode);
 
   // The engine and wake lock are owned here unless a caller injected them.
   // Creating them in effects (and disposing in the effect's cleanup) is
@@ -284,9 +309,10 @@ export function QigongPlayer({
 
   // A different module resets the session rather than mixing two playlists.
   useEffect(() => {
-    if (moduleIdRef.current === module.id) return;
+    if (moduleIdRef.current === module.id && styleRef.current === initialStyleMode) return;
     moduleIdRef.current = module.id;
-    const defaults = thresholdDefaults(module);
+    styleRef.current = initialStyleMode;
+    const defaults = openingSettings(module, initialStyleMode);
     setSettings(defaults);
     setAudioMode(defaults.audioMode);
     setShowOverlay(defaults.showEnergyOverlay);
@@ -296,7 +322,7 @@ export function QigongPlayer({
     setFigureOff(false);
     announcedRef.current = '';
     engine?.stopVoice();
-  }, [module, autoStart, engine]);
+  }, [module, autoStart, engine, initialStyleMode]);
 
   useEffect(() => {
     engine?.setMode(audioMode);
@@ -375,7 +401,19 @@ export function QigongPlayer({
     engine?.start();
   };
 
-  const skipThreshold = () => startPractice(thresholdDefaults(module));
+  const skipThreshold = () => startPractice(opening);
+
+  const toggleStyle = () => {
+    const next: PracticeStyleMode =
+      settings.styleMode === 'familiar-flow' ? 'rehearsal' : 'familiar-flow';
+    const nextAudio = next === 'familiar-flow' ? 'chimes-only' : 'chimes-and-sparse-voice';
+    setSettings((previous) => ({ ...previous, styleMode: next, audioMode: nextAudio }));
+    setAudioMode(nextAudio);
+    if (next === 'rehearsal') setShowOverlay(true);
+    engine?.setMode(nextAudio);
+    if (next === 'familiar-flow') engine?.stopVoice();
+    else if (currentForm) engine?.speakCue(`${currentForm.name}. ${currentForm.somaticCue}`);
+  };
 
   const togglePause = () => {
     if (running) engine?.stopVoice();
@@ -404,7 +442,7 @@ export function QigongPlayer({
     setRunning(false);
     setPhase('threshold');
     setElapsedSec(0);
-    setSettings(thresholdDefaults(module));
+    setSettings(openingSettings(module, initialStyleMode));
     setFigureOff(false);
     announcedRef.current = '';
     onExit?.();
@@ -413,7 +451,9 @@ export function QigongPlayer({
   if (phase === 'threshold') {
     return (
       <ThresholdModal
+        key={`${module.id}:${initialStyleMode ?? ''}`}
         module={module}
+        initialStyleMode={initialStyleMode}
         onStart={startPractice}
         onSkip={skipThreshold}
       />
@@ -426,9 +466,11 @@ export function QigongPlayer({
         module={module}
         context={settings.context}
         intention={settings.intention}
+        styleMode={settings.styleMode}
         durationSec={totalSec}
         now={now}
         onClose={leave}
+        onContinue={onContinueToBikram}
       />
     );
   }
@@ -459,16 +501,28 @@ export function QigongPlayer({
       className="sanctuary-root qg-player"
       aria-label={`${module.title} — ${currentForm.name}`}
       data-phase={phase}
+      data-style={settings.styleMode}
     >
       <header className="qg-player-head">
         <div className="qg-player-heading">
-          <p className="qg-eyebrow">{module.title}</p>
+          {settings.styleMode === 'rehearsal' && <p className="qg-eyebrow">{module.title}</p>}
           <h1 className="qg-player-form">{currentForm.name}</h1>
-          <p className="qg-player-pinyin">{currentForm.pinyin}</p>
+          {settings.styleMode === 'rehearsal' && (
+            <p className="qg-player-pinyin">{currentForm.pinyin}</p>
+          )}
+          {settings.styleMode === 'rehearsal' && currentForm.meridians.length > 0 && (
+            <ul className="qg-player-meridians" aria-label="Meridians">
+              {currentForm.meridians.map((name) => (
+                <li key={name}>{name}</li>
+              ))}
+            </ul>
+          )}
         </div>
-        <p className="qg-player-step" aria-live="polite">
-          Form {activeIndex + 1} of {timeline.length}
-        </p>
+        {settings.styleMode === 'rehearsal' && (
+          <p className="qg-player-step" aria-live="polite">
+            Form {activeIndex + 1} of {timeline.length}
+          </p>
+        )}
       </header>
 
       <div className="qg-player-progress" aria-hidden>
@@ -504,7 +558,7 @@ export function QigongPlayer({
             </div>
           )}
 
-          {showOverlay && (
+          {showOverlay && settings.styleMode === 'rehearsal' && (
             <EnergyOverlay
               activePoints={currentForm.activePoints}
               showMicrocosmicOrbit={currentForm.showMicrocosmicOrbit}
@@ -514,12 +568,17 @@ export function QigongPlayer({
         </div>
       </div>
 
-      <div className="qg-player-cue">
-        <p className="qg-player-somatic" aria-live="polite">
-          {currentForm.somaticCue}
-        </p>
-        <p className="qg-player-rep">{repProgressLabel(currentForm, breath, remainingSec)}</p>
-      </div>
+      {settings.styleMode === 'rehearsal' ? (
+        <div className="qg-player-cue">
+          <p className="qg-player-somatic" aria-live="polite">
+            {currentForm.somaticCue}
+          </p>
+          <p className="qg-player-recall">{currentForm.baselineRecallCue}</p>
+          <p className="qg-player-rep">{repProgressLabel(currentForm, breath, remainingSec)}</p>
+        </div>
+      ) : (
+        <div className="qg-player-cue" />
+      )}
 
       <footer className="qg-player-controls">
         <button type="button" className="qg-btn qg-btn--primary" onClick={togglePause}>
@@ -527,6 +586,19 @@ export function QigongPlayer({
         </button>
         <button type="button" className="qg-btn" onClick={skipForm}>
           Skip form
+        </button>
+        <button
+          type="button"
+          className="qg-btn qg-btn--quiet"
+          aria-pressed={settings.styleMode === 'familiar-flow'}
+          aria-label={
+            settings.styleMode === 'familiar-flow'
+              ? 'Practice style: Familiar flow'
+              : 'Practice style: Rehearsal'
+          }
+          onClick={toggleStyle}
+        >
+          {settings.styleMode === 'familiar-flow' ? 'Familiar flow' : 'Rehearsal'}
         </button>
         <button
           type="button"

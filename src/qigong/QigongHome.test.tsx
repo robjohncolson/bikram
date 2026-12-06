@@ -2,6 +2,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { QigongHome } from './QigongHome';
+import { DEFAULT_LOCATION, dayKey } from './storage';
+import type { BikramClassMark } from './storage';
+import { formatLocalTime, getSunriseTime } from './sunrise';
 import type { QigongSessionLog } from './types';
 
 // Local noon, so calendar-day arithmetic never straddles midnight in any zone.
@@ -50,7 +53,7 @@ describe('QigongHome', () => {
   it('renders the weekly state-transfer strip as seven labelled days', () => {
     const html = renderHome(HISTORY);
     expect((html.match(/data-day="/g) ?? []).length).toBe(7);
-    expect(html).toContain('aria-label="Thursday 8/27 (today): 1 baseline session"');
+    expect(html).toContain('aria-label="Thursday 8/27 (today): 1 baseline session · 1 qigong"');
     expect(html).toContain('aria-current="date"');
     expect(html).toContain('class="qg-mark qg-mark--baseline"');
     expect(html).toContain('class="qg-mark qg-mark--sacramental"');
@@ -104,6 +107,60 @@ describe('QigongHome', () => {
     expect(html).toContain('href="/library"');
     expect(html).toContain('The hot sequence');
     expect(html).toContain('Posture study');
+  });
+
+  it('shows the Saturday arc and unified dots without counting dawn as a course module', () => {
+    const sessions = [
+      log('today', NOW, 'm1-rooting', 'baseline'),
+      log('dawn', NOW, 'dawn-grounding', 'integration', { sessionKind: 'dawn-grounding' }),
+    ];
+    const bikram: BikramClassMark[] = [
+      {
+        startedAt: NOW - 80 * 60_000,
+        endedAt: NOW,
+        day: dayKey(NOW),
+        program: 'full',
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <QigongHome
+          sessions={sessions}
+          now={NOW}
+          bikramClasses={bikram}
+          location={DEFAULT_LOCATION}
+        />
+      </MemoryRouter>,
+    );
+    const todayAt = html.indexOf('data-today="true"');
+    const today = html.slice(todayAt, html.indexOf('</li>', todayAt));
+    expect(today).toContain('qg-dot--qigong');
+    expect(today).toContain('qg-dot--bikram');
+    expect(today).toContain('qg-dot--dawn');
+    expect(today).toContain('class="qg-mark qg-mark--baseline"');
+    expect(today).toContain('1 qigong, 1 bikram, 1 dawn');
+    expect(html).toContain('Saturday Ritual Arc');
+    expect(html).toContain('href="/qigong/practice/m0-onset-warmup?style=familiar-flow"');
+    expect(html).toContain('href="/qigong/dawn"');
+    expect(html).toContain('3:00 AM');
+    expect(html).toContain('3:45 AM');
+    expect(html).toContain('5:15 AM');
+    expect(html).toContain('Mid-Morning');
+    expect(html).toContain('Threshold, Hydration &amp; Qigong Onset');
+    expect(html).toContain('80-min Bikram 26 &amp; 2');
+    expect(html).toContain('Refuel, Shower &amp; Guitar Bridge');
+    expect(html).toContain('Walk &amp; Exploratory Flow');
+    expect(html).toContain('Edit sunrise location');
+    expect(html).toContain('Wakefield, MA');
+    const sunrise = formatLocalTime(
+      getSunriseTime(new Date(NOW), DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon),
+    );
+    expect(sunrise.length).toBeGreaterThan(0);
+    expect(html).toContain(sunrise);
+    expect(html).toContain('Water + electrolytes upon waking');
+    expect((html.match(/>Start practice</g) ?? []).length).toBe(4);
+    expect(html).toContain('Completed once');
+    expect(html).not.toContain('Completed 2 times');
   });
 
   it('renders without browser storage, so the page is SSR-safe', () => {

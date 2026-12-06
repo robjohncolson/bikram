@@ -1,15 +1,28 @@
 // storage.ts touches window.localStorage; tests stub a minimal window global.
 import { beforeEach, describe, expect, it } from 'vitest';
+import { JOURNAL_KEY } from '../trainer/journal';
 import {
+  DEFAULT_LOCATION,
+  LOCATION_KEY,
   SESSIONS_KEY,
   appendSession,
+  bikramMarksFromClasses,
   dayKey,
   latestSacramentalAnchor,
+  loadBikramClasses,
+  loadLocation,
+  loadPrepChecks,
   loadRecallAnchor,
   loadSessions,
   loadWeeklyStateTransfer,
+  locationFromDraft,
+  saveLocation,
+  savePrepChecks,
   saveSessions,
+  sanitizePrepChecks,
+  sessionKindOf,
   weeklyStateTransfer,
+  PREP_KEY,
 } from './storage';
 import type { QigongSessionLog } from './types';
 
@@ -139,6 +152,52 @@ describe('qigong session storage', () => {
     Object.defineProperty(globalThis, 'window', { value: undefined, configurable: true });
     expect(loadSessions()).toEqual([]);
     expect(saveSessions([log('a', iso(NOW))])).toBe(false);
+    expect(loadLocation()).toEqual(DEFAULT_LOCATION);
+    expect(saveLocation(DEFAULT_LOCATION)).toBe(false);
+    expect(loadBikramClasses()).toEqual([]);
+    expect(loadPrepChecks()).toEqual([]);
+    expect(savePrepChecks(['water'])).toBe(false);
+  });
+
+  it('keeps optional v2 fields and drops unrecognised ones', () => {
+    const saved = log('dawn', iso(NOW), {
+      moduleId: 'dawn-grounding',
+      sessionKind: 'dawn-grounding',
+      styleMode: 'familiar-flow',
+      emotionalTone: 'open-steady',
+    });
+    expect(appendSession(saved)).toBe(true);
+    expect(loadSessions()[0]).toMatchObject({
+      moduleId: 'dawn-grounding',
+      sessionKind: 'dawn-grounding',
+      styleMode: 'familiar-flow',
+      emotionalTone: 'open-steady',
+    });
+
+    storage.set(
+      SESSIONS_KEY,
+      JSON.stringify({
+        version: 1,
+        sessions: [
+          log('legacy', iso(NOW - DAY)),
+          log('messy', iso(NOW), {
+            sessionKind: 'nope' as 'qigong',
+            styleMode: 'loud' as 'rehearsal',
+            emotionalTone: 'fine' as 'clearing',
+          }),
+        ],
+      }),
+    );
+    const sessions = loadSessions();
+    expect(sessions.map((session) => session.id)).toEqual(['legacy', 'messy']);
+    expect(sessions[0].sessionKind).toBeUndefined();
+    expect(sessionKindOf(sessions[0])).toBe('qigong');
+    expect(sessions[1].sessionKind).toBeUndefined();
+    expect(sessions[1].styleMode).toBeUndefined();
+    expect(sessions[1].emotionalTone).toBeUndefined();
+
+    expect(appendSession(log('onset', iso(NOW), { moduleId: 'm0-onset-warmup' }))).toBe(true);
+    expect(loadSessions().some((session) => session.moduleId === 'm0-onset-warmup')).toBe(true);
   });
 
   it('upserts appended sessions by id', () => {
@@ -192,7 +251,13 @@ describe('weekly state transfer', () => {
     expect(week.days[0].day).toBe(dayKey(NOW - 6 * DAY));
     expect(week.days[6].day).toBe(dayKey(NOW));
 
-    expect(week.days[6]).toMatchObject({ sessions: 1, baselineSessions: 1, practiced: true });
+    expect(week.days[6]).toMatchObject({
+      sessions: 1,
+      baselineSessions: 1,
+      qigongSessions: 1,
+      dawnSessions: 0,
+      practiced: true,
+    });
     expect(week.days[5]).toMatchObject({ sessions: 1, sacramentalSessions: 1, practiced: true });
     expect(week.days[4]).toMatchObject({ sessions: 1, baselineSessions: 1, practiced: true });
     expect(week.days[3]).toMatchObject({ sessions: 0, practiced: false });
@@ -241,5 +306,114 @@ describe('weekly state transfer', () => {
     const week = loadWeeklyStateTransfer(NOW);
     expect(week.anchor?.session.id).toBe('anchor');
     expect(week.days[6].day).toBe(dayKey(NOW));
+  });
+
+  it('counts dawn grounding apart from qigong on the same day', () => {
+    const sessions = [
+      log('qigong', iso(NOW - 60_000), { sessionKind: 'qigong' }),
+      log('dawn', iso(NOW), { moduleId: 'dawn-grounding', sessionKind: 'dawn-grounding' }),
+    ];
+    const today = weeklyStateTransfer(sessions, NOW).days[6];
+    expect(today).toMatchObject({ sessions: 2, qigongSessions: 1, dawnSessions: 1, practiced: true });
+    expect(sessionKindOf(sessions[1])).toBe('dawn-grounding');
+  });
+});
+
+describe('sunrise location', () => {
+  it('defaults to Wakefield and round-trips a saved pair', () => {
+    expect(loadLocation()).toEqual(DEFAULT_LOCATION);
+    expect(saveLocation({ lat: 42.36, lon: -71.06, label: '  Boston  ' })).toBe(true);
+    expect(JSON.parse(storage.get(LOCATION_KEY)!)).toEqual({
+      lat: 42.36,
+      lon: -71.06,
+      label: 'Boston',
+    });
+    expect(loadLocation()).toEqual({ lat: 42.36, lon: -71.06, label: 'Boston' });
+  });
+
+  it('ignores an unusable stored location and refuses to save one', () => {
+    storage.set(LOCATION_KEY, JSON.stringify({ lat: 120, lon: -71 }));
+    expect(loadLocation()).toEqual(DEFAULT_LOCATION);
+    storage.set(LOCATION_KEY, '{broken');
+    expect(loadLocation()).toEqual(DEFAULT_LOCATION);
+    expect(saveLocation({ lat: 10, lon: 200 })).toBe(false);
+    expect(storage.get(LOCATION_KEY)).toBe('{broken');
+  });
+});
+
+describe('bikram journal reader', () => {
+  it('reads completed classes from the trainer journal and skips junk', () => {
+    storage.set(
+      JOURNAL_KEY,
+      JSON.stringify({
+        version: 1,
+        classes: [
+          {
+            startedAt: NOW - 90 * 60_000,
+            endedAt: NOW - 60_000,
+            fromOrder: 1,
+            toOrder: 26,
+            pacedSeconds: 4800,
+            bpm: 60,
+            rehearsed: false,
+            program: 'full',
+          },
+          { startedAt: 'nope', endedAt: NOW },
+        ],
+        days: [dayKey(NOW)],
+      }),
+    );
+
+    const classes = loadBikramClasses();
+    expect(classes).toEqual([
+      {
+        startedAt: NOW - 90 * 60_000,
+        endedAt: NOW - 60_000,
+        day: dayKey(NOW - 60_000),
+        program: 'full',
+      },
+    ]);
+  });
+
+  it('sorts hand-built classes and drops non-finite rows', () => {
+    const marks = bikramMarksFromClasses([
+      { startedAt: NOW, endedAt: NOW + 1000, program: 'short' },
+      { startedAt: NOW - DAY, endedAt: NOW - DAY + 1000 },
+      { startedAt: Number.NaN, endedAt: NOW },
+    ]);
+    expect(marks.map((mark) => mark.program ?? mark.day)).toEqual([dayKey(NOW - DAY), 'short']);
+  });
+
+  it('returns nothing when the journal is absent or newer', () => {
+    expect(loadBikramClasses()).toEqual([]);
+    storage.set(JOURNAL_KEY, JSON.stringify({ version: 9, classes: [] }));
+    expect(loadBikramClasses()).toEqual([]);
+  });
+});
+
+describe('saturday prep checklist', () => {
+  it('keeps known ids in list order and drops anything else', () => {
+    expect(sanitizePrepChecks(['layers', 'nope', 'water', 'water', 3])).toEqual(['water', 'layers']);
+    expect(sanitizePrepChecks({ water: true })).toEqual([]);
+  });
+
+  it('parses a sunrise draft and rejects a blank coordinate', () => {
+    expect(locationFromDraft(' 42.36 ', ' -71.06 ', '  Home  ')).toEqual({
+      lat: 42.36,
+      lon: -71.06,
+      label: 'Home',
+    });
+    expect(locationFromDraft('', '-71', '')).toBeNull();
+    expect(locationFromDraft('120', '0', '')).toBeNull();
+    expect(locationFromDraft('0', '0', '   ')).toEqual({ lat: 0, lon: 0 });
+  });
+
+  it('round-trips the checklist and ignores a broken store', () => {
+    expect(loadPrepChecks()).toEqual([]);
+    expect(savePrepChecks(['oj', 'bogus', 'layers'])).toBe(true);
+    expect(JSON.parse(storage.get(PREP_KEY)!)).toEqual(['oj', 'layers']);
+    expect(loadPrepChecks()).toEqual(['oj', 'layers']);
+    storage.set(PREP_KEY, '{broken');
+    expect(loadPrepChecks()).toEqual([]);
   });
 });

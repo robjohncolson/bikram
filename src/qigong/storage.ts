@@ -3,8 +3,10 @@
  *
  * This module owns everything the weekly state-transfer loop remembers:
  * the completed sessions themselves, the sanitized load/save boundary,
- * the latest sacramental `recallAnchor`, and the rolling seven-day
- * aggregation the home page and threshold card read.
+ * the latest sacramental `recallAnchor`, the rolling seven-day
+ * aggregation the home page and threshold card read, the offline
+ * sunrise location, the Saturday prep checklist, and a read-only view
+ * of completed Bikram classes in the existing trainer journal.
  *
  * Like the trainer and journal stores, data is versioned and sanitized on
  * load, and a schema written by a newer app is never overwritten. The
@@ -16,10 +18,33 @@
  * ordinary waking life, not in UTC.
  */
 
-import type { CourseModule, PracticeContext, QigongSessionLog } from './types';
+import { loadJournal } from '../trainer/journal';
+import type {
+  CourseModule,
+  EmotionalTone,
+  GeoCoords,
+  PracticeContext,
+  PracticeStyleMode,
+  QigongSessionLog,
+  SessionKind,
+  SessionModuleId,
+} from './types';
 
 /** localStorage key for the session log. */
 export const SESSIONS_KEY = 'qigong.sessions.v1';
+
+/** localStorage key for the offline sunrise coordinates. */
+export const LOCATION_KEY = 'qigong.location.v1';
+
+/**
+ * Wakefield, MA. Used when the practitioner has not saved a location,
+ * so the Saturday sunrise still computes with the phone offline.
+ */
+export const DEFAULT_LOCATION: GeoCoords = {
+  lat: 42.5039,
+  lon: -71.0723,
+  label: 'Wakefield, MA',
+};
 
 /** Length of the weekly state-transfer cycle, in local days. */
 export const REVISIT_DAYS = 7;
@@ -34,10 +59,25 @@ const MAX_NOTES = 2000;
 const MAX_ANCHOR = 280;
 
 const MODULE_IDS: readonly CourseModule['id'][] = [
+  'm0-onset-warmup',
   'm1-rooting',
   'm2-upper-brocades',
   'm3-full-brocades',
   'm4-sacramental-arc',
+];
+
+/** Course modules plus the dawn log, which shares the session store. */
+const SESSION_MODULE_IDS: readonly SessionModuleId[] = [...MODULE_IDS, 'dawn-grounding'];
+
+const STYLE_MODES: readonly PracticeStyleMode[] = ['rehearsal', 'familiar-flow'];
+
+const SESSION_KINDS: readonly SessionKind[] = ['qigong', 'dawn-grounding'];
+
+const EMOTIONAL_TONES: readonly EmotionalTone[] = [
+  'processing',
+  'clearing',
+  'open-steady',
+  'autonomous-clear',
 ];
 
 const CONTEXTS: readonly PracticeContext[] = [
@@ -87,8 +127,22 @@ function getStorage(): Storage | undefined {
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
 
-function isModuleId(value: unknown): value is CourseModule['id'] {
-  return typeof value === 'string' && (MODULE_IDS as readonly string[]).includes(value);
+function isModuleId(value: unknown): value is SessionModuleId {
+  return typeof value === 'string' && (SESSION_MODULE_IDS as readonly string[]).includes(value);
+}
+
+function pickOne<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : undefined;
+}
+
+/**
+ * The practice a log records. v1 sessions omit the field and are qigong,
+ * so older data never has to be rewritten to gain a kind.
+ */
+export function sessionKindOf(session: QigongSessionLog): SessionKind {
+  return session.sessionKind ?? 'qigong';
 }
 
 function isContext(value: unknown): value is PracticeContext {
@@ -143,6 +197,15 @@ function sanitizeSession(raw: unknown): QigongSessionLog | null {
 
   const anchor = cleanText(r.recallAnchor, MAX_ANCHOR);
   if (anchor.length > 0) session.recallAnchor = anchor;
+
+  // Optional v2 fields: a missing or unrecognised value is dropped, and
+  // the rest of a valid v1 session still loads.
+  const sessionKind = pickOne(r.sessionKind, SESSION_KINDS);
+  if (sessionKind) session.sessionKind = sessionKind;
+  const styleMode = pickOne(r.styleMode, STYLE_MODES);
+  if (styleMode) session.styleMode = styleMode;
+  const emotionalTone = pickOne(r.emotionalTone, EMOTIONAL_TONES);
+  if (emotionalTone) session.emotionalTone = emotionalTone;
   return session;
 }
 
@@ -296,6 +359,10 @@ export interface StateTransferDay {
   baselineSessions: number;
   /** Sacramental sessions that day. */
   sacramentalSessions: number;
+  /** Qigong sessions that day, including v1 logs that omit `sessionKind`. */
+  qigongSessions: number;
+  /** Dawn Solar Grounding sessions that day. */
+  dawnSessions: number;
   /** True when anything was practised that day. */
   practiced: boolean;
 }
@@ -339,6 +406,8 @@ export function weeklyStateTransfer(
     sessions: 0,
     baselineSessions: 0,
     sacramentalSessions: 0,
+    qigongSessions: 0,
+    dawnSessions: 0,
     practiced: false,
   }));
   const indexByDay = new Map(days.map((day, index) => [day.day, index]));
@@ -353,6 +422,8 @@ export function weeklyStateTransfer(
     day.practiced = true;
     if (isBaselineContext(session.context)) day.baselineSessions += 1;
     if (isSacramentalContext(session.context)) day.sacramentalSessions += 1;
+    if (sessionKindOf(session) === 'dawn-grounding') day.dawnSessions += 1;
+    else day.qigongSessions += 1;
   }
 
   const anchor = latestSacramentalAnchor(sessions, now);
@@ -378,4 +449,155 @@ export function loadWeeklyStateTransfer(now: number): WeeklyStateTransfer {
 /** Convenience: the anchor the next threshold card should remember. */
 export function loadRecallAnchor(now: number): RecallAnchorInfo | undefined {
   return latestSacramentalAnchor(loadSessions(), now);
+}
+
+const MAX_LABEL = 80;
+
+/**
+ * A usable coordinate pair, or null. Latitude is clamped to the globe;
+ * an empty label is omitted rather than stored as a blank string.
+ */
+export function sanitizeLocation(raw: unknown): GeoCoords | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const coords = raw as Partial<GeoCoords>;
+  if (!isFiniteNumber(coords.lat) || coords.lat < -90 || coords.lat > 90) return null;
+  if (!isFiniteNumber(coords.lon) || coords.lon < -180 || coords.lon > 180) return null;
+  const location: GeoCoords = { lat: coords.lat, lon: coords.lon };
+  const label = cleanText(coords.label, MAX_LABEL);
+  if (label.length > 0) location.label = label;
+  return location;
+}
+
+/**
+ * The sunrise form. Blank coordinate fields are rejected so an empty
+ * box does not become 0°. A usable pair is the same shape `saveLocation`
+ * accepts.
+ */
+export function locationFromDraft(latText: string, lonText: string, label: string): GeoCoords | null {
+  if (latText.trim() === '' || lonText.trim() === '') return null;
+  return sanitizeLocation({ lat: Number(latText), lon: Number(lonText), label });
+}
+
+/** The saved sunrise location, or Wakefield when nothing usable is stored. */
+export function loadLocation(): GeoCoords {
+  try {
+    const ls = getStorage();
+    if (!ls) return { ...DEFAULT_LOCATION };
+    const raw = ls.getItem(LOCATION_KEY);
+    if (!raw) return { ...DEFAULT_LOCATION };
+    return sanitizeLocation(JSON.parse(raw)) ?? { ...DEFAULT_LOCATION };
+  } catch {
+    return { ...DEFAULT_LOCATION };
+  }
+}
+
+/**
+ * Persist a coordinate pair. False when the pair is unusable or storage
+ * cannot accept the write. Does not touch the session log.
+ */
+export function saveLocation(coords: GeoCoords): boolean {
+  const clean = sanitizeLocation(coords);
+  if (!clean) return false;
+  try {
+    const ls = getStorage();
+    if (!ls) return false;
+    ls.setItem(LOCATION_KEY, JSON.stringify(clean));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** One completed Bikram class, read from the trainer journal. */
+export interface BikramClassMark {
+  startedAt: number;
+  endedAt: number;
+  /** Local calendar day the class ended, `YYYY-MM-DD`. */
+  day: string;
+  program?: string;
+}
+
+/**
+ * Project journal classes onto local days. Invalid rows are skipped.
+ * The journal's own sanitizer has already run when these come from
+ * `loadJournal`; this still guards a hand-built list.
+ */
+export function bikramMarksFromClasses(
+  classes: readonly { startedAt: number; endedAt: number; program?: string }[],
+): BikramClassMark[] {
+  const marks: BikramClassMark[] = [];
+  for (const item of classes) {
+    if (!item || !isFiniteNumber(item.startedAt) || !isFiniteNumber(item.endedAt)) continue;
+    const mark: BikramClassMark = {
+      startedAt: item.startedAt,
+      endedAt: item.endedAt,
+      day: dayKey(item.endedAt),
+    };
+    if (typeof item.program === 'string' && item.program.length > 0 && item.program.length <= 32) {
+      mark.program = item.program;
+    }
+    marks.push(mark);
+  }
+  return marks.sort((a, b) => a.endedAt - b.endedAt);
+}
+
+/**
+ * Completed Bikram classes from `yoga-journal-v1`. Read-only: this never
+ * writes the journal. An unreadable store, a newer schema, or a host
+ * without `localStorage` yields an empty list.
+ */
+export function loadBikramClasses(): BikramClassMark[] {
+  try {
+    return bikramMarksFromClasses(loadJournal().classes);
+  } catch {
+    return [];
+  }
+}
+
+/** localStorage key for the Saturday 3:00 AM prep checklist. */
+export const PREP_KEY = 'qigong.prep.v1';
+
+/** The four things to have ready before the onset warmup. Ids are stable. */
+export const PREP_ITEMS: readonly { id: string; label: string }[] = [
+  { id: 'water', label: 'Water + electrolytes upon waking' },
+  { id: 'oj', label: 'Diluted OJ + dissolved gelatin + vitamin C' },
+  { id: 'buffer', label: 'Buffer aspirin and TTFD (B1) with light food (avoid on a raw empty stomach)' },
+  { id: 'layers', label: 'Warm layers ready for the sunrise walk' },
+];
+
+const PREP_IDS = new Set(PREP_ITEMS.map((item) => item.id));
+
+/** Known prep ids only, in list order, with duplicates removed. */
+export function sanitizePrepChecks(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const found = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === 'string' && PREP_IDS.has(item)) found.add(item);
+  }
+  return PREP_ITEMS.map((item) => item.id).filter((id) => found.has(id));
+}
+
+/** Checked prep ids, or an empty list when storage is missing or unreadable. */
+export function loadPrepChecks(): string[] {
+  try {
+    const ls = getStorage();
+    if (!ls) return [];
+    const raw = ls.getItem(PREP_KEY);
+    if (!raw) return [];
+    return sanitizePrepChecks(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+/** Persist the checklist. Unknown ids are dropped. False when storage cannot be written. */
+export function savePrepChecks(ids: readonly string[]): boolean {
+  try {
+    const ls = getStorage();
+    if (!ls) return false;
+    ls.setItem(PREP_KEY, JSON.stringify(sanitizePrepChecks(ids)));
+    return true;
+  } catch {
+    return false;
+  }
 }

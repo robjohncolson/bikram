@@ -71,6 +71,38 @@
   color: var(--sanctuary-amber);
 }
 
+.qg-player-meridians {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qg-player-meridians li {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sanctuary-faint);
+}
+
+.qg-player-recall {
+  margin: 0;
+  max-width: 46ch;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--sanctuary-faint);
+}
+
+/* Familiar flow keeps the rig and the halo, and quiets every other surface. */
+.qg-player[data-style='familiar-flow'] .qg-player-head,
+.qg-player[data-style='familiar-flow'] .qg-player-progress,
+.qg-player[data-style='familiar-flow'] .qg-player-controls {
+  opacity: 0.35;
+}
+
 .qg-player-step {
   margin: 0;
   font-size: 12.5px;

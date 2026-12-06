@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef } from 'react';
-import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Timeline } from './views/Timeline';
 import { PoseDetail } from './views/PoseDetail';
 import { NotFound } from './views/NotFound';
@@ -22,6 +22,9 @@ const LibraryPractice = lazy(() => import('./views/LibraryPractice').then((m) =>
 const QigongPlayer = lazy(() =>
   import('./qigong/QigongPlayer').then((m) => ({ default: m.QigongPlayer })),
 );
+const DawnGrounding = lazy(() =>
+  import('./qigong/DawnGrounding').then((m) => ({ default: m.DawnGrounding })),
+);
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -39,8 +42,23 @@ function PaceRedirect() {
 /** The module in the URL drives the player; leaving returns to Qigong home. */
 function QigongPracticeRoute() {
   const { moduleId } = useParams<{ moduleId: string }>();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
-  return <QigongPlayer moduleId={moduleId} onExit={() => navigate('/')} />;
+  const style = params.get('style');
+  const initialStyleMode = style === 'rehearsal' || style === 'familiar-flow' ? style : undefined;
+  return (
+    <QigongPlayer
+      moduleId={moduleId}
+      initialStyleMode={initialStyleMode}
+      onExit={() => navigate('/')}
+      onContinueToBikram={() => navigate('/bikram')}
+    />
+  );
+}
+
+function DawnRoute() {
+  const navigate = useNavigate();
+  return <DawnGrounding onDone={() => navigate('/')} />;
 }
 
 export default function App() {
@@ -82,6 +100,14 @@ export default function App() {
         <Routes>
           <Route path="*" element={<NotFound />} />
           <Route path="/" element={<QigongHome />} />
+          <Route
+            path="/qigong/dawn"
+            element={
+              <Suspense fallback={<p className="container">Loading dawn grounding…</p>}>
+                <DawnRoute />
+              </Suspense>
+            }
+          />
           <Route
             path="/qigong/practice/:moduleId"
             element={

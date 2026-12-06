@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { QigongSessionLog } from './types';
-import type { StateTransferDay } from './storage';
-import { dayKey, loadSessions, weeklyStateTransfer } from './storage';
+import type { GeoCoords, QigongSessionLog } from './types';
+import type { BikramClassMark, StateTransferDay } from './storage';
+import { dayKey, loadBikramClasses, loadSessions, weeklyStateTransfer } from './storage';
 import { COURSE_MODULES, resolveCourseModule } from './course';
+import { SaturdayArcCard } from './SaturdayArcCard';
 import './qigong.css';
 import './QigongHome.css';
 
@@ -28,6 +29,10 @@ export interface QigongHomeProps {
   sessions?: readonly QigongSessionLog[];
   /** Fixed clock (epoch ms), for tests; defaults to `Date.now()`. */
   now?: number;
+  /** Completed Bikram classes for the strip. Defaults to the trainer journal. */
+  bikramClasses?: readonly BikramClassMark[];
+  /** Sunrise coordinates for the Saturday arc. Defaults to the saved location. */
+  location?: GeoCoords;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -64,7 +69,7 @@ function completionLabel(count: number): string {
 }
 
 /** The spoken/aria description of one day in the strip. */
-function dayDescription(day: StateTransferDay, isToday: boolean): string {
+function dayDescription(day: StateTransferDay, isToday: boolean, bikramCount: number): string {
   const date = new Date(day.startMs);
   const label = `${WEEKDAYS_LONG[date.getDay()]} ${date.getMonth() + 1}/${date.getDate()}`;
   const marks: string[] = [];
@@ -77,17 +82,28 @@ function dayDescription(day: StateTransferDay, isToday: boolean): string {
     );
   }
   const practice = marks.length > 0 ? marks.join(', ') : 'no practice';
-  return `${label}${isToday ? ' (today)' : ''}: ${practice}`;
+  const extras: string[] = [];
+  if (day.qigongSessions > 0) extras.push(`${day.qigongSessions} qigong`);
+  if (bikramCount > 0) extras.push(`${bikramCount} bikram`);
+  if (day.dawnSessions > 0) extras.push(`${day.dawnSessions} dawn`);
+  const more = extras.length > 0 ? ` · ${extras.join(', ')}` : '';
+  return `${label}${isToday ? ' (today)' : ''}: ${practice}${more}`;
 }
 
-export function QigongHome({ sessions, now }: QigongHomeProps) {
+export function QigongHome({ sessions, now, bikramClasses, location }: QigongHomeProps) {
   const [history] = useState<readonly QigongSessionLog[]>(() => sessions ?? loadSessions());
   const [at] = useState<number>(() => now ?? Date.now());
+  const [bikramMarks] = useState<readonly BikramClassMark[]>(() => bikramClasses ?? loadBikramClasses());
 
   const week = weeklyStateTransfer(history, at);
+  const bikramByDay = new Map<string, number>();
+  for (const mark of bikramMarks) {
+    bikramByDay.set(mark.day, (bikramByDay.get(mark.day) ?? 0) + 1);
+  }
 
   const completions = new Map<string, number>();
   for (const session of history) {
+    if (session.moduleId === 'dawn-grounding' || session.sessionKind === 'dawn-grounding') continue;
     completions.set(session.moduleId, (completions.get(session.moduleId) ?? 0) + 1);
   }
 
@@ -134,6 +150,10 @@ export function QigongHome({ sessions, now }: QigongHomeProps) {
             {week.days.map((day, index) => {
               const date = new Date(day.startMs);
               const isToday = index === todayIndex;
+              const bikramCount = bikramByDay.get(day.day) ?? 0;
+              const anchorHere = day.sacramentalSessions > 0 || anchorDay === day.day;
+              const hasDot =
+                anchorHere || day.qigongSessions > 0 || bikramCount > 0 || day.dawnSessions > 0;
               return (
                 <li
                   key={day.day}
@@ -143,7 +163,7 @@ export function QigongHome({ sessions, now }: QigongHomeProps) {
                   data-practiced={day.practiced}
                   data-anchor={anchorDay === day.day}
                   aria-current={isToday ? 'date' : undefined}
-                  aria-label={dayDescription(day, isToday)}
+                  aria-label={dayDescription(day, isToday, bikramCount)}
                 >
                   <span className="qg-day-name" aria-hidden="true">
                     {WEEKDAYS[date.getDay()]}
@@ -158,7 +178,13 @@ export function QigongHome({ sessions, now }: QigongHomeProps) {
                     {day.sacramentalSessions > 0 && (
                       <span className="qg-mark qg-mark--sacramental">◈</span>
                     )}
-                    {!day.practiced && <span className="qg-day-empty">·</span>}
+                    {!day.practiced && !hasDot && <span className="qg-day-empty">·</span>}
+                  </span>
+                  <span className="qg-day-dots" aria-hidden="true">
+                    {anchorHere && <span className="qg-dot qg-dot--anchor" />}
+                    {day.qigongSessions > 0 && <span className="qg-dot qg-dot--qigong" />}
+                    {bikramCount > 0 && <span className="qg-dot qg-dot--bikram" />}
+                    {day.dawnSessions > 0 && <span className="qg-dot qg-dot--dawn" />}
                   </span>
                 </li>
               );
@@ -175,6 +201,10 @@ export function QigongHome({ sessions, now }: QigongHomeProps) {
                 ◈
               </span>{' '}
               sacramental
+              <span className="qg-dot qg-dot--anchor" aria-hidden="true" /> anchor
+              <span className="qg-dot qg-dot--qigong" aria-hidden="true" /> qigong
+              <span className="qg-dot qg-dot--bikram" aria-hidden="true" /> bikram
+              <span className="qg-dot qg-dot--dawn" aria-hidden="true" /> dawn
             </p>
             <p className="qg-week-summary">
               {week.baselineDays} baseline {week.baselineDays === 1 ? 'day' : 'days'} this week ·{' '}
@@ -182,6 +212,8 @@ export function QigongHome({ sessions, now }: QigongHomeProps) {
             </p>
           </div>
         </section>
+
+        <SaturdayArcCard now={at} location={location} />
 
         <section className="qg-launchers" aria-label="Quick launchers">
           <Link className="qg-launch qg-launch--baseline" to={`/qigong/practice/${baselineModule.id}`}>

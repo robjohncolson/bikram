@@ -28,6 +28,7 @@ it('mounts Qigong home at / and keeps the Pacer and player routes', () => {
   expect(routePaths).toEqual(expect.arrayContaining([
     '/',
     '/qigong/practice/:moduleId',
+    '/qigong/dawn',
     '/bikram',
     '/pace',
   ]));

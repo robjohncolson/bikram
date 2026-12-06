@@ -7,11 +7,14 @@ import QigongPlayer, {
   formDurationSec,
   formatClock,
   haloScale,
+  moduleFormDuration,
   moduleTimeline,
   nextAudioMode,
   repProgressLabel,
   timelineAt,
 } from './QigongPlayer';
+import { ONSET_WARMUP, getCourseModule } from './course';
+import { audioModeForStyle, openingSettings, thresholdDefaults } from './ThresholdModal';
 import type { BreathPhase } from './rigBridge';
 import { COURSE_MODULES } from './course';
 import { getQigongForm } from './forms';
@@ -33,6 +36,9 @@ const breath = (phaseName: BreathPhase['phaseName'], progress = 0, rep = 0): Bre
 describe('player timing', () => {
   it('measures a stillness hold and a cycle from its own breath', () => {
     expect(formDurationSec(form('wuji-stance'))).toBe(120);
+    expect(moduleFormDuration(COURSE_MODULES[0], form('wuji-stance'))).toBe(120);
+    expect(moduleFormDuration(ONSET_WARMUP, form('wuji-stance'))).toBe(90);
+    expect(moduleFormDuration(ONSET_WARMUP, form('zhan-zhuang'))).toBe(180);
     expect(formDurationSec(form('zhan-zhuang'))).toBe(180);
     expect(formDurationSec(form('sealing-the-qi'))).toBe(60);
     // 9 breaths of 5.5 + 0.7 + 5.5 + 0.7 = 12.4 s
@@ -136,6 +142,22 @@ describe('breath and sound helpers', () => {
     }
     expect(nextAudioMode(mode)).toBe(AUDIO_MODE_ORDER[0]);
   });
+
+  it('opens weekday modules in rehearsal and the onset warmup in familiar flow', () => {
+    expect(thresholdDefaults(COURSE_MODULES[0])).toMatchObject({
+      styleMode: 'rehearsal',
+      audioMode: 'chimes-and-sparse-voice',
+      showEnergyOverlay: true,
+    });
+    expect(thresholdDefaults(ONSET_WARMUP)).toMatchObject({
+      styleMode: 'familiar-flow',
+      audioMode: 'chimes-only',
+      showEnergyOverlay: false,
+    });
+    expect(audioModeForStyle('rehearsal')).toBe('chimes-and-sparse-voice');
+    expect(openingSettings(ONSET_WARMUP, 'rehearsal').styleMode).toBe('rehearsal');
+    expect(getCourseModule('m0-onset-warmup')).toBe(ONSET_WARMUP);
+  });
 });
 
 describe('SSR', () => {
@@ -163,10 +185,36 @@ describe('SSR', () => {
     expect(html).toContain('data-energy-overlay');
     expect(html).toContain('Pause');
     expect(html).toContain('Skip form');
-    expect(html).toContain('Chimes only');
+    expect(html).toContain('Chimes + voice');
+    expect(html).toContain('Ren Mai');
+    expect(html).toContain('soft fall of weight');
+    expect(html).toContain('Practice style: Rehearsal');
     expect(html).toContain('Overlay');
     expect(html).toContain('Leave');
     expect(html).toContain('remaining');
     expect(html).not.toContain('Before you begin');
+  });
+
+  it('opens the onset warmup on familiar flow, with the softer-stance reminder', () => {
+    const html = renderToStaticMarkup(<QigongPlayer moduleId="m0-onset-warmup" />);
+    expect(html).toContain('3:00 AM Onset Warmup');
+    expect(html).toContain('Keep stances softer than usual; keep breath smooth and unforced.');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('Familiar flow');
+  });
+
+  it('renders the onset stage as a dim, chime-only HUD', () => {
+    const html = renderToStaticMarkup(
+      <QigongPlayer moduleId="m0-onset-warmup" autoStart />,
+    );
+    expect(html).toContain('data-style="familiar-flow"');
+    expect(html).toContain('Wuji Stance');
+    expect(html).not.toContain('Wú Jí');
+    expect(html).not.toContain('Ren Mai');
+    expect(html).not.toContain('Stand as though suspended');
+    expect(html).not.toContain('Form 1 of');
+    expect(html).not.toContain('data-energy-overlay');
+    expect(html).toContain('Chimes only');
+    expect(html).toContain('Practice style: Familiar flow');
   });
 });

@@ -24,6 +24,32 @@ export type PracticeContext =
   | 'integration';
 
 /**
+ * How a session is taught. Weekday rehearsal shows the full cues so the
+ * forms become muscle memory; familiar flow is the 3 AM minimal HUD.
+ */
+export type PracticeStyleMode = 'rehearsal' | 'familiar-flow';
+
+/**
+ * Optional post-session emotional tone. Stored beside the somatic
+ * metrics so a week can be read later; it never changes the practice.
+ */
+export type EmotionalTone =
+  | 'processing' // Heavy / grief-present
+  | 'clearing' // Releasing / shifting
+  | 'open-steady' // Grounded & permeable
+  | 'autonomous-clear'; // Solar / self-directed clarity
+
+/** Which practice a log records. Omitted means a qigong session. */
+export type SessionKind = 'qigong' | 'dawn-grounding';
+
+/** Offline coordinates for the sunrise calculation. Degrees, east-positive. */
+export interface GeoCoords {
+  lat: number;
+  lon: number;
+  label?: string;
+}
+
+/**
  * The subtle-body points the practice directs attention to, by
  * traditional name. Positions are supplied separately as 2D anchors
  * (`PointAnchor2D`) so the overlay never guesses from the rig.
@@ -114,7 +140,12 @@ export interface QigongForm {
 
 /** One of the four ordered course modules. */
 export interface CourseModule {
-  id: 'm1-rooting' | 'm2-upper-brocades' | 'm3-full-brocades' | 'm4-sacramental-arc';
+  id:
+    | 'm0-onset-warmup'
+    | 'm1-rooting'
+    | 'm2-upper-brocades'
+    | 'm3-full-brocades'
+    | 'm4-sacramental-arc';
   order: number;
   title: string;
   subtitle: string;
@@ -127,14 +158,25 @@ export interface CourseModule {
   somaticCheckpoint: string;
   /** Qigong form ids, in the order the module plays them. */
   formIds: string[];
+  /**
+   * Optional per-form length in seconds. Absent forms keep their authored
+   * duration, so a preset can shorten one hold without editing the form.
+   */
+  formDurations?: Readonly<Record<string, number>>;
 }
+
+/**
+ * A taught course module, or the dawn log. Dawn is not a module in the
+ * course list; the id exists so a dawn entry can sit in the same log.
+ */
+export type SessionModuleId = CourseModule['id'] | 'dawn-grounding';
 
 /** One completed session, persisted to `qigong.sessions.v1`. */
 export interface QigongSessionLog {
   id: string;
   /** ISO timestamp of completion. */
   timestamp: string;
-  moduleId: CourseModule['id'];
+  moduleId: SessionModuleId;
   context: PracticeContext;
   intention: string;
   durationSec: number;
@@ -147,6 +189,15 @@ export interface QigongSessionLog {
   somaticNotes: string;
   /** "One physical sensation to recall tomorrow" — carried into baseline. */
   recallAnchor?: string;
+  /**
+   * Which practice this log records. Absent on every v1 session, and
+   * those sessions are qigong.
+   */
+  sessionKind?: SessionKind;
+  /** Rehearsal or familiar flow, when the session was started that way. */
+  styleMode?: PracticeStyleMode;
+  /** Optional one-tap emotional tone from the check-in. */
+  emotionalTone?: EmotionalTone;
 }
 
 /**

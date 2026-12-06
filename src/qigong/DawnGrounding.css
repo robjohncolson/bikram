@@ -1,0 +1,132 @@
+/* Dawn Solar Grounding. Amber on near-black, so a pocketed phone
+   can be glanced at without lighting the morning up. Colours come
+   only from the sanctuary tokens. */
+
+.qg-dawn {
+  min-height: calc(100vh - 72px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  padding: 28px 20px 48px;
+  background:
+    radial-gradient(
+      circle at 50% 42%,
+      color-mix(in srgb, var(--sanctuary-amber) 16%, transparent),
+      transparent 58%
+    ),
+    linear-gradient(180deg, var(--sanctuary-bg-top), var(--sanctuary-bg));
+}
+
+.qg-dawn-head,
+.qg-dawn-ready,
+.qg-dawn-tone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 640px);
+  text-align: center;
+}
+
+.qg-dawn-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(28px, 5vw, 40px);
+  font-weight: 600;
+  color: var(--sanctuary-amber-strong);
+}
+
+.qg-dawn-lead {
+  margin: 0;
+  max-width: 42ch;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--sanctuary-soft);
+}
+
+.qg-dawn-lens {
+  width: min(100%, 680px);
+  border: 1px solid var(--sanctuary-border);
+  border-radius: var(--sanctuary-radius);
+  background: color-mix(in srgb, var(--sanctuary-surface) 88%, transparent);
+}
+
+.qg-dawn-lens summary {
+  padding: 14px 16px;
+  cursor: pointer;
+  color: var(--sanctuary-amber);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.qg-dawn-lens-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 16px 16px;
+}
+
+.qg-dawn-lens-body h2 {
+  margin: 8px 0 0;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sanctuary-amber-strong);
+}
+
+.qg-dawn-lens-body p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--sanctuary-soft);
+}
+
+.qg-dawn-practice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  width: min(100%, 720px);
+  min-height: 62vh;
+}
+
+.qg-dawn-halo {
+  width: min(86vmin, 640px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--sanctuary-amber) 42%, transparent) 0%,
+    color-mix(in srgb, var(--sanctuary-amber) 16%, transparent) 46%,
+    transparent 72%
+  );
+  transform: scale(var(--qg-halo-scale, 0.9));
+}
+
+.qg-dawn-cue {
+  margin: 0;
+  max-width: 22ch;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: clamp(26px, 5vw, 40px);
+  line-height: 1.25;
+  color: var(--sanctuary-amber-strong);
+  text-wrap: balance;
+}
+
+.qg-dawn-clock {
+  margin: 0;
+  font-size: 14px;
+  letter-spacing: 0.16em;
+  font-variant-numeric: tabular-nums;
+  color: var(--sanctuary-faint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qg-dawn-halo {
+    transition: none;
+  }
+}

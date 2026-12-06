@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { QIGONG_FORMS, QIGONG_FORM_IDS, getQigongForm } from './forms';
-import { COURSE_MODULES, getCourseModule, resolveCourseModule } from './course';
+import { COURSE_MODULES, ONSET_WARMUP, getCourseModule, resolveCourseModule } from './course';
 import type { CourseModule, EnergyPointId, PracticeContext, QigongForm, QigongRigKeyframe } from './types';
 import type { RigBoneEntry } from '../data/types';
 import { BONE_NAMES } from '../rig/skeleton';
@@ -207,6 +207,42 @@ describe('Qigong course modules', () => {
     expect(resolveCourseModule('m3-full-brocades')).toBe(COURSE_MODULES[2]);
     expect(resolveCourseModule(undefined)).toBe(COURSE_MODULES[0]);
     expect(resolveCourseModule('m9-nope')).toBe(COURSE_MODULES[0]);
+    expect(getCourseModule('m0-onset-warmup')).toBe(ONSET_WARMUP);
+    expect(COURSE_MODULES.some((module) => module.id === 'm0-onset-warmup')).toBe(false);
+  });
+
+  it('offers the 3:00 AM onset warmup as its own preset', () => {
+    expect(ONSET_WARMUP.order).toBe(0);
+    expect(ONSET_WARMUP.estimatedMinutes).toBe(35);
+    expect(ONSET_WARMUP.recommendedContext).toEqual(['sacramental-onset']);
+    expect(ONSET_WARMUP.formIds).toEqual([
+      'wuji-stance',
+      'shaking-nine-gates',
+      'knocking-door-of-life',
+      'hold-up-heavens',
+      'drawing-the-bow',
+      'separating-heaven-earth',
+      'wise-owl-gazes',
+      'swaying-head-tail',
+      'pulling-down-heavens',
+      'zhan-zhuang',
+      'sealing-the-qi',
+    ]);
+    expect(ONSET_WARMUP.formDurations).toEqual({ 'wuji-stance': 90 });
+    expect(ONSET_WARMUP.framingText).toContain('Bikram 26');
+    for (const id of ONSET_WARMUP.formIds) {
+      expect(getQigongForm(id), `onset: unknown form ${id}`).toBeDefined();
+    }
+    const formsMinutes =
+      (ONSET_WARMUP.formIds.reduce((sum, id) => {
+        const entry = getQigongForm(id) as QigongForm;
+        const credit = id === 'wuji-stance' ? 90 : breathingCredit(entry);
+        return sum + credit;
+      }, 0) +
+        ONSET_WARMUP.formIds.length * 10) /
+      60;
+    expect(ONSET_WARMUP.estimatedMinutes).toBeGreaterThanOrEqual(formsMinutes);
+    expect(ONSET_WARMUP.estimatedMinutes).toBeLessThanOrEqual(formsMinutes + 30);
   });
 
   it.each(COURSE_MODULES)('$id has complete metadata and real forms', (module) => {

@@ -1,6 +1,8 @@
+// oxlint-disable react/only-export-components -- style defaults are pure and
+// exported so the player and the tests share one rule.
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import type { CourseModule, PracticeContext, QigongAudioMode } from './types';
+import type { CourseModule, PracticeContext, PracticeStyleMode, QigongAudioMode } from './types';
 import { isBaselineContext, loadRecallAnchor } from './storage';
 import type { RecallAnchorInfo } from './storage';
 import './qigong.css';
@@ -25,6 +27,8 @@ export interface ThresholdSettings {
   intention: string;
   audioMode: QigongAudioMode;
   showEnergyOverlay: boolean;
+  /** Weekday rehearsal, or the dim 3 AM familiar flow. */
+  styleMode: PracticeStyleMode;
 }
 
 export interface ThresholdModalProps {
@@ -39,6 +43,7 @@ export interface ThresholdModalProps {
   initialContext?: PracticeContext;
   initialIntention?: string;
   initialAudioMode?: QigongAudioMode;
+  initialStyleMode?: PracticeStyleMode;
   initialShowEnergyOverlay?: boolean;
   /** Begin with these choices. */
   onStart: (settings: ThresholdSettings) => void;
@@ -69,6 +74,33 @@ const CONTEXT_OPTIONS: readonly { id: PracticeContext; label: string; hint: stri
   },
 ];
 
+const STYLE_OPTIONS: readonly { id: PracticeStyleMode; label: string; hint: string }[] = [
+  {
+    id: 'rehearsal',
+    label: 'Rehearsal',
+    hint: 'Full cues, so the forms settle into muscle memory.',
+  },
+  {
+    id: 'familiar-flow',
+    label: 'Familiar flow',
+    hint: 'A dim, quiet room for a sequence you already know.',
+  },
+];
+
+/** Shown before a familiar-flow session, then left off the minimal HUD. */
+export const FAMILIAR_FLOW_REMINDER =
+  'Keep stances softer than usual; keep breath smooth and unforced.';
+
+/** The sound a style starts with. The practitioner can still change it. */
+export function audioModeForStyle(styleMode: PracticeStyleMode): QigongAudioMode {
+  return styleMode === 'familiar-flow' ? 'chimes-only' : 'chimes-and-sparse-voice';
+}
+
+/** Onset warmup opens in familiar flow; every other module rehearses. */
+export function styleModeForModule(module: CourseModule): PracticeStyleMode {
+  return module.id === 'm0-onset-warmup' ? 'familiar-flow' : 'rehearsal';
+}
+
 const AUDIO_OPTIONS: readonly { id: QigongAudioMode; label: string; hint: string }[] = [
   {
     id: 'chimes-only',
@@ -95,11 +127,31 @@ const INTENTION_SUGGESTIONS: readonly string[] = [
 
 /** The choices the module recommends when the card is skipped. */
 export function thresholdDefaults(module: CourseModule): ThresholdSettings {
+  const styleMode = styleModeForModule(module);
   return {
     context: module.recommendedContext[0] ?? 'baseline',
     intention: '',
-    audioMode: 'chimes-only',
-    showEnergyOverlay: true,
+    styleMode,
+    audioMode: audioModeForStyle(styleMode),
+    showEnergyOverlay: styleMode !== 'familiar-flow',
+  };
+}
+
+/**
+ * Module defaults, with an optional style from the route (`?style=`).
+ * Changing the style also selects that style's sound.
+ */
+export function openingSettings(
+  module: CourseModule,
+  styleMode?: PracticeStyleMode,
+): ThresholdSettings {
+  const defaults = thresholdDefaults(module);
+  if (!styleMode || styleMode === defaults.styleMode) return defaults;
+  return {
+    ...defaults,
+    styleMode,
+    audioMode: audioModeForStyle(styleMode),
+    showEnergyOverlay: styleMode !== 'familiar-flow',
   };
 }
 
@@ -115,17 +167,22 @@ export function ThresholdModal({
   previousAnchor,
   initialContext,
   initialIntention = '',
-  initialAudioMode = 'chimes-only',
-  initialShowEnergyOverlay = true,
+  initialAudioMode,
+  initialStyleMode,
+  initialShowEnergyOverlay,
   onStart,
   onSkip,
 }: ThresholdModalProps) {
+  const defaults = openingSettings(module, initialStyleMode);
   const [context, setContext] = useState<PracticeContext>(
-    () => initialContext ?? module.recommendedContext[0] ?? 'baseline',
+    () => initialContext ?? defaults.context,
   );
   const [intention, setIntention] = useState(initialIntention);
-  const [audioMode, setAudioMode] = useState<QigongAudioMode>(initialAudioMode);
-  const [showEnergyOverlay, setShowEnergyOverlay] = useState(initialShowEnergyOverlay);
+  const [styleMode, setStyleMode] = useState<PracticeStyleMode>(defaults.styleMode);
+  const [audioMode, setAudioMode] = useState<QigongAudioMode>(initialAudioMode ?? defaults.audioMode);
+  const [showEnergyOverlay, setShowEnergyOverlay] = useState(
+    initialShowEnergyOverlay ?? defaults.showEnergyOverlay,
+  );
   const [anchor] = useState<RecallAnchorInfo | null>(() => {
     if (previousAnchor !== undefined) return previousAnchor;
     return loadRecallAnchor(Date.now()) ?? null;
@@ -141,7 +198,14 @@ export function ThresholdModal({
       intention: intention.trim(),
       audioMode,
       showEnergyOverlay,
+      styleMode,
     });
+  };
+
+  const chooseStyle = (next: PracticeStyleMode) => {
+    setStyleMode(next);
+    setAudioMode(audioModeForStyle(next));
+    setShowEnergyOverlay(next !== 'familiar-flow');
   };
 
   return (
@@ -233,6 +297,30 @@ export function ThresholdModal({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="qg-field">
+            <p className="qg-label" id="qg-style-label">
+              Practice style
+            </p>
+            <div className="qg-seg" role="group" aria-labelledby="qg-style-label">
+              {STYLE_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={styleMode === option.id}
+                  onClick={() => chooseStyle(option.id)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <p className="qg-hint">
+              {STYLE_OPTIONS.find((option) => option.id === styleMode)?.hint}
+            </p>
+            {styleMode === 'familiar-flow' && (
+              <p className="qg-hint qg-style-reminder">{FAMILIAR_FLOW_REMINDER}</p>
+            )}
           </div>
 
           <div className="qg-field">

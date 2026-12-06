@@ -1,6 +1,14 @@
+// oxlint-disable react/only-export-components -- the session builder is pure
+// and exported so the check-in payload can be tested without a DOM.
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import type { CourseModule, PracticeContext, QigongSessionLog } from './types';
+import type {
+  CourseModule,
+  EmotionalTone,
+  PracticeContext,
+  PracticeStyleMode,
+  QigongSessionLog,
+} from './types';
 import { appendSession, daysSince, loadSessions } from './storage';
 import './qigong.css';
 
@@ -26,6 +34,8 @@ export interface SomaticDebriefProps {
   context: PracticeContext;
   /** The intention recorded at the threshold, if any. */
   intention?: string;
+  /** Rehearsal or familiar flow, stored on the log when the session is saved. */
+  styleMode?: PracticeStyleMode;
   /** Elapsed practice time in seconds. */
   durationSec: number;
   /** Fixed completion clock, for tests; defaults to `Date.now()`. */
@@ -34,6 +44,12 @@ export interface SomaticDebriefProps {
   onSaved?: (session: QigongSessionLog) => void;
   /** Leave the debrief (after saving, or when skipping). */
   onClose?: () => void;
+  /**
+   * Save is skipped. Used by the top-of-card link that goes straight
+   * into 26 & 2 on a morning when the screen should stay out of the way.
+   * Also called after a successful "Save & Continue".
+   */
+  onContinue?: () => void;
 }
 
 type MetricScores = QigongSessionLog['metrics'];
@@ -59,6 +75,46 @@ const DEFAULT_METRICS: MetricScores = {
   breathEase: 3,
   stillnessDepth: 3,
 };
+
+export const EMOTIONAL_TONE_OPTIONS: readonly { id: EmotionalTone; label: string }[] = [
+  { id: 'processing', label: 'Processing / Heavy' },
+  { id: 'clearing', label: 'Clearing' },
+  { id: 'open-steady', label: 'Open & Steady' },
+  { id: 'autonomous-clear', label: 'Autonomous & Clear' },
+];
+
+export interface DebriefSessionInput {
+  id: string;
+  at: number;
+  module: CourseModule;
+  context: PracticeContext;
+  intention?: string;
+  durationSec: number;
+  metrics: MetricScores;
+  recallAnchor?: string;
+  notes?: string;
+  styleMode?: PracticeStyleMode;
+  emotionalTone?: EmotionalTone;
+}
+
+/** The log a debrief writes. Optional v2 fields are omitted when unset. */
+export function debriefSession(input: DebriefSessionInput): QigongSessionLog {
+  const anchor = input.recallAnchor?.trim().slice(0, 280) ?? '';
+  const session: QigongSessionLog = {
+    id: input.id,
+    timestamp: new Date(input.at).toISOString(),
+    moduleId: input.module.id,
+    context: input.context,
+    intention: (input.intention ?? '').trim().slice(0, 280),
+    durationSec: Number.isFinite(input.durationSec) ? Math.max(0, Math.round(input.durationSec)) : 0,
+    metrics: { ...input.metrics },
+    somaticNotes: (input.notes ?? '').trim().slice(0, 2000),
+  };
+  if (anchor.length > 0) session.recallAnchor = anchor;
+  if (input.styleMode) session.styleMode = input.styleMode;
+  if (input.emotionalTone) session.emotionalTone = input.emotionalTone;
+  return session;
+}
 
 const CONTEXT_LABELS: Record<PracticeContext, string> = {
   baseline: 'Baseline',
@@ -97,10 +153,12 @@ export function SomaticDebrief({
   module,
   context,
   intention = '',
+  styleMode,
   durationSec,
   now,
   onSaved,
   onClose,
+  onContinue,
 }: SomaticDebriefProps) {
   const [draft] = useState(() => {
     const at = now ?? Date.now();
@@ -109,6 +167,7 @@ export function SomaticDebrief({
   const [metrics, setMetrics] = useState<MetricScores>(() => ({ ...DEFAULT_METRICS }));
   const [recallAnchor, setRecallAnchor] = useState('');
   const [notes, setNotes] = useState('');
+  const [emotionalTone, setEmotionalTone] = useState<EmotionalTone | undefined>(undefined);
   const [saved, setSaved] = useState<{ session: QigongSessionLog; persisted: boolean } | null>(null);
 
   const prior = draft.prior;
@@ -119,23 +178,29 @@ export function SomaticDebrief({
     setMetrics((current) => ({ ...current, [key]: clamped }));
   };
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const anchor = recallAnchor.trim().slice(0, 280);
-    const session: QigongSessionLog = {
+  const persist = (continueAfter: boolean) => {
+    const session = debriefSession({
       id: draft.id,
-      timestamp: new Date(draft.at).toISOString(),
-      moduleId: module.id,
+      at: draft.at,
+      module,
       context,
-      intention: intention.trim().slice(0, 280),
-      durationSec: Number.isFinite(durationSec) ? Math.max(0, Math.round(durationSec)) : 0,
-      metrics: { ...metrics },
-      somaticNotes: notes.trim().slice(0, 2000),
-    };
-    if (anchor.length > 0) session.recallAnchor = anchor;
+      intention,
+      durationSec,
+      metrics,
+      recallAnchor,
+      notes,
+      styleMode,
+      emotionalTone,
+    });
     const persisted = appendSession(session);
     setSaved({ session, persisted });
     onSaved?.(session);
+    if (continueAfter) onContinue?.();
+  };
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    persist(false);
   };
 
   return (
@@ -147,7 +212,12 @@ export function SomaticDebrief({
         aria-labelledby="qg-debrief-title"
         tabIndex={-1}
       >
-        <header className="qg-modal-head">
+        <header className="qg-modal-head qg-debrief-head">
+          {onContinue && (
+            <button type="button" className="qg-text-link" onClick={onContinue}>
+              Skip Debrief → Start 26 & 2
+            </button>
+          )}
           <div className="qg-modal-heading">
             <p className="qg-eyebrow">{saved ? 'Session complete' : 'Somatic Check-In'}</p>
             <h2 id="qg-debrief-title" className="qg-title">
@@ -189,13 +259,18 @@ export function SomaticDebrief({
               </div>
             )}
 
-            {onClose && (
-              <footer className="qg-modal-foot">
+            <footer className="qg-modal-foot">
+              {onContinue && (
+                <button type="button" className="qg-btn qg-btn--primary" onClick={onContinue}>
+                  Continue into 26 & 2
+                </button>
+              )}
+              {onClose && (
                 <button type="button" className="qg-btn qg-btn--primary" onClick={onClose}>
                   Return
                 </button>
-              </footer>
-            )}
+              )}
+            </footer>
           </div>
         ) : (
           <form className="qg-modal-body" onSubmit={submit}>
@@ -249,6 +324,26 @@ export function SomaticDebrief({
             )}
 
             <div className="qg-field">
+              <p className="qg-label" id="qg-tone-label">
+                Emotional tone
+              </p>
+              <div className="qg-seg" role="group" aria-labelledby="qg-tone-label">
+                {EMOTIONAL_TONE_OPTIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={emotionalTone === option.id}
+                    onClick={() =>
+                      setEmotionalTone((current) => (current === option.id ? undefined : option.id))
+                    }
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="qg-field">
               <label className="qg-label" htmlFor="qg-recall-anchor">
                 Recall Anchor
               </label>
@@ -291,6 +386,11 @@ export function SomaticDebrief({
               <button type="submit" className="qg-btn qg-btn--primary">
                 Save session
               </button>
+              {onContinue && (
+                <button type="button" className="qg-btn qg-btn--primary" onClick={() => persist(true)}>
+                  Save & Continue into 26 & 2
+                </button>
+              )}
             </footer>
           </form>
         )}

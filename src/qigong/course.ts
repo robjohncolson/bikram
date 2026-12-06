@@ -1,14 +1,48 @@
 /**
- * The four-module Qigong curriculum.
+ * The four-module Qigong curriculum, plus the Saturday onset warmup.
  *
- * Each module is an ordered playlist of forms from `./forms.ts`, built for
- * one stage of the weekly state-transfer arc: a short sober baseline, the
- * two halves of the sacramental session, and the days that carry it back
- * into ordinary life. `formIds` are checked against the sixteen forms by
- * `forms.test.ts`; `qigong/index.ts` re-exports this module in Wave 4.
+ * Each module is an ordered playlist of forms from `./forms.ts`. The four
+ * course modules are one stage of the weekly state-transfer arc: a short
+ * sober baseline, the two halves of the sacramental session, and the days
+ * that carry it back into ordinary life. `m0-onset-warmup` is a separate
+ * quick-launch preset for the 3:00 AM handoff into 26 & 2; it is not part
+ * of the four-module course list. `formIds` are checked against the
+ * sixteen forms by `forms.test.ts`.
  */
 
 import type { CourseModule } from './types';
+
+/**
+ * The 3:00 AM onset warmup: a softer, shorter arrival before Bikram.
+ * Wuji is held for 90 seconds here; every other form keeps its authored length.
+ * It is intentionally outside `COURSE_MODULES`, so the home course stays four.
+ */
+export const ONSET_WARMUP: CourseModule = {
+  id: 'm0-onset-warmup',
+  order: 0,
+  title: '3:00 AM Onset Warmup',
+  subtitle: 'A soft spine and open joints before 26 & 2 — ~35 min',
+  estimatedMinutes: 35,
+  recommendedContext: ['sacramental-onset'],
+  framingText:
+    'Designed to warm the spine, open the joints, and settle onset energy before transitioning into Bikram 26 & 2. Keep early stances slightly higher and softer, and let the breathing stay smooth and unforced.',
+  somaticCheckpoint:
+    'Notice the spine feeling warm and the breath still easy, ready to walk into the hot room.',
+  formIds: [
+    'wuji-stance',
+    'shaking-nine-gates',
+    'knocking-door-of-life',
+    'hold-up-heavens',
+    'drawing-the-bow',
+    'separating-heaven-earth',
+    'wise-owl-gazes',
+    'swaying-head-tail',
+    'pulling-down-heavens',
+    'zhan-zhuang',
+    'sealing-the-qi',
+  ],
+  formDurations: { 'wuji-stance': 90 },
+};
 
 /** The four modules in teaching order, shortest (baseline) first. */
 export const COURSE_MODULES: readonly CourseModule[] = [
@@ -113,11 +147,12 @@ export const COURSE_MODULES: readonly CourseModule[] = [
   },
 ];
 
-const BY_ID: Record<string, CourseModule> = Object.fromEntries(
-  COURSE_MODULES.map((module) => [module.id, module]),
-);
+const BY_ID: Record<string, CourseModule> = Object.fromEntries([
+  [ONSET_WARMUP.id, ONSET_WARMUP],
+  ...COURSE_MODULES.map((module) => [module.id, module] as const),
+]);
 
-/** Look a module up by id (`undefined` when it is not one of the four). */
+/** Look a module up by id, including the onset warmup. */
 export function getCourseModule(id: string): CourseModule | undefined {
   return BY_ID[id];
 }
