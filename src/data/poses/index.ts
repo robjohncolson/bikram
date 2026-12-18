@@ -6,7 +6,6 @@
 import type { Pose } from '../types';
 import { figures } from '../figures';
 import { segmentsByPose } from '../segments';
-import { classicalByPose } from '../classical';
 import { motionByPose } from '../motion';
 import { alignmentByPose, breathCadenceByPose } from '../alignment';
 
@@ -66,13 +65,12 @@ const inOrder: Pose[] = [
   kapalbhati,
 ];
 
-/** The sequence with independently-authored figures, segments, classical notes, and alignment merged in. */
+/** The sequence with independently-authored figures, segments, and alignment merged in. */
 export const poses: Pose[] = inOrder.map((p) => ({
   ...p,
   ...(figures[p.id] ? { figure: figures[p.id] } : {}),
   ...(motionByPose[p.id] ? { motion: motionByPose[p.id] } : {}),
   ...(segmentsByPose[p.id] ? { segments: segmentsByPose[p.id] } : {}),
-  ...(classicalByPose[p.id] ? { classical: classicalByPose[p.id] } : {}),
   ...(alignmentByPose[p.id] ? { alignment: alignmentByPose[p.id] } : {}),
   ...(breathCadenceByPose[p.id] ? { breathCadence: breathCadenceByPose[p.id] } : {}),
 }));

@@ -1,11 +1,9 @@
 /// <reference types="node" />
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { chakras } from '../data';
 
 const css = readFileSync(new URL('./global.css', import.meta.url), 'utf8');
-const classMode = readFileSync(new URL('../views/PacerClassMode.css', import.meta.url), 'utf8');
-const explorer = readFileSync(new URL('../views/Explorer.css', import.meta.url), 'utf8');
+const classMode = readFileSync(new URL('../views/StudioStage.css', import.meta.url), 'utf8');
 
 type RGB = [number, number, number];
 const tokens = (source: string): Record<string, string> => Object.fromEntries(
@@ -48,11 +46,11 @@ for (const [name, theme] of Object.entries(themes)) {
       }
     }
 
-    it('pill labels stay readable over every chakra and semantic tint', () => {
+    it('pill labels stay readable over semantic tints', () => {
       const pill = /\.pill\s*\{([^}]+)\}/.exec(css)![1];
       const text = /(?:^|;)\s*color:\s*([^;]+);/.exec(pill)![1];
       const alpha = Number(/var\(--pill\) (\d+)%/.exec(pill)![1]) / 100;
-      for (const accent of [...chakras.map((c) => c.color), theme['--ember'], theme['--strengthens'], theme['--stretches']]) {
+      for (const accent of [theme['--ember'], theme['--strengthens'], theme['--stretches']]) {
         for (const surface of ['--bg', '--bg-raised', '--bg-sunken']) {
           const background = mix(rgb(accent), rgb(theme[surface]), alpha);
           expect(contrast(color(text, { ...theme, '--pill': accent }, background), background)).toBeGreaterThanOrEqual(4.5);
@@ -60,13 +58,7 @@ for (const [name, theme] of Object.entries(themes)) {
       }
     });
 
-    it('selected chakra counts use readable text, retaining the colored border', () => {
-      const rule = /\.ex-chakra\.is-active \.ex-chakra-count\s*\{([^}]+)\}/.exec(explorer)![1];
-      const text = /(?:^|;)\s*color:\s*([^;]+);/.exec(rule)![1];
-      expect(contrast(rgb(text), rgb(theme['--bg']))).toBeGreaterThanOrEqual(4.5);
-    });
-
-    it('class-mode text meets AA at both gradient endpoints', () => {
+    it('studio-stage text meets AA at both gradient endpoints', () => {
       const cm = { ...theme, ...tokens(/\.cm\s*\{([^}]+)\}/.exec(classMode)![1]) };
       for (const surface of ['--cm-bg', '--cm-bg-top']) {
         const background = color(cm[surface], cm, [0, 0, 0]);

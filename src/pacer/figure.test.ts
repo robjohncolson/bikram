@@ -218,8 +218,8 @@ describe('segmentTimeline', () => {
 describe('spoken walk-in moves', () => {
   it('moves the figure to each stage as its line ends, then settles into the hold', () => {
     const hm = pose('half-moon');
-    const track = buildPoseTrack(hm, 60);
     const clip = () => 2; // every line takes two seconds
+    const track = buildPoseTrack(hm, 60, { clipSeconds: clip });
     const plan = figurePlan(hm, { track, beatSeconds: 1, leadBeats: track.barBeats, clipSeconds: clip })!;
     const seg = plan.segments[0];
     expect(seg.kind).toBe('stages');

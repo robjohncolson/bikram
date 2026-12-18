@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getPose, motionUrls, rigBridgeIds, loadRigData } from '../data';
 import type { PoseMotion } from '../data';
-import { validateProposal } from '../coach/proposal';
 import { buildClassTrack } from './cues';
 import { figurePlan, planEndMotion } from './figure';
 import { FULL_CLASS, SHORT_CLASS } from './programs';
@@ -46,10 +45,8 @@ function checkProgram(program: ClassProgram) {
 
 describe('program hand-offs', () => {
   it('bridges every position change in SHORT_CLASS, including closing rest', () => checkProgram(SHORT_CLASS));
-  it.each(subsets)('bridges coach-valid subset: %s', (_name, items) => {
-    const result = validateProposal({ items });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (result.ok) checkProgram(result.proposal.program);
+  it.each(subsets)('bridges valid subset: %s', (_name, items) => {
+    checkProgram({ id: 'subset', name: 'Subset', blurb: '', items });
   });
 
   it('discovers and preloads every new bridge for both renderers', async () => {

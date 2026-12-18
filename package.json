@@ -11,7 +11,6 @@
     "test": "vitest run",
     "motion": "node scripts/render-motion.mjs",
     "motion:preview": "node scripts/render-motion.mjs --preview",
-    "coach": "node server/coach.mjs",
     "voice:durations": "node scripts/clip-durations.mjs",
     "rig:export": "python scripts/blender/export_rig.py"
   },

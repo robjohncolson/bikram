@@ -4,6 +4,7 @@ import { beatsForSeconds } from './timing';
 import type { ClassProgram } from './programs';
 import { programPoses } from './programs';
 import { DEFAULT_BAR_BEATS, breathBeats, mentionsPhrase, poseBarBeats, quantizeBeats, segmentPhrase } from './grid';
+import { clipSeconds as defaultClipSeconds } from './clips';
 
 /**
  * The class-cue sequencer: compiles the sequence into a per-posture
@@ -93,10 +94,14 @@ export interface CueOptions {
   announceDelayBeats?: number;
   /** the user's beats per bar — sets the breath grid unless the posture overrides it */
   beatsPerBar?: number;
+  /** spoken clip duration lookup in seconds (defaults to measured studio durations) */
+  clipSeconds?: (text: string) => number;
 }
 
-/** Minimum silence between any two spoken lines (beats at the 60 BPM grid). */
-const SPEECH_GAP_S = 4;
+/** Minimum silence between any two spoken lines (seconds at the 60 BPM grid). */
+const SPEECH_GAP_S = 1.0;
+/** Extra cushion reserved after an announcement for a 0.6 s posture hand-off chime. */
+const ANNOUNCE_CHIME_LEAD_S = 0.6;
 /** Working segments shorter than this many breaths get no mid-hold coaching. */
 const COACH_MIN_BREATHS = 2;
 /** Segments at least this many breaths long get two coaching lines. */
@@ -216,13 +221,15 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
   const barBeats = poseBarBeats(pose, opts.beatsPerBar ?? DEFAULT_BAR_BEATS);
   const breath = breathBeats(barBeats);
   const q = (seconds: number) => quantizeBeats(beatsForSeconds(seconds, bpm), breath);
+  const getClipSeconds = opts.clipSeconds ?? defaultClipSeconds;
+  const durBeats = (text: string) => getClipSeconds(text) * (bpm / 60);
 
   // in pulse mode a "breath" is one beat, so spoken lines pace themselves
   // by a nominal breath instead (the default six-count's twelve beats)
   const stride = breath > 1 ? breath : breathBeats(DEFAULT_BAR_BEATS);
   const lineStride = stride / WALK_IN_LINES_PER_BREATH;
-  /** whole strides covering `lines` spoken lines, one a bar */
-  const entryFor = (lines: number) => (lines > 0 ? Math.ceil(lines / WALK_IN_LINES_PER_BREATH) * stride : 0);
+  const gap = SPEECH_GAP_S * (bpm / 60);
+  const chimeLead = ANNOUNCE_CHIME_LEAD_S * (bpm / 60);
 
   // ——— segment spans on the breath grid: each set's entry (its spoken
   // walk-in, or one breath to get in) comes BEFORE the authored hold
@@ -231,82 +238,129 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
     (seg) => ({ startBeat: 0, endBeat: 0, kind: seg.kind, phrase: segmentPhrase(seg.label), entryBeats: 0 }),
   );
   const buckets = opts.guides === false ? new Map<number, string[]>() : walkInBuckets(pose, shape);
+
+  // Pre-schedule each segment's walk-in slots relative to segment start so
+  // entryBeats covers the exact spoken clip lengths with zero overlap.
+  const announceLine = announceText(pose, opts.sanskrit ?? false);
+  const announceDur = chimeLead + durBeats(announceLine);
+  const plannedWalkIn = new Map<number, { relBeat: number; text: string; dur: number }[]>();
   const spans: SegSpan[] = [];
-  const boundaryCues: { atBeat: number; text: string; chime: 'rest' | 'set' }[] = [];
   let totalBeats = 0;
+
   shape.forEach((sh, i) => {
     const seconds = segs ? segs[i].seconds : pose.approxTotalSeconds;
     const label = segs ? segs[i].label : '';
-    const steps = buckets.get(i)?.length ?? 0;
+    const steps = buckets.get(i) ?? [];
+    const relWalkIns: { relBeat: number; text: string; dur: number }[] = [];
     let entryBeats = 0;
+
     if (working(sh)) {
-      if (i === 0) entryBeats = entryFor(1 + steps); // the announce, then the walk-in
-      else if (steps > 0) entryBeats = entryFor(steps);
-      else if (SECOND_SET_LABEL.test(label) && !SECOND_SET_LABEL.test(segs?.[i - 1]?.label ?? '')) entryBeats = stride;
+      if (i === 0) {
+        let cursor = Math.ceil((announceDur + gap) / lineStride) * lineStride;
+        let lastEnd = announceDur;
+        for (const step of steps) {
+          const d = durBeats(step);
+          relWalkIns.push({ relBeat: cursor, text: step, dur: d });
+          lastEnd = cursor + d;
+          cursor = Math.ceil((lastEnd + gap) / lineStride) * lineStride;
+        }
+        entryBeats = Math.max(stride, Math.ceil((lastEnd + gap) / stride) * stride);
+      } else if (steps.length > 0) {
+        let cursor = 0;
+        let lastEnd = 0;
+        for (const step of steps) {
+          const d = durBeats(step);
+          relWalkIns.push({ relBeat: cursor, text: step, dur: d });
+          lastEnd = cursor + d;
+          cursor = Math.ceil((lastEnd + gap) / lineStride) * lineStride;
+        }
+        entryBeats = Math.max(stride, Math.ceil((lastEnd + gap) / stride) * stride);
+      } else if (SECOND_SET_LABEL.test(label) && !SECOND_SET_LABEL.test(segs?.[i - 1]?.label ?? '')) {
+        entryBeats = stride;
+      }
     }
+
+    if (relWalkIns.length > 0) plannedWalkIn.set(i, relWalkIns);
     const beats = entryBeats + q(seconds);
     spans.push({ ...sh, startBeat: totalBeats, endBeat: totalBeats + beats, entryBeats });
     totalBeats += beats;
   });
+
+  const boundaryCues: { atBeat: number; text: string; dur: number; chime: 'rest' | 'set' }[] = [];
   if (segs) {
     for (let i = 1; i < spans.length; i++) {
+      const text = segs[i].cue;
+      const cueDur = durBeats(text);
+      const lead = barBeats > 1
+        ? Math.max(barBeats, Math.ceil(cueDur + gap))
+        : Math.max(5, Math.ceil(cueDur + gap));
+      const prevFloor = spans[i - 1].startBeat + 1;
       boundaryCues.push({
-        atBeat: spans[i].startBeat - barBeats,
-        text: segs[i].cue,
+        atBeat: Math.max(prevFloor, spans[i].startBeat - lead),
+        text,
+        dur: cueDur,
         chime: segs[i].kind === 'rest' ? 'rest' : 'set',
       });
     }
   }
-  const gap = Math.round(SPEECH_GAP_S * (bpm / 60));
+
   const breathsIn = (sp: SegSpan) => (sp.endBeat - sp.startBeat) / stride;
   const inhaleStart = (sp: SegSpan, k: number) => sp.startBeat + k * stride;
   const holdFromBreath = (sp: SegSpan) => sp.entryBeats / stride;
 
-  // ——— the announce: at the hand-off, or held back for rehearsal (never
-  // into the first change cue's silence gap, nor into the final approach)
+  // ——— the announce: at the hand-off, or held back for rehearsal
   const firstCue = boundaryCues.length ? boundaryCues[0].atBeat : totalBeats;
-  // (a walk-in line the delayed announce collides with is simply skipped)
-  const maxDelay = Math.max(0, Math.min(totalBeats - breath, spans[0].entryBeats + stride - gap, firstCue - gap));
+  const maxDelay = Math.max(0, Math.min(totalBeats - breath, spans[0].entryBeats + stride - gap, firstCue - announceDur - gap));
   const delay = Math.max(0, Math.min(Math.round(opts.announceDelayBeats ?? 0), maxDelay));
   const events: CueEvent[] = [
-    { atBeat: delay, kind: 'announce', text: announceText(pose, opts.sanskrit ?? false) },
+    { atBeat: delay, kind: 'announce', text: announceLine },
   ];
-  const spoken: number[] = [delay];
-  const free = (b: number) => b >= 0 && b < totalBeats && spoken.every((t) => Math.abs(t - b) >= gap);
+  const intervals: { start: number; end: number }[] = [{ start: delay, end: delay + announceDur }];
+  const fits = (b: number, dur: number, ceiling = totalBeats) =>
+    b >= 0 &&
+    b + dur + gap <= ceiling &&
+    intervals.every((iv) => iv.end + gap <= b || b + dur + gap <= iv.start);
 
   if (segs) {
     for (const b of boundaryCues) {
       events.push({ atBeat: b.atBeat, kind: 'segment', text: b.text, chime: b.chime });
-      spoken.push(b.atBeat);
+      intervals.push({ start: b.atBeat, end: b.atBeat + b.dur });
     }
   } else {
     for (let set = 1; set < pose.sets; set++) {
       // set changes sit on the grid too: the last exhale before the set's first breath
       const setStart = Math.round((breathsIn(spans[0]) * set) / pose.sets) * breath;
-      const atBeat = Math.max(delay + gap, setStart - barBeats);
-      events.push({ atBeat, kind: 'set', text: set === 1 ? 'Second set.' : `Set ${set + 1}.`, chime: 'set' });
-      spoken.push(atBeat);
+      const text = set === 1 ? 'Second set.' : `Set ${set + 1}.`;
+      const d = durBeats(text);
+      const atBeat = Math.max(Math.ceil(delay + announceDur + gap), setStart - Math.max(barBeats, Math.ceil(d + 0.5 * (bpm / 60))));
+      events.push({ atBeat, kind: 'set', text, chime: 'set' });
+      intervals.push({ start: atBeat, end: atBeat + d });
     }
   }
 
   if (opts.guides !== false) {
-    // ——— walk-in: each segment's own setup steps, one a bar, inside the
-    // segment's entry (the first bar is the announce or the change itself);
-    // when they do not all fit, drop from the middle
-    for (const [segIdx, steps] of buckets) {
+    // ——— walk-in: each segment's own setup steps, placed cleanly inside entryBeats
+    for (const [segIdx, walkIns] of plannedWalkIn) {
       const sp = spans[segIdx];
-      const slots: number[] = [];
-      for (let b = sp.startBeat + lineStride; b < sp.startBeat + sp.entryBeats; b += lineStride) {
-        if (b > delay && free(b) && slots.every((t) => b - t >= gap)) slots.push(b);
+      const nextBoundary = boundaryCues.find((bc) => bc.atBeat >= sp.startBeat)?.atBeat ?? totalBeats;
+      const placed: { atBeat: number; text: string; dur: number }[] = [];
+      for (const wi of walkIns) {
+        let b = sp.startBeat + wi.relBeat;
+        if (segIdx === 0 && delay > 0) {
+          b = Math.max(b, Math.ceil((delay + announceDur + gap) / lineStride) * lineStride);
+        }
+        if (fits(b, wi.dur, Math.min(sp.endBeat, nextBoundary))) {
+          placed.push({ atBeat: b, text: wi.text, dur: wi.dur });
+          intervals.push({ start: b, end: b + wi.dur });
+        }
       }
-      walkInSteps(steps.length, slots.length).forEach((stepIdx, i) => {
-        events.push({ atBeat: slots[i], kind: 'guide', text: steps[stepIdx] });
-        spoken.push(slots[i]);
-      });
+      for (const p of placed) {
+        events.push({ atBeat: p.atBeat, kind: 'guide', text: p.text });
+      }
     }
 
     // ——— coaching rotation: mid-segment in working segments, on inhales,
-    // only lines that fit the segment; `rotation` decides which lead today
+    // only lines that fit the segment without overlapping any spoken cue
     const material = coachingMaterial(pose, opts.rotation ?? 0);
     const phrases = [...new Set(spans.map((sp) => sp.phrase))];
     const used = new Set<string>();
@@ -319,19 +373,21 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
       if (hold < COACH_MIN_BREATHS) continue;
       const nextBoundary = boundaryCues.find((bc) => bc.atBeat > sp.startBeat)?.atBeat;
       const hasClosingBoundary = nextBoundary !== undefined && nextBoundary < sp.endBeat;
+      const ceiling = nextBoundary !== undefined ? Math.min(sp.endBeat, nextBoundary) : totalBeats;
       const fracs = hold >= COACH_DOUBLE_BREATHS ? [0.35, 0.7] : [0.5];
       for (const frac of fracs) {
         const line = material.find((l) => !used.has(l) && lineFitsSegment(l, sp, phrases));
         if (!line) break;
+        const d = durBeats(line);
         const want = Math.min(n - 1, Math.max(h0, h0 + Math.round(hold * frac)));
         let place: number | null = null;
-        for (let d = 0; d < hold && place === null; d++) {
-          for (const k of d === 0 ? [want] : [want + d, want - d]) {
+        for (let dStep = 0; dStep < hold && place === null; dStep++) {
+          for (const k of dStep === 0 ? [want] : [want + dStep, want - dStep]) {
             if (k < h0 || k > n - 1) continue;
             if (hasClosingBoundary && hold >= 2 && k === n - 1) continue;
             const b = inhaleStart(sp, k);
             if (nextBoundary !== undefined && nextBoundary - b < boundaryClearance) continue;
-            if (b > delay && free(b)) {
+            if (b > delay && fits(b, d, ceiling)) {
               place = b;
               break;
             }
@@ -340,7 +396,7 @@ export function buildPoseTrack(pose: Pose, bpm: number, opts: CueOptions = {}): 
         if (place === null) break;
         const layer = cueLayer(line);
         events.push({ atBeat: place, kind: 'guide', text: line, ...(layer ? { layer } : {}) });
-        spoken.push(place);
+        intervals.push({ start: place, end: place + d });
         used.add(line);
       }
     }

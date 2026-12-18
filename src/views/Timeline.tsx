@@ -1,13 +1,8 @@
 import type { CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import type { Pose } from '../data';
-import {
-  poses,
-  chakraById,
-  muscleById,
-  formatMinutes,
-} from '../data';
-import { buildPoseTrack } from '../pacer';
+import { poses, muscleById, formatMinutes } from '../data';
+import { FULL_CLASS, compileClassTimeline } from '../pacer';
 import { PoseFigure } from '../components/PoseFigure';
 import './Timeline.css';
 
@@ -31,14 +26,19 @@ function arcCountLabel(group: Pose[]): string {
   return `${group.length} ${noun}`;
 }
 
+const masterTimeline = compileClassTimeline(FULL_CLASS, { beatsPerBar: 6 });
+const compiledByPoseId = new Map(
+  masterTimeline.poses.map((tp) => [
+    tp.pose.id,
+    { startSec: tp.startSec, durationSec: tp.endSec - tp.startSec },
+  ]),
+);
+
 function PoseRow({ pose }: { pose: Pose }) {
   const primaries = pose.muscles
     .filter((m) => m.emphasis === 'primary')
     .slice(0, 3);
-  const chakraNames = pose.chakras
-    .map((c) => chakraById.get(c.id)?.englishName)
-    .filter(Boolean)
-    .join(', ');
+  const startMin = Math.round((compiledByPoseId.get(pose.id)?.startSec ?? 0) / 60);
 
   return (
     <li className="tl-row">
@@ -54,28 +54,7 @@ function PoseRow({ pose }: { pose: Pose }) {
             <span className="tl-name">{pose.englishName}</span>
             <span className="tl-sanskrit">{pose.sanskritName}</span>
             <span className="tl-meta">
-              <span className="tl-timing">{pose.timing}</span>
-              {pose.chakras.length > 0 && (
-                <span
-                  className="tl-chakras"
-                  role="img"
-                  aria-label={`Chakras: ${chakraNames}`}
-                >
-                  {pose.chakras.map((link) => {
-                    const ch = chakraById.get(link.id);
-                    if (!ch) return null;
-                    return (
-                      <span
-                        key={link.id}
-                        className="tl-chakra-dot"
-                        style={{ background: ch.color }}
-                        title={`${ch.englishName} · ${ch.sanskritName}`}
-                        aria-hidden="true"
-                      />
-                    );
-                  })}
-                </span>
-              )}
+              <span className="tl-timing">min {startMin} · {pose.timing}</span>
             </span>
           </span>
           {primaries.length > 0 && (
@@ -107,19 +86,8 @@ function PoseRow({ pose }: { pose: Pose }) {
   );
 }
 
-/** Each posture's compiled length at 60 BPM (a beat is a second): the class
- *  the pacer actually runs, entries and breath quantisation included. */
-const compiledSeconds = new Map(poses.map((p) => [p.id, buildPoseTrack(p, 60).totalBeats]));
-const offsets = new Map<string, number>();
-let clock = 0;
-for (const p of poses) {
-  offsets.set(p.id, clock);
-  clock += compiledSeconds.get(p.id)!;
-}
-const compiledTotalSeconds = clock;
-
 export function Timeline() {
-  const totalMin = Math.round(compiledTotalSeconds / 60);
+  const totalMin = Math.round(masterTimeline.totalSec / 60);
   const breathingCount = poses.filter((p) => p.category === 'breathing').length;
   const postureCount = poses.length - breathingCount;
 
@@ -131,18 +99,17 @@ export function Timeline() {
           Twenty&#8209;six postures, two breaths, one unbroken line.
         </h1>
         <p className="tl-lede text-soft">
-          The classic hot-room sequence in class order — every posture with its
-          timing, chakras, and muscle work, laid out to be learned by heart.
+          The classic hot-room sequence in class order — synchronized to one continuous class clock.
         </p>
         <div className="tl-stats">
-          <span className="pill" style={{ '--pill': 'var(--ember)' } as CSSProperties}>
+          <Link to="/" className="pill" style={{ '--pill': 'var(--ember)' } as CSSProperties}>
             <span className="dot" />
-            {poses.length} in sequence
-          </span>
+            Begin class
+          </Link>
           <span className="pill tl-stat">
             {postureCount} postures + {breathingCount} breathing
           </span>
-          <span className="pill tl-stat">~{totalMin} min of postures</span>
+          <span className="pill tl-stat">~{totalMin} min total</span>
           <span className="pill tl-stat">standing then floor</span>
         </div>
       </header>
@@ -155,10 +122,10 @@ export function Timeline() {
             );
             if (group.length === 0) return null;
             const arcSeconds = group.reduce(
-              (s, p) => s + compiledSeconds.get(p.id)!,
+              (s, p) => s + (compiledByPoseId.get(p.id)?.durationSec ?? 0),
               0,
             );
-            const startMin = Math.round(offsets.get(group[0].id)! / 60);
+            const startMin = Math.round((compiledByPoseId.get(group[0].id)?.startSec ?? 0) / 60);
             return (
               <section
                 key={arc.key}
@@ -187,12 +154,6 @@ export function Timeline() {
             <span className="tl-clock">min {totalMin}</span>
             <p className="tl-end-note text-faint">
               class complete — rest in final savasana
-            </p>
-            <p className="tl-end-note text-faint">
-              <Link to="/today">Moon days — an optional lens for today’s practice →</Link>
-            </p>
-            <p className="tl-end-note text-faint">
-              <Link to="/library">The posture library — beyond the twenty-six →</Link>
             </p>
           </div>
         </div>

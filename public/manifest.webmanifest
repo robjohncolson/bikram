@@ -1,7 +1,7 @@
 {
   "name": "26 & 2 — the hot yoga sequence",
   "short_name": "26 & 2",
-  "description": "A visual guide, memory trainer, and breath pacer for the Bikram 26 & 2 hot yoga sequence.",
+  "description": "A calm, clock-synchronized guide and breath pacer for the Bikram 26 & 2 hot yoga sequence.",
   "start_url": "/",
   "id": "/",
   "scope": "/",
@@ -9,10 +9,10 @@
   "orientation": "any",
   "background_color": "#faf6f0",
   "theme_color": "#faf6f0",
-  "categories": ["health", "fitness", "education"],
+  "categories": ["health", "fitness"],
   "shortcuts": [
     { "name": "Begin class", "url": "/" },
-    { "name": "Today", "url": "/today" }
+    { "name": "Sequence", "url": "/sequence" }
   ],
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },

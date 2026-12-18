@@ -2,14 +2,13 @@
  * Data access layer. Views import from here, never from pose files directly.
  */
 import { poses } from './poses';
-import { chakras, chakraById } from './chakras';
 import { muscles, muscleById } from './muscles';
 import { bridgeFor, motionId, motionUrls } from './motion';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, hasRigData, loadRigData, preloadRigData, rigBridgeIds, rigDataIfLoaded } from './rig';
-import type { ChakraId, MuscleId, Pose } from './types';
+import type { MuscleId, Pose } from './types';
 export type { FigureOverride } from './rig';
 
-export { poses, chakras, chakraById, muscles, muscleById, motionUrls, bridgeFor, motionId };
+export { poses, muscles, muscleById, motionUrls, bridgeFor, motionId };
 export { RIG_LIVE, applyFigureFlag, figureRenderer, hasRigData, loadRigData, preloadRigData, rigBridgeIds, rigDataIfLoaded };
 export type * from './types';
 
@@ -35,11 +34,6 @@ export function getNeighbors(pose: Pose): { prev?: Pose; next?: Pose } {
 
 export function getPoseByOrder(order: number): Pose | undefined {
   return poseByOrder.get(order);
-}
-
-/** Postures linked to a chakra, in sequence order */
-export function posesForChakra(id: ChakraId): Pose[] {
-  return poses.filter((p) => p.chakras.some((c) => c.id === id));
 }
 
 /** Postures working a muscle group, in sequence order */

@@ -44,30 +44,34 @@ describe('cue sequencer', () => {
     expect(announceText(camel, true)).toBe('Posture 22. Camel Pose — Ustrasana.');
   });
 
-  it('opens with the announce, walks in one line a bar, then holds the authored time', () => {
+  it('opens with the announce, walks in on bar slots without overlapping, then holds the authored time', () => {
     const track = buildPoseTrack(camel, 60);
     expect(track.breathBeats).toBe(12);
-    // first set: the announce + five steps = six lines, one a bar = three
-    // breaths of entry, THEN the authored 40 s (36 on the grid)
-    expect(track.spans[0]).toMatchObject({ startBeat: 0, endBeat: 72, entryBeats: 36 });
+    // first set: announce + five steps padded by measured clip durations,
+    // rounded up to whole breaths, THEN the authored 40 s (36 on the grid)
+    expect(track.spans[0]).toMatchObject({ startBeat: 0, endBeat: 84, entryBeats: 48 });
     expect(track.events[0]).toMatchObject({ atBeat: 0, kind: 'announce' });
     const guides = track.events.filter((e) => e.kind === 'guide');
-    camel.setup.forEach((step, i) => expect(guides[i]).toMatchObject({ atBeat: 6 + i * 6, text: step }));
+    camel.setup.forEach((step, i) => {
+      expect(guides[i].text).toBe(step);
+      expect(guides[i].atBeat % track.barBeats).toBe(0);
+      expect(guides[i].atBeat).toBeLessThan(track.spans[0].entryBeats);
+    });
     // the change cue closes the hold, not the walk-in
     const firstBoundary = track.events.find((e) => e.kind === 'segment')!.atBeat;
-    expect(firstBoundary).toBe(66);
+    expect(firstBoundary).toBe(78);
     // the second set gets one breath to get back in; rests and sit-ups none
-    expect(track.spans.map((sp) => sp.entryBeats)).toEqual([36, 0, 0, 12, 0, 0]);
-    expect(track.totalBeats).toBe(192);
+    expect(track.spans.map((sp) => sp.entryBeats)).toEqual([48, 0, 0, 12, 0, 0]);
+    expect(track.totalBeats).toBe(204);
   });
 
-  it('lands every change cue on the last exhale of the segment it closes', () => {
+  it('lands every change cue before the next segment begins (on the last exhale when clip fits)', () => {
     for (const track of buildClassTrack(60)) {
       const cues = track.events.filter((e) => e.kind === 'segment');
       cues.forEach((e, i) => {
         const span = track.spans[i + 1];
-        expect(e.atBeat, track.pose.id).toBe(span.startBeat - track.barBeats);
-        if (track.barBeats > 1) {
+        expect(e.atBeat, track.pose.id).toBeLessThanOrEqual(span.startBeat - track.barBeats);
+        if (e.atBeat === span.startBeat - track.barBeats && track.barBeats > 1) {
           expect(phaseAtBeat(track, e.atBeat), `${track.pose.id} ${e.text}`).toMatchObject({ phase: 'exhale', beatInBar: 0 });
         }
       });
@@ -135,13 +139,13 @@ describe('cue sequencer', () => {
 
   it('says where the next cue lands, in words', () => {
     const track = buildPoseTrack(halfMoon, 60);
-    // first segment: two breaths of entry, then 60 beats of hold; the first
+    // first segment: entry, then 60 beats of hold; the first
     // walk-in line comes on the exhale of the announce's breath
     expect(cueWhen(track, 0)).toBe('this breath, on the exhale');
     // past the last inhale of the segment, only the change cue is left
     const change = track.events.find((e) => e.kind === 'segment')!.atBeat;
-    expect(change).toBe(78);
-    expect(cueWhen(track, 73)).toBe('last breath, on the exhale');
+    expect(change).toBe(102);
+    expect(cueWhen(track, change - 5)).toBe('last breath, on the exhale');
     expect(cueWhen(track, track.totalBeats - 1)).toBeUndefined();
     const kb = buildPoseTrack(poses.find((p) => p.id === 'kapalbhati')!, 60);
     expect(cueWhen(kb, 0)).toMatch(/end of this set/);
@@ -264,7 +268,8 @@ describe('cue sequencer', () => {
         { kind: 'set' as const, label: 'Second set', cue: 'Second set.', seconds: 40 },
       ],
     };
-    const track = buildPoseTrack(segmented, 60);
+    const clip = () => 2;
+    const track = buildPoseTrack(segmented, 60, { clipSeconds: clip });
     // 60 20 40 → (36 entry + 60) 24 (12 entry + 36): each cue one bar before its segment
     expect(track.spans.map((sp) => sp.endBeat - sp.startBeat)).toEqual([96, 24, 48]);
     const segCues = track.events.filter((e) => e.kind === 'segment');
@@ -275,7 +280,7 @@ describe('cue sequencer', () => {
     // no fallback set events when segments are authored
     expect(track.events.filter((e) => e.kind === 'set')).toHaveLength(0);
     // at half tempo the hold beats halve, then snap to the breath grid again
-    const half = buildPoseTrack(segmented, 30);
+    const half = buildPoseTrack(segmented, 30, { clipSeconds: clip });
     expect(half.spans.map((sp) => sp.endBeat - sp.startBeat)).toEqual([72, 12, 36]);
     expect(half.events.filter((e) => e.kind === 'segment').map((e) => e.atBeat)).toEqual([66, 78]);
   });
@@ -290,7 +295,7 @@ describe('cue sequencer', () => {
         { kind: 'set' as const, label: 'Second set', cue: 'Second set.', seconds: 40 },
       ],
     };
-    const track = buildPoseTrack(segmented, 60);
+    const track = buildPoseTrack(segmented, 60, { clipSeconds: () => 2 });
     expect(segmentAtBeat(track, 0)).toMatchObject({
       index: 0, label: 'First set', beatsLeft: 96, beatsIn: 0, beats: 96,
       breath: 0, breaths: 8, phase: 'inhale', beatInBar: 0, barBeats: 6, entering: true,

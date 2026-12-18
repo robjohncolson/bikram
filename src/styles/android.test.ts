@@ -62,7 +62,7 @@ describe('Android installation', () => {
     expect(manifest.start_url).toBe('/');
     expect(manifest.scope).toBe('/');
     expect(manifest.short_name).toBeTruthy();
-    expect(manifest.shortcuts.map((shortcut: { url: string }) => shortcut.url)).toEqual(['/', '/today']);
+    expect(manifest.shortcuts.map((shortcut: { url: string }) => shortcut.url)).toEqual(['/', '/sequence']);
     expect(read('index.html')).toContain('<meta name="color-scheme" content="light dark"');
     const lightBackground = read('src/styles/global.css').match(/--bg:\s*(#[a-f0-9]+);/)?.[1];
     expect(manifest.background_color).toBe(lightBackground);
@@ -73,28 +73,12 @@ describe('Android installation', () => {
 describe('Android layout rules', () => {
   it('reserves fingertip targets and dynamic viewport space with safe-area padding', () => {
     const base = read('src/styles/global.css');
-    const cm = read('src/views/PacerClassMode.css');
+    const cm = read('src/views/StudioStage.css');
     expect(base).toMatch(/@media \(pointer: coarse\)[\s\S]*min-height: 48px/);
     expect(base).toContain('scroll-padding-top: calc(var(--nav-height) + 16px)');
     expect(cm).toContain('height: 100dvh');
     expect(cm).toContain('(orientation: landscape) and (max-height: 560px)');
     for (const side of ['top', 'right', 'bottom', 'left']) expect(cm).toContain(`env(safe-area-inset-${side})`);
-  });
-
-  it('gives the map leaves separate 48 px hit areas on touch screens', () => {
-    const view = read('src/views/KnowledgeMap.tsx');
-    const css = read('src/views/KnowledgeMap.css');
-    const viewWidth = Number(view.match(/const W = (\d+)/)?.[1]);
-    const touchWidth = Number(css.match(/@media \(pointer: coarse\)[\s\S]*min-width: (\d+)px/)?.[1]);
-    const hits = [...view.matchAll(/className="km-hit"[^>]+width=\{(\d+)\} height=\{(\d+)\}/g)];
-    expect(hits).toHaveLength(2);
-    for (const hit of hits) {
-      expect(Number(hit[1]) * touchWidth / viewWidth).toBeGreaterThanOrEqual(48);
-      expect(Number(hit[2]) * touchWidth / viewWidth).toBeGreaterThanOrEqual(48);
-    }
-    // Adjacent postures are farther apart than either hit rectangle.
-    const margin = Number(view.match(/const X0 = (\d+)/)?.[1]);
-    expect((viewWidth - 2 * margin) / 25).toBeGreaterThan(Number(hits[0][1]));
   });
 
   it('does not author unreadably small fixed text', () => {

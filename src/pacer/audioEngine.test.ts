@@ -1,0 +1,172 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SHORT_CLASS } from './programs';
+import { compileClassTimeline } from './timeline';
+import { createClassAudioEngine } from './audioEngine';
+
+function createFakeAudio() {
+  let time = 10;
+  const startedOsc: { startAt: number; stopAt?: number; stoppedImmediately?: boolean }[] = [];
+  const startedBuffers: { startAt: number; stoppedImmediately?: boolean }[] = [];
+
+  const makeParam = (initial = 1) => ({
+    value: initial,
+    setValueAtTime: vi.fn(),
+    exponentialRampToValueAtTime: vi.fn(),
+    setTargetAtTime: vi.fn(),
+    cancelScheduledValues: vi.fn(),
+  });
+
+  const ctx = {
+    get currentTime() {
+      return time;
+    },
+    state: 'running',
+    destination: {},
+    resume: vi.fn().mockResolvedValue(undefined),
+    close: vi.fn().mockResolvedValue(undefined),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    createGain: () => ({
+      gain: makeParam(1),
+      connect: vi.fn(),
+    }),
+    createOscillator: () => {
+      const rec = { startAt: 0, stopAt: undefined as number | undefined, stoppedImmediately: false };
+      return {
+        type: 'sine',
+        frequency: makeParam(440),
+        connect: vi.fn(),
+        onended: null as (() => void) | null,
+        start: (when = 0) => {
+          rec.startAt = when;
+          startedOsc.push(rec);
+        },
+        stop: (when = 0) => {
+          if (when === 0) rec.stoppedImmediately = true;
+          else rec.stopAt = when;
+        },
+      };
+    },
+    createBufferSource: () => {
+      const rec = { startAt: 0, stoppedImmediately: false };
+      return {
+        buffer: null as AudioBuffer | null,
+        connect: vi.fn(),
+        onended: null as (() => void) | null,
+        start: (when = 0) => {
+          rec.startAt = when;
+          startedBuffers.push(rec);
+        },
+        stop: (when = 0) => {
+          if (when === 0) rec.stoppedImmediately = true;
+        },
+      };
+    },
+    decodeAudioData: vi.fn(async () => ({ duration: 2.5 } as AudioBuffer)),
+  };
+
+  return {
+    ctx: ctx as unknown as AudioContext,
+    advance: (sec: number) => {
+      time += sec;
+    },
+    startedOsc,
+    startedBuffers,
+  };
+}
+
+describe('createClassAudioEngine', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('synchronizes breath swells, events, pause freeze, breath-start resume, and seek', async () => {
+    const fake = createFakeAudio();
+    let wall = 100;
+    const onComplete = vi.fn();
+    const timeline = compileClassTimeline(SHORT_CLASS, { beatsPerBar: 6 });
+
+    const engine = createClassAudioEngine({
+      wallNow: () => wall,
+      createContext: () => fake.ctx,
+      fetchClip: async () => new ArrayBuffer(8),
+      onComplete,
+    });
+
+    engine.start(timeline, 0);
+    expect(engine.state).toBe('running');
+    expect(engine.currentSeconds()).toBeCloseTo(0, 5);
+    expect(fake.startedOsc.length).toBeGreaterThan(0);
+
+    // Advance 4.2 seconds along the audio & wall clock
+    fake.advance(4.2);
+    wall += 4.2;
+    vi.advanceTimersByTime(4200);
+    expect(engine.currentSeconds()).toBeCloseTo(4.2, 2);
+
+    // Pause freezes clock and stops all active oscillators immediately
+    engine.pause();
+    expect(engine.state).toBe('paused');
+    const frozen = engine.currentSeconds();
+    expect(frozen).toBeCloseTo(4.2, 2);
+    expect(fake.startedOsc.every((o) => o.stoppedImmediately)).toBe(true);
+
+    // Time passing while paused does not advance the class clock
+    fake.advance(5);
+    wall += 5;
+    vi.advanceTimersByTime(5000);
+    expect(engine.currentSeconds()).toBeCloseTo(frozen, 2);
+
+    // Resume snaps back to start of interrupted breath (0s) cleanly
+    engine.resume();
+    expect(engine.state).toBe('running');
+    expect(engine.currentSeconds()).toBeCloseTo(0, 2);
+
+    // Seek directly to Pose 2 startSec
+    const pose2Start = timeline.poses[1].startSec;
+    engine.seek(pose2Start);
+    expect(engine.currentSeconds()).toBeCloseTo(pose2Start, 2);
+
+    // Stall catch-up: wall advances 10s while audio clock stood still
+    wall += 10;
+    vi.advanceTimersByTime(100);
+    expect(engine.currentSeconds()).toBeCloseTo(pose2Start + 10, 1);
+
+    // Seeking to end triggers completion
+    engine.seek(timeline.totalSec);
+    vi.advanceTimersByTime(50);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(engine.state).toBe('stopped');
+
+    engine.dispose();
+  });
+
+  it('plays decoded voice buffers when prefetched', async () => {
+    const fake = createFakeAudio();
+    let wall = 10;
+    const timeline = compileClassTimeline(SHORT_CLASS, { beatsPerBar: 6 });
+
+    const engine = createClassAudioEngine({
+      wallNow: () => wall,
+      createContext: () => fake.ctx,
+      fetchClip: async () => new ArrayBuffer(8),
+    });
+
+    engine.start(timeline, 0);
+    // Flush fetch + decodeAudioData + cache store microtasks
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+
+    // Advance to the first walk-in guide clip (already decoded in cache!)
+    const firstGuide = timeline.events.find((e) => e.kind === 'guide' && e.atSec > 0)!;
+    fake.advance(firstGuide.atSec);
+    wall += firstGuide.atSec;
+    vi.advanceTimersByTime(100);
+
+    expect(fake.startedBuffers.length).toBeGreaterThan(0);
+    engine.dispose();
+  });
+});

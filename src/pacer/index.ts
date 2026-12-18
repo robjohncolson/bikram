@@ -14,8 +14,6 @@ export {
   breathPhaseFromBeat,
 } from './timing';
 export type { PacerSettings, PacerPreset, BreathCue } from './timing';
-export { createMetronome } from './metronome';
-export type { BeatEvent, BeatPhase, BreathAudioCadence, BreathAudioStyle, CueToneKind, Metronome } from './metronome';
 export { CLOSING_LINE, CLOSING_SECONDS, announceText, buildPoseTrack, buildClassTrack, coachingMaterial, cueLayer, walkInSteps, segmentAtBeat, phaseAtBeat, nextSpokenCue, cueWhen, classMinutes } from './cues';
 export { DEFAULT_BAR_BEATS, poseBarBeats, breathBeats, quantizeBeats, poseGridSeconds } from './grid';
 export type { CueKind, CueEvent, CueLayer, CueOptions, PoseTrack, SegmentPosition, SegSpan } from './cues';
@@ -50,3 +48,22 @@ export {
   programMinutes,
 } from './programs';
 export type { ClassProgram, ProgramItem } from './programs';
+export { compileClassTimeline, snapshotAt, segmentAtGlobalSec, breathStartAt } from './timeline';
+export type {
+  ClassTimeline,
+  TimelinePose,
+  TimelineSegment,
+  TimelineEvent,
+  TimelineEventKind,
+  CompileTimelineOptions,
+  ClassSnapshot,
+} from './timeline';
+export { createClassAudioEngine, DEFAULT_AUDIO_PREFS } from './audioEngine';
+export type {
+  AudioEngineState,
+  AudioPrefs,
+  BreathAudioStyle,
+  ClassAudioEngine,
+  ClassAudioEngineOptions,
+  CueToneKind,
+} from './audioEngine';
