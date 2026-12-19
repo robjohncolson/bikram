@@ -14,6 +14,8 @@
 import type { RigData } from '../types';
 
 const files = import.meta.glob<RigData>(['./*.json', '!./skeleton.json'], { import: 'default' });
+// hidden therapeutic remedial vault (`remedial:<id>`): isolated from RIG_LIVE and bridges
+const remedialFiles = import.meta.glob<RigData>('./remedial/*.json', { import: 'default' });
 
 const loaded = new Map<string, RigData>();
 const pending = new Map<string, Promise<RigData>>();
@@ -21,12 +23,17 @@ const pending = new Map<string, Promise<RigData>>();
 /** File stem of an id: `bridge:supine-prone` → `bridge.supine-prone` (no colons on Windows). */
 const stemOf = (id: string) => id.replace(':', '.');
 
+const REMEDIAL_PREFIX = 'remedial:';
+
 /** The lazy loader of an id's sheet, if there is one. */
 function loaderOf(id: string): (() => Promise<RigData>) | undefined {
+  if (id.startsWith(REMEDIAL_PREFIX)) {
+    return remedialFiles[`./remedial/${id.slice(REMEDIAL_PREFIX.length)}.json`];
+  }
   return files[`./${stemOf(id)}.json`];
 }
 
-/** Whether a rig sheet exists for this id (a posture or `bridge:<a>-<b>`). */
+/** Whether a rig sheet exists for this id (a posture, `bridge:<a>-<b>`, or `remedial:<id>`). */
 export function hasRigData(id: string): boolean {
   return loaderOf(id) !== undefined;
 }

@@ -1,23 +1,34 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useLocation } from 'react-router-dom';
-import type { PoseMotion as Motion } from '../data';
+import type { Pose, PoseMotion as Motion, RigData } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
 import { PoseMotion } from '../components/PoseMotion';
+import { RigBoundary } from '../components/RigBoundary';
 import { holdUntilLoaded } from '../components/rigFallback';
+import { playAt } from '../rig';
 import type { ClassSnapshot } from '../pacer';
 import './StudioStage.css';
+
+const FigureRig = lazy(() => import('../components/FigureRig'));
 
 export interface StudioStageProps {
   snapshot: ClassSnapshot;
   paused: boolean;
   muted: boolean;
+  sessionKind?: 'bikram' | 'remedial';
+  flaggedPoseIds?: ReadonlySet<string>;
+  onFlagPose?: (pose: Pose, segmentLabel: string) => void;
+  onUnflagPose?: (poseId: string) => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
   onBack: () => void;
   onNext: () => void;
   onEndClass: () => void;
 }
+
+const FLAG_PROMPT_MS = 4000;
+const FLAG_TOAST_MS = 1600;
 
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -92,6 +103,10 @@ export function StudioStage({
   snapshot,
   paused,
   muted,
+  sessionKind = 'bikram',
+  flaggedPoseIds,
+  onFlagPose,
+  onUnflagPose,
   onTogglePause,
   onToggleMute,
   onBack,
@@ -102,6 +117,96 @@ export function StudioStage({
   const confirmRef = useRef<HTMLDialogElement>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [stage, setStage] = useState(() => stageSize());
+
+  // Tap-to-flag 4-second auto-dismissing confirm pill
+  const [flagPrompt, setFlagPrompt] = useState<{
+    pose: Pose;
+    segmentLabel: string;
+    alreadyFlagged: boolean;
+  } | null>(null);
+  const [flagToast, setFlagToast] = useState<string | null>(null);
+  const promptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearPromptTimer = useCallback(() => {
+    if (promptTimerRef.current !== null) {
+      clearTimeout(promptTimerRef.current);
+      promptTimerRef.current = null;
+    }
+  }, []);
+
+  const clearToastTimer = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPromptTimer();
+      clearToastTimer();
+    };
+  }, [clearPromptTimer, clearToastTimer]);
+
+  const showToast = useCallback(
+    (msg: string) => {
+      clearToastTimer();
+      setFlagToast(msg);
+      toastTimerRef.current = setTimeout(() => {
+        setFlagToast(null);
+        toastTimerRef.current = null;
+      }, FLAG_TOAST_MS);
+    },
+    [clearToastTimer],
+  );
+
+  const confirmFlag = useCallback(
+    (prompt: { pose: Pose; segmentLabel: string; alreadyFlagged: boolean }) => {
+      clearPromptTimer();
+      setFlagPrompt(null);
+      if (prompt.alreadyFlagged) {
+        onUnflagPose?.(prompt.pose.id);
+        showToast('Removed mark');
+      } else {
+        onFlagPose?.(prompt.pose, prompt.segmentLabel);
+        showToast(`Marked difficult · ${prompt.pose.englishName.replace(/\s+Pose$/i, '')}`);
+      }
+    },
+    [clearPromptTimer, onFlagPose, onUnflagPose, showToast],
+  );
+
+  const canFlag =
+    sessionKind === 'bikram' &&
+    snapshot.mode === 'active' &&
+    Boolean(onFlagPose);
+
+  const handleStageTap = useCallback(() => {
+    if (!canFlag) return;
+    if (flagPrompt && flagPrompt.pose.id === snapshot.pose.id) {
+      confirmFlag(flagPrompt);
+      return;
+    }
+    clearPromptTimer();
+    const alreadyFlagged = Boolean(flaggedPoseIds?.has(snapshot.pose.id));
+    setFlagPrompt({
+      pose: snapshot.pose,
+      segmentLabel: snapshot.segment.label,
+      alreadyFlagged,
+    });
+    promptTimerRef.current = setTimeout(() => {
+      setFlagPrompt(null);
+      promptTimerRef.current = null;
+    }, FLAG_PROMPT_MS);
+  }, [canFlag, flagPrompt, snapshot.pose, snapshot.segment.label, flaggedPoseIds, confirmFlag, clearPromptTimer]);
+
+  // Dismiss stale flag prompt when pose changes
+  useEffect(() => {
+    if (flagPrompt && flagPrompt.pose.id !== snapshot.pose.id) {
+      clearPromptTimer();
+      setFlagPrompt(null);
+    }
+  }, [flagPrompt, snapshot.pose.id, clearPromptTimer]);
 
   useEffect(() => {
     rootRef.current?.focus();
@@ -119,12 +224,41 @@ export function StudioStage({
 
   const figSize = Math.round(stage * 0.78);
   const isClosing = snapshot.mode === 'closing';
+  const isFlagged = Boolean(flaggedPoseIds?.has(snapshot.pose.id));
 
-  // Live 3D rig resolution & hold-until-loaded guard
+  // Remedial vault rig sheet loader (when playing a remedial:* pose)
+  const remedialRigId = snapshot.remedialRigId;
+  const [loadedRemedial, setLoadedRemedial] = useState<RigData | undefined>(undefined);
+  useEffect(() => {
+    if (!remedialRigId) {
+      setLoadedRemedial(undefined);
+      return;
+    }
+    const cached = rigDataIfLoaded(remedialRigId);
+    if (cached) {
+      setLoadedRemedial(cached);
+      return;
+    }
+    let alive = true;
+    loadRigData(remedialRigId)
+      .then((d) => {
+        if (alive) setLoadedRemedial(d);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [remedialRigId]);
+
+  const remedialRigData = remedialRigId
+    ? (rigDataIfLoaded(remedialRigId) ?? (loadedRemedial?.id === remedialRigId ? loadedRemedial : undefined))
+    : undefined;
+
+  // Live 3D rig resolution & hold-until-loaded guard for Bikram poses
   const { search } = useLocation();
   const override = useMemo(() => applyFigureFlag(search), [search]);
   const renderer = figureRenderer(snapshot.pose.id, override, 'class');
-  const rig = renderer === 'rig';
+  const rig = renderer === 'rig' && !remedialRigId;
 
   useEffect(() => {
     if (!rig) return;
@@ -174,6 +308,12 @@ export function StudioStage({
       ? undefined
       : { phase: seg.phase, seconds: seg.barSec };
 
+  const remedialBlend = useMemo(() => {
+    if (!remedialRigData) return undefined;
+    const elapsedInPose = Math.max(0, snapshot.seconds - snapshot.poseStartSec);
+    return playAt(remedialRigData, 8, elapsedInPose);
+  }, [remedialRigData, snapshot.seconds, snapshot.poseStartSec]);
+
   return (
     <div
       ref={rootRef}
@@ -184,7 +324,7 @@ export function StudioStage({
       aria-label={
         isClosing
           ? 'Final savasana'
-          : `Practice — Posture ${snapshot.poseIdx + 1} of ${snapshot.poseCount}, ${snapshot.pose.englishName}`
+          : `${sessionKind === 'remedial' ? 'Remedial' : 'Practice'} — Posture ${snapshot.poseIdx + 1} of ${snapshot.poseCount}, ${snapshot.pose.englishName}`
       }
       tabIndex={-1}
     >
@@ -192,12 +332,18 @@ export function StudioStage({
         <div className="cm-top-spacer" aria-hidden="true" />
         <div className="cm-top-title">
           <p className="cm-posture">
-            {isClosing ? 'Class complete' : `Posture ${snapshot.poseIdx + 1} of ${snapshot.poseCount}`}
+            {isClosing
+              ? 'Class complete'
+              : `${sessionKind === 'remedial' ? 'Remedial ' : 'Posture '}${snapshot.poseIdx + 1} of ${snapshot.poseCount}`}
+            {canFlag && isFlagged && <span className="cm-flag-tag">Flagged</span>}
           </p>
           <h2 className="cm-name">{isClosing ? 'Final savasana' : snapshot.pose.englishName}</h2>
           <p className="cm-sanskrit">
             {isClosing ? 'Lie back and let the breath go' : snapshot.pose.sanskritName}
           </p>
+          {!isClosing && snapshot.remedialReason && (
+            <p className="cm-remedial-reason">{snapshot.remedialReason}</p>
+          )}
         </div>
         <div className="cm-top-actions">
           <span className="cm-master-clock" aria-label="Elapsed class time">
@@ -227,7 +373,7 @@ export function StudioStage({
         <div
           className="cm-stage"
           style={{ width: stage, height: stage }}
-          onClick={!isClosing ? onTogglePause : undefined}
+          onClick={canFlag ? handleStageTap : undefined}
         >
           <div className="cm-ring-rest" aria-hidden="true" />
           <div
@@ -236,24 +382,74 @@ export function StudioStage({
             style={ringStyle}
             aria-hidden="true"
           />
-          {shown.motion && figSize > 0 && (
+          {remedialRigData && remedialBlend && figSize > 0 ? (
             <div className="cm-figure">
-              <PoseMotion
-                motion={shown.motion}
-                size={figSize}
-                showStages={false}
-                breath={breathCue}
-                breathPaused={paused}
-                breathProgress={isPulse ? undefined : seg.phaseProgress}
-                layers={{
-                  guides: snapshot.activeLayer === 'guides',
-                  ghost: snapshot.activeLayer === 'ghost',
-                }}
-                fadeLayers
-                frame={shown.frame}
-                renderer={renderer}
-                pose={shown.pose}
-              />
+              <RigBoundary onFail={() => {}}>
+                <Suspense fallback={null}>
+                  <FigureRig
+                    data={remedialRigData}
+                    size={figSize}
+                    pose={remedialBlend}
+                    layers={{ guides: false, ghost: false }}
+                    grounded
+                    breath={
+                      breathCue
+                        ? { phase: breathCue.phase, progress: seg.phaseProgress }
+                        : undefined
+                    }
+                  />
+                </Suspense>
+              </RigBoundary>
+            </div>
+          ) : (
+            shown.motion &&
+            figSize > 0 && (
+              <div className="cm-figure">
+                <PoseMotion
+                  motion={shown.motion}
+                  size={figSize}
+                  showStages={false}
+                  breath={breathCue}
+                  breathPaused={paused}
+                  breathProgress={isPulse ? undefined : seg.phaseProgress}
+                  layers={{
+                    guides: snapshot.activeLayer === 'guides',
+                    ghost: snapshot.activeLayer === 'ghost',
+                  }}
+                  fadeLayers
+                  frame={shown.frame}
+                  renderer={renderer}
+                  pose={shown.pose}
+                />
+              </div>
+            )
+          )}
+
+          {flagPrompt && (
+            <div
+              className="cm-flag-pill"
+              role="status"
+              aria-live="polite"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <span>
+                {flagPrompt.alreadyFlagged
+                  ? 'Marked difficult'
+                  : `Mark ${flagPrompt.pose.englishName.replace(/\s+Pose$/i, '')} difficult?`}
+              </span>
+              <button
+                type="button"
+                className="cm-flag-pill-btn"
+                onClick={() => confirmFlag(flagPrompt)}
+              >
+                {flagPrompt.alreadyFlagged ? 'Remove' : 'Yes'}
+              </button>
+            </div>
+          )}
+
+          {!flagPrompt && flagToast && (
+            <div className="cm-flag-toast" role="status" aria-live="polite">
+              {flagToast}
             </div>
           )}
         </div>
@@ -312,6 +508,9 @@ export function StudioStage({
               </p>
             )}
           </div>
+          {canFlag && !flagPrompt && !flagToast && (
+            <p className="cm-stage-hint">Tap stage to mark difficult</p>
+          )}
         </div>
       </main>
 
@@ -321,7 +520,7 @@ export function StudioStage({
         </div>
         <p className="cm-next">
           {isClosing
-            ? 'The bell rings at two minutes.'
+            ? 'The bell rings cleanly when finished.'
             : snapshot.nextPose
               ? `Next: ${snapshot.nextPose.englishName}`
               : 'Final savasana follows.'}

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Practice } from './views/Practice';
 import { Timeline } from './views/Timeline';
@@ -6,6 +6,11 @@ import { PoseDetail } from './views/PoseDetail';
 import { NotFound } from './views/NotFound';
 import { navigationSection } from './navigation';
 import './App.css';
+
+// Unlisted dev workbench: never linked in main navigation and kept out of landing bundle
+const TimelineEditor = lazy(() =>
+  import('./views/TimelineEditor').then((m) => ({ default: m.TimelineEditor })),
+);
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -52,6 +57,14 @@ export default function App() {
           <Route path="/" element={<Practice />} />
           <Route path="/sequence" element={<Timeline />} />
           <Route path="/pose/:id" element={<PoseDetail />} />
+          <Route
+            path="/editor"
+            element={
+              <Suspense fallback={<p className="container">Loading timeline editor…</p>}>
+                <TimelineEditor />
+              </Suspense>
+            }
+          />
           <Route path="/bikram" element={<PracticeRedirect />} />
           <Route path="/pace" element={<PracticeRedirect />} />
         </Routes>

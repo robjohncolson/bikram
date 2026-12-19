@@ -1,10 +1,13 @@
 import type { BreathCadence, Pose, PoseMotion, PoseSegment } from '../data';
 import { getPose, poses } from '../data';
+import defaultOverridesJson from '../data/timeline-overrides.json';
 import { clipSeconds } from './clips';
 import type { CueEvent, CueLayer, PoseTrack } from './cues';
-import { CLOSING_LINE, CLOSING_SECONDS, buildPoseTrack } from './cues';
+import { CLOSING_LINE, CLOSING_SECONDS, buildPoseTrack, cueLayer } from './cues';
 import type { FigureFrame, FigurePose, FigureSegment, FrameStep } from './figure';
 import { figureFrameAt, figurePlan, figurePoseAt, planEnd, segmentTimeline } from './figure';
+import type { PoseTimelineOverride, TimelineOverrides } from './overrides';
+import { quantizeBeats } from './grid';
 import type { ClassProgram } from './programs';
 import { programPoses } from './programs';
 
@@ -31,6 +34,10 @@ export interface TimelinePose {
   startSec: number;
   endSec: number;
   segments: TimelineSegment[];
+  /** Hidden remedial vault rig sheet id (e.g. `remedial:virasana`) when playing a remedial session */
+  remedialRigId?: string;
+  /** Short reason why this posture was prescribed in a remedial session */
+  remedialReason?: string;
 }
 
 export type TimelineEventKind = CueEvent['kind'] | 'chime' | 'closing';
@@ -64,6 +71,7 @@ export interface CompileTimelineOptions {
   beatsPerBar?: number;
   guides?: boolean;
   rotation?: number;
+  overrides?: TimelineOverrides;
 }
 
 export interface ClassSnapshot {
@@ -101,6 +109,8 @@ export interface ClassSnapshot {
   figureMotion?: PoseMotion;
   figureFrame?: FigureFrame;
   figurePose?: FigurePose;
+  remedialRigId?: string;
+  remedialReason?: string;
 }
 
 function findPoseIdx(list: TimelinePose[], sec: number): number {
@@ -121,6 +131,64 @@ function findSegIdx(segs: TimelineSegment[], sec: number): number {
   return Math.max(0, segs.length - 1);
 }
 
+function applySegmentOverrides(
+  baseTrack: PoseTrack,
+  segOverrides: PoseTimelineOverride['segments'],
+): { spans: PoseTrack['spans']; events: PoseTrack['events']; totalBeats: number } {
+  if (!segOverrides?.length) {
+    return { spans: baseTrack.spans, events: baseTrack.events, totalBeats: baseTrack.totalBeats };
+  }
+  const byIndex = new Map(segOverrides.map((s) => [s.index, s]));
+  const breath = baseTrack.breathBeats;
+  const oldSpans = baseTrack.spans;
+  const newSpans: PoseTrack['spans'] = [];
+  let cursor = 0;
+
+  for (let i = 0; i < oldSpans.length; i++) {
+    const old = oldSpans[i];
+    const ov = byIndex.get(i);
+    const oldEntry = old.entryBeats;
+    const oldHold = Math.max(breath, old.endBeat - old.startBeat - oldEntry);
+    const entryBeats =
+      ov?.entrySec !== undefined
+        ? ov.entrySec <= 0
+          ? 0
+          : quantizeBeats(ov.entrySec, breath)
+        : oldEntry;
+    const holdBeats = ov?.seconds !== undefined ? quantizeBeats(ov.seconds, breath) : oldHold;
+    const len = entryBeats + holdBeats;
+    newSpans.push({ ...old, startBeat: cursor, endBeat: cursor + len, entryBeats });
+    cursor += len;
+  }
+
+  const totalBeats = cursor;
+  const newEvents: PoseTrack['events'] = [];
+  for (const ev of baseTrack.events) {
+    if (ev.kind === 'warn') continue;
+    const oldIdx = Math.max(
+      0,
+      oldSpans.findIndex((sp) => ev.atBeat < sp.endBeat),
+    );
+    const oldSp = oldSpans[oldIdx];
+    const newSp = newSpans[oldIdx];
+    if (ev.kind === 'segment') {
+      // Preserve distance before the closing boundary of its segment
+      const distFromEnd = oldSp.endBeat - ev.atBeat;
+      const atBeat = Math.max(newSp.startBeat + 1, newSp.endBeat - distFromEnd);
+      newEvents.push({ ...ev, atBeat });
+    } else {
+      const offsetInSeg = ev.atBeat - oldSp.startBeat;
+      const atBeat = Math.min(newSp.endBeat - 1, newSp.startBeat + Math.max(0, offsetInSeg));
+      newEvents.push({ ...ev, atBeat });
+    }
+  }
+  if (totalBeats >= 12) {
+    for (let i = 3; i >= 1; i--) newEvents.push({ atBeat: totalBeats - i, kind: 'warn' });
+  }
+  newEvents.sort((a, b) => a.atBeat - b.atBeat);
+  return { spans: newSpans, events: newEvents, totalBeats };
+}
+
 /**
  * Compile an entire Bikram program + final 2-minute Savasana onto a single
  * continuous canonical clock (60 BPM reference: 1 beat = 1.0 real second).
@@ -132,6 +200,7 @@ export function compileClassTimeline(
   opts: CompileTimelineOptions = {},
 ): ClassTimeline {
   const beatsPerBar = opts.beatsPerBar ?? 6;
+  const overrides = opts.overrides ?? (defaultOverridesJson as TimelineOverrides);
   const list = programPoses(program);
   const timelinePoses: TimelinePose[] = [];
   const events: TimelineEvent[] = [];
@@ -140,11 +209,20 @@ export function compileClassTimeline(
   let prevEnd: { motion: PoseMotion; stage?: number } | undefined;
 
   list.forEach((pose, idx) => {
-    const track = buildPoseTrack(pose, 60, {
+    const baseTrack = buildPoseTrack(pose, 60, {
       beatsPerBar,
       guides: opts.guides ?? true,
       rotation: opts.rotation ?? 0,
     });
+    const poseOv = overrides[pose.id];
+    const patched = applySegmentOverrides(baseTrack, poseOv?.segments);
+    const track: PoseTrack = {
+      ...baseTrack,
+      spans: patched.spans,
+      events: patched.events,
+      totalBeats: patched.totalBeats,
+    };
+
     const plan = figurePlan(pose, {
       track,
       beatSeconds: 1,
@@ -157,6 +235,7 @@ export function compileClassTimeline(
 
     const startSec = cursor;
     const endSec = cursor + track.totalBeats;
+    const poseLen = track.totalBeats;
 
     const segments: TimelineSegment[] = track.spans.map((span, segIdx) => {
       const segStart = startSec + span.startBeat;
@@ -194,6 +273,15 @@ export function compileClassTimeline(
       });
     }
 
+    const cueOvQueue = new Map<string, { atSec?: number; disabled?: boolean }[]>();
+    if (poseOv?.cues) {
+      for (const c of poseOv.cues) {
+        const arr = cueOvQueue.get(c.text) ?? [];
+        arr.push({ atSec: c.atSec, disabled: c.disabled });
+        cueOvQueue.set(c.text, arr);
+      }
+    }
+
     track.events.forEach((ev, evIdx) => {
       const rawAt = startSec + ev.atBeat;
       const segIdx = Math.max(
@@ -211,7 +299,21 @@ export function compileClassTimeline(
         });
         return;
       }
-      const atSec = ev.kind === 'announce' && idx > 0 ? rawAt + 0.6 : rawAt;
+
+      const ovList = ev.text ? cueOvQueue.get(ev.text) : undefined;
+      const ov = ovList?.length ? ovList.shift() : undefined;
+      if (ov?.disabled) return;
+
+      const defaultAt = ev.kind === 'announce' && idx > 0 ? rawAt + 0.6 : rawAt;
+      const atSec =
+        typeof ov?.atSec === 'number'
+          ? startSec + Math.max(0, Math.min(Math.max(0, poseLen - 0.5), ov.atSec))
+          : defaultAt;
+      const relAt = atSec - startSec;
+      const resolvedSegIdx = Math.max(
+        0,
+        track.spans.findIndex((sp) => relAt < sp.endBeat),
+      );
       const dur = ev.text ? clipSeconds(ev.text) : 0;
       events.push({
         id: `p${idx}-e${evIdx}`,
@@ -222,9 +324,31 @@ export function compileClassTimeline(
         layer: ev.layer,
         chime: ev.chime,
         poseIdx: idx,
-        segIdx,
+        segIdx: resolvedSegIdx,
       });
     });
+
+    if (poseOv?.addedCues) {
+      poseOv.addedCues.forEach((ac, acIdx) => {
+        const clampedRel = Math.max(0, Math.min(Math.max(0, poseLen - 0.5), ac.atSec));
+        const atSec = startSec + clampedRel;
+        const dur = clipSeconds(ac.text);
+        const segIdx = Math.max(
+          0,
+          track.spans.findIndex((sp) => clampedRel < sp.endBeat),
+        );
+        events.push({
+          id: `p${idx}-add${acIdx}`,
+          atSec,
+          endSec: atSec + dur,
+          kind: 'guide',
+          text: ac.text,
+          layer: cueLayer(ac.text),
+          poseIdx: idx,
+          segIdx,
+        });
+      });
+    }
 
     timelinePoses.push({ index: idx, pose, track, startSec, endSec, segments });
     cursor = endSec;
@@ -522,6 +646,8 @@ export function snapshotAt(timeline: ClassTimeline, rawSeconds: number): ClassSn
     figureMotion: figureFrame?.motion ?? tPose.pose.motion,
     figureFrame,
     figurePose,
+    remedialRigId: tPose.remedialRigId,
+    remedialReason: tPose.remedialReason,
   };
 }
 

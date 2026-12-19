@@ -67,3 +67,12 @@ export type {
   ClassAudioEngineOptions,
   CueToneKind,
 } from './audioEngine';
+export { validateOverrides, detectTimelineOverlaps } from './overrides';
+export type {
+  SegmentOverride,
+  CueOverride,
+  AddedCue,
+  PoseTimelineOverride,
+  TimelineOverrides,
+  TimelineOverlap,
+} from './overrides';

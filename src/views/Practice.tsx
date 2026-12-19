@@ -10,12 +10,22 @@ import {
   createWakeLock,
   snapshotAt,
 } from '../pacer';
-import type { BreathAudioStyle, ClassAudioEngine, ClassProgram, WakeLock } from '../pacer';
+import type { BreathAudioStyle, ClassAudioEngine, ClassProgram, ClassTimeline, WakeLock } from '../pacer';
+import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
 import { PoseFigure } from '../components/PoseFigure';
 import { PoseMotion } from '../components/PoseMotion';
 import { preloadRig } from '../components/rigPreload';
 import { useRestingBreath } from '../components/useRestingBreath';
+import {
+  clearRemedialPlan,
+  compileRemedialTimeline,
+  loadRemedialPlan,
+  requestRemedialPlan,
+  resolveRemedialName,
+  saveRemedialPlan,
+} from '../remedial';
+import type { FlaggedPose, RemedialPlan } from '../remedial';
 import { practiceQuery, shouldBlockClassNavigation } from '../navigation';
 import { StudioStage } from './StudioStage';
 import './Practice.css';
@@ -129,7 +139,13 @@ export function Practice() {
 
   const [prefs, setPrefs] = useState<PracticePrefs>(restorePrefs);
   const [state, setState] = useState<PracticeState>('threshold');
+  const [sessionKind, setSessionKind] = useState<'bikram' | 'remedial'>('bikram');
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [flaggedPoses, setFlaggedPoses] = useState<FlaggedPose[]>([]);
+  const [remedialPlan, setRemedialPlan] = useState<RemedialPlan | null>(() => loadRemedialPlan());
+  const [evalStatus, setEvalStatus] = useState<'idle' | 'loading' | 'ready'>('idle');
+  const [activeRemedialTimeline, setActiveRemedialTimeline] = useState<ClassTimeline | null>(null);
 
   const initial = useMemo(() => parseSelection(search), [search]);
   const [program, setProgram] = useState<ClassProgram>(initial.program);
@@ -164,16 +180,26 @@ export function Practice() {
   }, [prefs]);
 
   const rotation = useMemo(() => dayIndex(), []);
-  const timeline = useMemo(
+  const bikramTimeline = useMemo(
     () => compileClassTimeline(program, { beatsPerBar: prefs.pace, rotation }),
     [program, prefs.pace, rotation],
   );
 
+  const savedRemedialMinutes = useMemo(() => {
+    if (!remedialPlan) return 0;
+    const tl = compileRemedialTimeline(remedialPlan, { beatsPerBar: prefs.pace });
+    return Math.max(1, Math.round(tl.totalSec / 60));
+  }, [remedialPlan, prefs.pace]);
+
+  const activeTimeline = sessionKind === 'remedial' && activeRemedialTimeline
+    ? activeRemedialTimeline
+    : bikramTimeline;
+
   const startPoseIdx = useMemo(() => {
     if (fromOrder === null) return 0;
-    const idx = timeline.poses.findIndex((tp) => tp.pose.order >= fromOrder);
+    const idx = bikramTimeline.poses.findIndex((tp) => tp.pose.order >= fromOrder);
     return idx >= 0 ? idx : 0;
-  }, [timeline, fromOrder]);
+  }, [bikramTimeline, fromOrder]);
 
   const [clockSec, setClockSec] = useState(0);
   const sessionStartSecRef = useRef(0);
@@ -183,20 +209,49 @@ export function Practice() {
   const lockRef = useRef<WakeLock | null>(null);
   const stateRef = useRef<PracticeState>(state);
   stateRef.current = state;
+  const flaggedRef = useRef<FlaggedPose[]>(flaggedPoses);
+  flaggedRef.current = flaggedPoses;
+  const sessionKindRef = useRef<'bikram' | 'remedial'>(sessionKind);
+  sessionKindRef.current = sessionKind;
+
+  const runEvaluation = useCallback((flagged: FlaggedPose[]) => {
+    if (flagged.length === 0) return;
+    setEvalStatus('loading');
+    void requestRemedialPlan(flagged).then((plan) => {
+      saveRemedialPlan(plan);
+      setRemedialPlan(plan);
+      setEvalStatus('ready');
+    });
+  }, []);
+
+  const completeSession = useCallback(
+    (finalSec?: number) => {
+      const tl = activeTimeline;
+      if (finalSec !== undefined) setClockSec(finalSec);
+      else setClockSec(tl.totalSec);
+      setState('complete');
+      if (sessionKindRef.current === 'bikram' && flaggedRef.current.length > 0) {
+        runEvaluation(flaggedRef.current);
+      } else {
+        setEvalStatus('idle');
+      }
+    },
+    [activeTimeline, runEvaluation],
+  );
+
+  const completeSessionRef = useRef(completeSession);
+  completeSessionRef.current = completeSession;
 
   useEffect(() => {
     const engine = createClassAudioEngine({
-      onComplete: () => {
-        setClockSec(timeline.totalSec);
-        setState('complete');
-      },
+      onComplete: () => completeSessionRef.current(),
     });
     engineRef.current = engine;
     return () => {
       engine.dispose();
       if (engineRef.current === engine) engineRef.current = null;
     };
-  }, [timeline.totalSec]);
+  }, []);
 
   useEffect(() => {
     engineRef.current?.updatePrefs({
@@ -243,7 +298,7 @@ export function Practice() {
         const sec = engine.currentSeconds();
         setClockSec(sec);
         practicedSecRef.current = Math.max(0, sec - sessionStartSecRef.current);
-        if (sec >= timeline.closingStartSec && stateRef.current === 'active') {
+        if (sec >= activeTimeline.closingStartSec && stateRef.current === 'active') {
           setState('closing');
         }
       }
@@ -251,13 +306,19 @@ export function Practice() {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [state, timeline.closingStartSec]);
+  }, [state, activeTimeline.closingStartSec]);
 
   const beginClass = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    void preloadRigData([...timeline.poses.map((tp) => tp.pose.id), ...rigBridgeIds()]);
-    const startSec = timeline.poses[startPoseIdx]?.startSec ?? 0;
+    void preloadRigData([...bikramTimeline.poses.map((tp) => tp.pose.id), ...rigBridgeIds()]);
+    const startSec = bikramTimeline.poses[startPoseIdx]?.startSec ?? 0;
+    setSessionKind('bikram');
+    sessionKindRef.current = 'bikram';
+    setActiveRemedialTimeline(null);
+    setFlaggedPoses([]);
+    flaggedRef.current = [];
+    setEvalStatus('idle');
     sessionStartSecRef.current = startSec;
     practicedSecRef.current = 0;
     setClockSec(startSec);
@@ -268,9 +329,36 @@ export function Practice() {
       volume: prefs.volume,
       muted: prefs.muted,
     });
-    engine.start(timeline, startSec);
+    engine.start(bikramTimeline, startSec);
     setState('active');
-  }, [timeline, startPoseIdx, prefs]);
+  }, [bikramTimeline, startPoseIdx, prefs]);
+
+  const startRemedial = useCallback(
+    (plan: RemedialPlan) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const tl = compileRemedialTimeline(plan, { beatsPerBar: prefs.pace });
+      const rigIds = tl.poses.map((tp) => tp.remedialRigId ?? tp.pose.id);
+      void preloadRigData([...rigIds, ...rigBridgeIds()]);
+      setSessionKind('remedial');
+      sessionKindRef.current = 'remedial';
+      setActiveRemedialTimeline(tl);
+      setEvalStatus('idle');
+      sessionStartSecRef.current = 0;
+      practicedSecRef.current = 0;
+      setClockSec(0);
+      setSettingsOpen(false);
+      engine.updatePrefs({
+        breathAudio: prefs.breathAudio,
+        voiceEnabled: prefs.voiceEnabled,
+        volume: prefs.volume,
+        muted: prefs.muted,
+      });
+      engine.start(tl, 0);
+      setState('active');
+    },
+    [prefs],
+  );
 
   const togglePause = useCallback(() => {
     const engine = engineRef.current;
@@ -288,33 +376,62 @@ export function Practice() {
 
   const endClass = useCallback(() => {
     const engine = engineRef.current;
+    let finalSec: number | undefined;
     if (engine) {
+      finalSec = engine.currentSeconds();
       practicedSecRef.current = Math.max(
         practicedSecRef.current,
-        engine.currentSeconds() - sessionStartSecRef.current,
+        finalSec - sessionStartSecRef.current,
       );
       engine.stop();
     }
-    setState('complete');
+    completeSessionRef.current(finalSec);
   }, []);
 
   const returnToThreshold = useCallback(() => {
     engineRef.current?.stop();
     setClockSec(0);
+    setEvalStatus('idle');
+    setSessionKind('bikram');
+    setActiveRemedialTimeline(null);
     setState('threshold');
   }, []);
 
-  const snapshot = useMemo(() => snapshotAt(timeline, clockSec), [timeline, clockSec]);
+  const handleFlagPose = useCallback((pose: Pose, segmentLabel: string) => {
+    setFlaggedPoses((prev) => {
+      if (prev.some((f) => f.poseId === pose.id)) return prev;
+      return [
+        ...prev,
+        {
+          poseId: pose.id,
+          poseName: pose.englishName,
+          segmentLabel,
+          flaggedAt: Date.now(),
+        },
+      ];
+    });
+  }, []);
+
+  const handleUnflagPose = useCallback((poseId: string) => {
+    setFlaggedPoses((prev) => prev.filter((f) => f.poseId !== poseId));
+  }, []);
+
+  const flaggedPoseIds = useMemo(
+    () => new Set(flaggedPoses.map((f) => f.poseId)),
+    [flaggedPoses],
+  );
+
+  const snapshot = useMemo(() => snapshotAt(activeTimeline, clockSec), [activeTimeline, clockSec]);
 
   const skipPose = useCallback(
     (dir: -1 | 1) => {
       const targetIdx = snapshot.poseIdx + dir;
-      if (targetIdx < 0 || targetIdx >= timeline.poses.length) return;
-      const targetSec = timeline.poses[targetIdx].startSec;
+      if (targetIdx < 0 || targetIdx >= activeTimeline.poses.length) return;
+      const targetSec = activeTimeline.poses[targetIdx].startSec;
       engineRef.current?.seek(targetSec);
       setClockSec(targetSec);
     },
-    [snapshot.poseIdx, timeline.poses],
+    [snapshot.poseIdx, activeTimeline.poses],
   );
 
   const toggleMute = useCallback(() => {
@@ -360,9 +477,9 @@ export function Practice() {
     return () => window.removeEventListener('keydown', onKey);
   }, [beginClass, togglePause, skipPose, toggleMute]);
 
-  const previewPose = timeline.poses[startPoseIdx]?.pose ?? poses[0];
+  const previewPose = bikramTimeline.poses[startPoseIdx]?.pose ?? poses[0];
   const restingBreath = useRestingBreath(prefs.pace);
-  const totalMinutes = Math.round(timeline.totalSec / 60);
+  const totalMinutes = Math.round(bikramTimeline.totalSec / 60);
   const practicedMinutes = Math.max(1, Math.round(practicedSecRef.current / 60));
 
   return (
@@ -438,6 +555,28 @@ export function Practice() {
           <button type="button" className="pr-begin" onClick={beginClass}>
             Begin
           </button>
+          {remedialPlan && (
+            <div className="pr-remedial-row">
+              <button
+                type="button"
+                className="pr-remedial-btn"
+                onClick={() => startRemedial(remedialPlan)}
+              >
+                Remedial poses · ~{savedRemedialMinutes} min
+              </button>
+              <button
+                type="button"
+                className="pr-remedial-clear"
+                aria-label="Clear remedial poses"
+                onClick={() => {
+                  clearRemedialPlan();
+                  setRemedialPlan(null);
+                }}
+              >
+                ×
+              </button>
+            </div>
+          )}
           <button
             type="button"
             className="pr-settings-toggle"
@@ -572,6 +711,10 @@ export function Practice() {
             snapshot={snapshot}
             paused={state === 'paused'}
             muted={prefs.muted}
+            sessionKind={sessionKind}
+            flaggedPoseIds={flaggedPoseIds}
+            onFlagPose={handleFlagPose}
+            onUnflagPose={handleUnflagPose}
             onTogglePause={togglePause}
             onToggleMute={toggleMute}
             onBack={() => skipPose(-1)}
@@ -584,12 +727,50 @@ export function Practice() {
       {state === 'complete' &&
         createPortal(
           <div className="pr-complete" role="dialog" aria-modal="true" aria-label="Practice complete">
-            <p className="eyebrow">26 &amp; 2</p>
+            <p className="eyebrow">{sessionKind === 'remedial' ? 'Remedial' : '26 & 2'}</p>
             <h1>Practice complete</h1>
             <p>{practicedMinutes} minutes on the mat. Rest gently in savasana.</p>
-            <button type="button" className="pr-complete-btn" onClick={returnToThreshold}>
-              Return
-            </button>
+
+            {sessionKind === 'bikram' && evalStatus === 'loading' && (
+              <p>Evaluating {flaggedPoses.length} flagged posture{flaggedPoses.length === 1 ? '' : 's'} for remedial poses…</p>
+            )}
+
+            {sessionKind === 'bikram' && evalStatus === 'ready' && remedialPlan && (
+              <div className="pr-remedial-card">
+                <p>{remedialPlan.summary}</p>
+                <ul className="pr-remedial-list">
+                  {remedialPlan.items.map((item) => (
+                    <li key={item.id}>
+                      <strong>{resolveRemedialName(item.id)}</strong>
+                      <span>{item.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="pr-complete-actions">
+              {sessionKind === 'bikram' && evalStatus === 'ready' && remedialPlan && (
+                <button
+                  type="button"
+                  className="pr-complete-btn"
+                  onClick={() => startRemedial(remedialPlan)}
+                >
+                  Start remedial
+                </button>
+              )}
+              <button
+                type="button"
+                className={
+                  sessionKind === 'bikram' && evalStatus === 'ready' && remedialPlan
+                    ? 'pr-complete-btn-secondary'
+                    : 'pr-complete-btn'
+                }
+                onClick={returnToThreshold}
+              >
+                Return
+              </button>
+            </div>
           </div>,
           document.body,
         )}
