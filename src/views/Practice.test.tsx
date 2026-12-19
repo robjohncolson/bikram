@@ -26,6 +26,8 @@ describe('Practice threshold & StudioStage', () => {
     expect(html).toContain('Short');
     expect(html).toContain('Begin');
     expect(html).toContain('Audio &amp; pace');
+    expect(html).toContain('href="/editor"');
+    expect(html).toContain('Timeline editor');
     expect(html).not.toContain('Remedial poses');
     expect(html).not.toContain('Qigong');
     expect(html).not.toContain('Library');

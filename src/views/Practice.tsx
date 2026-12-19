@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { UNSAFE_DataRouterContext, useBlocker, useLocation, useNavigate } from 'react-router-dom';
+import { Link, UNSAFE_DataRouterContext, useBlocker, useLocation, useNavigate } from 'react-router-dom';
 import {
   DEFAULT_AUDIO_PREFS,
   FULL_CLASS,
@@ -703,6 +703,10 @@ export function Practice() {
             </div>
           </section>
         )}
+
+        <Link to="/editor" className="pr-editor-link">
+          Timeline editor
+        </Link>
       </div>
 
       {inSession &&
