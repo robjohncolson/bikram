@@ -179,11 +179,26 @@ export function StudioStage({
       ? undefined
       : { phase: seg.phase, seconds: seg.barSec };
 
+  const breathSync: 'neutral' | 'aligned' | 'counter' =
+    !isClosing &&
+    !paused &&
+    (breathLiveState === 'inhaling' || breathLiveState === 'exhaling') &&
+    (seg.phase === 'inhale' || seg.phase === 'exhale')
+      ? (breathLiveState === 'inhaling' && seg.phase === 'inhale') ||
+        (breathLiveState === 'exhaling' && seg.phase === 'exhale')
+        ? 'aligned'
+        : 'counter'
+      : 'neutral';
+
+  const hrPeriodSec =
+    liveBpm !== null && liveBpm >= 35 && liveBpm <= 220 ? 60 / liveBpm : null;
+
   return (
     <div
       ref={rootRef}
       className="cm"
       data-state={paused ? 'paused' : isClosing ? 'closing' : 'active'}
+      data-sync={breathSync}
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -193,6 +208,7 @@ export function StudioStage({
       }
       tabIndex={-1}
     >
+      <div className="cm-sync-wash" data-sync={breathSync} aria-hidden="true" />
       <header className="cm-top">
         <div className="cm-top-spacer" aria-hidden="true" />
         <div className="cm-top-title">
@@ -248,6 +264,14 @@ export function StudioStage({
 
       <main className="cm-mid">
         <div className="cm-stage" style={{ width: stage, height: stage }}>
+          {hrPeriodSec !== null && (
+            <div
+              className="cm-hr-pulse"
+              data-paused={paused ? 'true' : undefined}
+              style={{ '--hr-period': `${hrPeriodSec.toFixed(3)}s` } as CSSProperties}
+              aria-hidden="true"
+            />
+          )}
           <div className="cm-ring-rest" aria-hidden="true" />
           <div
             className="cm-ring"

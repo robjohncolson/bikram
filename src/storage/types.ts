@@ -48,7 +48,7 @@ export interface BreathSummary {
   heardCount: number;
   recommendedCount: number;
   confidence: ConfidenceLevel;
-  micSource: 'built-in' | 'default' | 'unknown';
+  micSource: 'earbud' | 'built-in' | 'default' | 'unknown';
   cueGated: boolean;
 }
 
@@ -59,6 +59,9 @@ export interface CardHit {
   startedAt: number;
   completedAt: number;
   durationSec: number;
+  /** True or omitted when the full pose finished; false when checked out partway. */
+  completed?: boolean;
+  plannedDurationSec?: number;
   poseId: string;
   poseOrder: number;
   sets: 1 | 2;

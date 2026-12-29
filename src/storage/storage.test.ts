@@ -4,6 +4,7 @@ import { FULL_CLASS, compileClassTimeline } from '../pacer';
 import {
   buildSegmentSnapshots,
   clearAllCardHits,
+  clipSegmentsToDuration,
   dateKeysForWindow,
   exportCardHitsJson,
   getAllCardHits,
@@ -142,5 +143,21 @@ describe('deckStats', () => {
 
     const kap = tl.poses[tl.poses.length - 1];
     expect(buildSegmentSnapshots(kap).some((s) => s.isPulse)).toBe(true);
+  });
+
+  it('clips segments proportionally for partial check-outs', () => {
+    const clipped = clipSegmentsToDuration(
+      [
+        { index: 0, label: 'Set 1', kind: 'set', startSec: 0, endSec: 60, recommendedBreaths: 6, breathSec: 10, isPulse: false },
+        { index: 1, label: 'Rest', kind: 'rest', startSec: 60, endSec: 80, recommendedBreaths: 2, breathSec: 10, isPulse: false },
+        { index: 2, label: 'Set 2', kind: 'set', startSec: 80, endSec: 140, recommendedBreaths: 6, breathSec: 10, isPulse: false },
+      ],
+      70,
+    );
+    expect(clipped).toHaveLength(2);
+    expect(clipped[0].endSec).toBe(60);
+    expect(clipped[0].recommendedBreaths).toBe(6);
+    expect(clipped[1].endSec).toBe(70);
+    expect(clipped[1].recommendedBreaths).toBe(1);
   });
 });

@@ -30,4 +30,5 @@ export {
   summarizeDeck,
   pickWildcardOrder,
   buildSegmentSnapshots,
+  clipSegmentsToDuration,
 } from './deckStats';

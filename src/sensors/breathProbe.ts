@@ -78,8 +78,8 @@ export function isLikelyBluetoothMic(label: string): boolean {
   return BLUETOOTH_MIC_RE.test(label);
 }
 
-const ENTER_DB = 7;
-const EXIT_DB = 3;
+const ENTER_DB = 5.5;
+const EXIT_DB = 2.2;
 const HANGOVER_SEC = 0.28;
 const MIN_PHASE_DURATION_SEC = 0.35;
 const MAX_PAIR_GAP_SEC = 6.0;

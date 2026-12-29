@@ -113,6 +113,32 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('84 bpm');
     expect(html).toContain('cm-sensor-mic');
     expect(html).toContain('data-state="inhaling"');
+    expect(html).toContain('data-sync="aligned"');
+    expect(html).toContain('cm-hr-pulse');
+    expect(html).toContain('--hr-period:0.714s');
+  });
+
+  it('shifts StudioStage backdrop to counter wash when observed breath reverses planned phase', () => {
+    const timeline = compileClassTimeline(FULL_CLASS, { beatsPerBar: 6 });
+    const snap = snapshotAt(timeline, 5);
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/']}>
+        <StudioStage
+          snapshot={snap}
+          paused={false}
+          muted={false}
+          breathLiveState="exhaling"
+          onTogglePause={vi.fn()}
+          onToggleMute={vi.fn()}
+          onBack={vi.fn()}
+          onNext={vi.fn()}
+          onCheckOut={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('data-sync="counter"');
+    expect(html).not.toContain('cm-hr-pulse');
   });
 
   it('renders partial ladder snapshots with correct card count', () => {

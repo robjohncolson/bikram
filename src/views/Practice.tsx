@@ -34,6 +34,7 @@ import {
   summarizeHeartRate,
 } from '../sensors';
 import type {
+  AudioInputDevice,
   BreathLiveState,
   BreathProbeMode,
   HeartRateClient,
@@ -42,6 +43,7 @@ import type {
 } from '../sensors';
 import {
   buildSegmentSnapshots,
+  clipSegmentsToDuration,
   dateKeysForWindow,
   exportCardHitsJson,
   getAllCardHits,
@@ -228,11 +230,12 @@ export function Practice() {
   const [micActive, setMicActive] = useState(false);
   const [micLabel, setMicLabel] = useState('');
   const [micError, setMicError] = useState('');
+  const [availableMics, setAvailableMics] = useState<AudioInputDevice[]>([]);
   const [breathLiveState, setBreathLiveState] = useState<BreathLiveState | null>(null);
   const micProbeRef = useRef<MicBreathProbe | null>(null);
   const micActiveRef = useRef(false);
   micActiveRef.current = micActive;
-  const micSourceRef = useRef<'built-in' | 'default' | 'unknown'>('unknown');
+  const micSourceRef = useRef<'earbud' | 'built-in' | 'default' | 'unknown'>('unknown');
   const micModeRef = useRef<BreathProbeMode>('standard');
 
   const [selection, setSelection] = useState<ParsedSelection>(() => parseSelection(search));
@@ -402,6 +405,58 @@ export function Practice() {
     setLiveBpm(null);
   }, []);
 
+  const refreshMics = useCallback(async () => {
+    try {
+      const inputs = await listAudioInputs();
+      setAvailableMics(inputs);
+      return inputs;
+    } catch {
+      return [] as AudioInputDevice[];
+    }
+  }, []);
+
+  useEffect(() => {
+    if (settingsOpen) {
+      void refreshMics();
+    }
+  }, [settingsOpen, refreshMics]);
+
+  const startMicWithDevice = useCallback(
+    async (deviceId?: string) => {
+      const probe = micProbeRef.current;
+      if (!probe) return;
+      setMicError('');
+      try {
+        const inputs = await refreshMics();
+        const preferred = deviceId ?? prefsRef.current.preferredMicId;
+        const candidate =
+          (preferred ? inputs.find((d) => d.deviceId === preferred) : undefined) ??
+          inputs.find((d) => isLikelyBluetoothMic(d.label) && d.deviceId !== 'communications') ??
+          inputs.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default');
+
+        const info = await probe.start({
+          deviceId: candidate?.deviceId,
+          mode: micModeRef.current,
+        });
+        const unlocked = await refreshMics();
+
+        // Save preferred mic if user didn't already pin one
+        const matched = unlocked.find((d) => d.label === info.label && d.deviceId !== 'default' && d.deviceId !== 'communications');
+        if (deviceId || (!prefsRef.current.preferredMicId && matched?.deviceId)) {
+          setPrefs((p) => ({ ...p, preferredMicId: deviceId ?? matched?.deviceId }));
+        }
+
+        micSourceRef.current = isLikelyBluetoothMic(info.label) ? 'earbud' : 'built-in';
+        setMicLabel(info.label);
+        setMicActive(true);
+      } catch {
+        setMicActive(false);
+        setBreathLiveState(null);
+      }
+    },
+    [refreshMics],
+  );
+
   const toggleBreathMic = useCallback(async () => {
     const probe = micProbeRef.current;
     if (!probe) return;
@@ -412,39 +467,18 @@ export function Practice() {
       setBreathLiveState(null);
       return;
     }
+    await startMicWithDevice();
+  }, [startMicWithDevice]);
 
-    setMicError('');
-    try {
-      const inputs = await listAudioInputs();
-      const preferred = prefsRef.current.preferredMicId;
-      const candidate =
-        (preferred ? inputs.find((d) => d.deviceId === preferred) : undefined) ??
-        inputs.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default');
-      let info = await probe.start({
-        deviceId: candidate?.deviceId,
-        mode: micModeRef.current,
-      });
-
-      // If first permission grant picked a Bluetooth headset mic, swap automatically to built-in array
-      if (isLikelyBluetoothMic(info.label)) {
-        const unlocked = await listAudioInputs();
-        const builtIn = unlocked.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default');
-        if (builtIn) {
-          info = await probe.start({ deviceId: builtIn.deviceId, mode: micModeRef.current });
-          setPrefs((p) => ({ ...p, preferredMicId: builtIn.deviceId }));
-        }
-      } else if (candidate?.deviceId) {
-        setPrefs((p) => ({ ...p, preferredMicId: candidate.deviceId }));
+  const handleSelectMic = useCallback(
+    async (deviceId: string) => {
+      setPrefs((p) => ({ ...p, preferredMicId: deviceId || undefined }));
+      if (micActiveRef.current) {
+        await startMicWithDevice(deviceId || undefined);
       }
-
-      micSourceRef.current = isLikelyBluetoothMic(info.label) ? 'default' : 'built-in';
-      setMicLabel(info.label);
-      setMicActive(true);
-    } catch {
-      setMicActive(false);
-      setBreathLiveState(null);
-    }
-  }, []);
+    },
+    [startMicWithDevice],
+  );
 
   const clearToastTimer = useCallback(() => {
     if (toastTimerRef.current !== null) {
@@ -737,8 +771,61 @@ export function Practice() {
   const checkOut = useCallback(() => {
     const engine = engineRef.current;
     if (engine) {
+      const tl = activeTimelineRef.current;
       const sec = engine.currentSeconds();
-      logCompletedPosesAt(activeTimelineRef.current, sec);
+      logCompletedPosesAt(tl, sec);
+
+      // Save a partial CardHit for the in-progress pose so check-outs always show in history
+      const loc = segmentAtGlobalSec(tl, sec);
+      if (loc) {
+        const tPose = loc.pose;
+        const elapsedInPose = Math.max(0, sec - tPose.startSec);
+        const hrSamples = poseHrSamplesRef.current.get(tPose.index);
+        const breathEvents = poseBreathEventsRef.current.get(tPose.index);
+        const hasTelemetry = (hrSamples?.length ?? 0) > 0 || (breathEvents?.length ?? 0) > 0;
+        const worthSaving = elapsedInPose >= 8 || hasTelemetry;
+
+        if (
+          worthSaving &&
+          !loggedPoseIdxRef.current.has(tPose.index) &&
+          !skippedPoseIdxRef.current.has(tPose.index)
+        ) {
+          loggedPoseIdxRef.current.add(tPose.index);
+          const completedAt = Date.now();
+          const startedAt = poseEnteredAtRef.current.get(tPose.index) ?? completedAt;
+          const clippedSegments = clipSegmentsToDuration(buildSegmentSnapshots(tPose), elapsedInPose);
+          const hrSummary = hrSamples ? summarizeHeartRate(hrSamples, clippedSegments) : undefined;
+          const hadMic = poseMicSeenRef.current.has(tPose.index) || (breathEvents?.length ?? 0) > 0;
+          const breathSummary = hadMic
+            ? summarizeBreaths(breathEvents ?? [], clippedSegments, {
+                micSource: micSourceRef.current,
+                cueGated: prefsRef.current.cueGateMic,
+              })
+            : undefined;
+
+          const partialHit: CardHit = {
+            id: `${runIdRef.current}-${tPose.pose.id}-${tPose.index}`,
+            runId: runIdRef.current,
+            dateKey: localDateKey(completedAt),
+            startedAt,
+            completedAt,
+            durationSec: Math.max(1, Math.round(elapsedInPose)),
+            completed: false,
+            plannedDurationSec: Math.max(1, Math.round(tPose.endSec - tPose.startSec)),
+            poseId: tPose.pose.id,
+            poseOrder: tPose.pose.order,
+            sets: runSetsRef.current,
+            pace: runPaceRef.current,
+            mode: runModeRef.current,
+            segments: clippedSegments,
+            ...(hrSamples && hrSamples.length > 0 ? { hrSamples, hrSummary } : {}),
+            ...(hadMic ? { breathEvents: breathEvents ?? [], breathSummary } : {}),
+          };
+          void recordCardHit(partialHit).catch(() => {});
+          setCardHits((prev) => [...prev, partialHit]);
+        }
+      }
+
       engine.stop();
     }
     clearToastTimer();
@@ -1099,10 +1186,12 @@ export function Practice() {
 
             <div className="pr-field">
               <div className="pr-field-head">
-                <span>Stamp bar window</span>
-                <span className="pr-field-val">{prefs.coverageWindow === '7d' ? 'Rolling 7 days' : 'Today only'}</span>
+                <span>History range</span>
+                <span className="pr-field-val">
+                  {prefs.coverageWindow === '7d' ? 'Last 7 days · dots & log' : 'Today · dots & log'}
+                </span>
               </div>
-              <div className="pr-pills" role="group" aria-label="Coverage window">
+              <div className="pr-pills" role="group" aria-label="History range">
                 <button
                   type="button"
                   aria-pressed={prefs.coverageWindow === 'today'}
@@ -1115,7 +1204,7 @@ export function Practice() {
                   aria-pressed={prefs.coverageWindow === '7d'}
                   onClick={() => setPrefs((p) => ({ ...p, coverageWindow: '7d' }))}
                 >
-                  7 days
+                  Last 7 days
                 </button>
               </div>
             </div>
@@ -1269,6 +1358,23 @@ export function Practice() {
                 <p className="pr-transfer-msg">{hrDeviceName} · tap HR button to disconnect.</p>
               )}
               {hrError && <p className="pr-transfer-msg">{hrError}</p>}
+              {availableMics.length > 0 && (
+                <select
+                  className="pr-mic-select"
+                  aria-label="Breath microphone"
+                  value={prefs.preferredMicId ?? ''}
+                  onChange={(e) => void handleSelectMic(e.target.value)}
+                >
+                  <option value="">Auto (prefer Powerbeats)</option>
+                  {availableMics
+                    .filter((d) => d.deviceId !== 'communications')
+                    .map((d) => (
+                      <option key={d.deviceId || d.label} value={d.deviceId}>
+                        {d.label}
+                      </option>
+                    ))}
+                </select>
+              )}
               {micActive && (
                 <>
                   <p className="pr-transfer-msg">Mic: {micLabel || 'Active input'}</p>

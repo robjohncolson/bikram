@@ -108,9 +108,15 @@ describe('CardTrace', () => {
     expect(breathOnly).not.toContain('<polyline');
   });
 
-  it('omits SVG when no sensor data was recorded', () => {
+  it('omits SVG when no sensor data was recorded and tags partial check-outs', () => {
     const html = renderToStaticMarkup(<CardTrace hit={baseHit} />);
-    expect(html).toContain('2 min logged');
+    expect(html).toContain('2:00 logged');
     expect(html).not.toContain('<svg');
+
+    const partial = renderToStaticMarkup(
+      <CardTrace hit={{ ...baseHit, durationSec: 45, completed: false, plannedDurationSec: 120 }} />,
+    );
+    expect(partial).toContain('45s · partial');
+    expect(partial).toContain('45s logged');
   });
 });

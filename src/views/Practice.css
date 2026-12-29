@@ -546,3 +546,15 @@
   max-height: 360px;
   overflow-y: auto;
 }
+
+.pr-mic-select {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-sunken);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}

@@ -138,3 +138,32 @@ export function buildSegmentSnapshots(tPose: TimelinePose): SegmentSnapshot[] {
     isPulse: seg.barSec <= 1,
   }));
 }
+
+/**
+ * Trim a pose's segment snapshots to `elapsedSec` when checking out partway,
+ * scaling recommended breaths proportionally for the time actually practiced.
+ */
+export function clipSegmentsToDuration(
+  segments: readonly SegmentSnapshot[],
+  elapsedSec: number,
+): SegmentSnapshot[] {
+  const limit = Math.max(0, elapsedSec);
+  const out: SegmentSnapshot[] = [];
+  for (const seg of segments) {
+    if (seg.startSec >= limit) break;
+    const origLen = Math.max(0, seg.endSec - seg.startSec);
+    const endSec = Math.min(seg.endSec, limit);
+    const clippedLen = Math.max(0, endSec - seg.startSec);
+    const ratio = origLen > 0 ? clippedLen / origLen : 0;
+    const recommendedBreaths =
+      seg.recommendedBreaths > 0
+        ? Math.max(1, Math.round(seg.recommendedBreaths * ratio))
+        : 0;
+    out.push({
+      ...seg,
+      endSec,
+      recommendedBreaths,
+    });
+  }
+  return out;
+}

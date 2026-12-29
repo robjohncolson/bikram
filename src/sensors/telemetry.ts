@@ -83,7 +83,7 @@ export function summarizeHeartRate(
 export function summarizeBreaths(
   events: readonly BreathEvent[],
   segments: readonly SegmentSnapshot[],
-  opts: { micSource: 'built-in' | 'default' | 'unknown'; cueGated: boolean },
+  opts: { micSource: 'earbud' | 'built-in' | 'default' | 'unknown'; cueGated: boolean },
 ): BreathSummary {
   const recommendedCount = segments.reduce((sum, seg) => sum + seg.recommendedBreaths, 0);
   let pulseCount = 0;

@@ -24,6 +24,14 @@ function formatTimestamp(epochMs: number, showDate: boolean): string {
   return `${date} · ${time}`;
 }
 
+function formatDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
 export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
   const totalSec = Math.max(1, hit.durationSec);
   const xAt = (tSec: number) => Math.max(0, Math.min(SVG_W, (tSec / totalSec) * SVG_W));
@@ -78,8 +86,10 @@ export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
     summaryParts.push(`HR ${startBpm} → ${peakBpm} → ${endBpm}${dropNote}`);
   }
   if (summaryParts.length === 0) {
-    summaryParts.push(`${Math.max(1, Math.round(hit.durationSec / 60))} min logged`);
+    summaryParts.push(`${formatDuration(hit.durationSec)} logged`);
   }
+
+  const partialSuffix = hit.completed === false ? ` · ${formatDuration(hit.durationSec)} · partial` : '';
 
   return (
     <article className="ct">
@@ -87,6 +97,7 @@ export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
         <span className="ct-title">{label ?? `#${hit.poseOrder}`}</span>
         <span className="ct-meta">
           {formatTimestamp(hit.completedAt, showDate)} · {hit.sets} {hit.sets === 1 ? 'set' : 'sets'}
+          {partialSuffix}
         </span>
       </div>
 
