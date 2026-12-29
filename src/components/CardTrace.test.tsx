@@ -43,8 +43,8 @@ describe('CardTrace', () => {
             contactQuality: 'good',
           },
           breathEvents: [
-            { tSec: 10, segmentIndex: 0, kind: 'cycle', phase: 'inhale', confidence: 'clear' },
-            { tSec: 16, segmentIndex: 0, kind: 'cycle', phase: 'exhale', confidence: 'clear' },
+            { tSec: 10, segmentIndex: 0, kind: 'cycle', phase: 'inhale', durationSec: 3.0, confidence: 'clear' },
+            { tSec: 16, segmentIndex: 0, kind: 'cycle', phase: 'exhale', durationSec: 3.2, confidence: 'clear' },
           ],
           breathSummary: {
             heardCount: 6,
@@ -64,6 +64,7 @@ describe('CardTrace', () => {
     expect(html).toContain('−27 rest');
     expect(html).toContain('<polyline');
     expect(html).toContain('ct-band-rest');
+    expect(html).toContain('ct-breath-band');
     expect(html).toContain('data-phase="inhale"');
     expect(html).toContain('data-phase="exhale"');
   });

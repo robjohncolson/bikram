@@ -52,3 +52,13 @@ export {
   readNormalizedEntropy,
   createPhysicalEntropySource,
 } from './entropy';
+
+export type {
+  MicSourceKind,
+  SensorsContextValue,
+} from './SensorsContext';
+
+export {
+  SensorsProvider,
+  useSensors,
+} from './SensorsContext';

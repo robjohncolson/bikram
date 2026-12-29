@@ -1,34 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CandleFlame } from '../components/CandleFlame';
+import { CardTrace } from '../components/CardTrace';
 import { createWakeLock, nadiSnapshotAt } from '../pacer';
 import type { NadiNostril, NadiPhase, WakeLock } from '../pacer';
-import {
-  createHeartRateClient,
-  createMicBreathProbe,
-  createPhysicalEntropySource,
-  isLikelyBluetoothMic,
-  isWebBluetoothSupported,
-  listAudioInputs,
-} from '../sensors';
-import type {
-  AudioInputDevice,
-  BreathLiveState,
-  EntropySourceKind,
-  HeartRateClient,
-  HrSensorStatus,
-  MicBreathProbe,
-} from '../sensors';
+import { summarizeBreaths, summarizeHeartRate, useSensors } from '../sensors';
+import type { EntropySourceKind } from '../sensors';
+import { localDateKey } from '../storage';
+import type { BreathEvent, CardHit, HeartRateSample } from '../storage';
 import './NadiShodhana.css';
 
 type NadiAudioMode = 'chimes' | 'swell' | 'silent';
 
 const STORAGE_KEY = 'bikram-nadi-v1';
+const IMMERSE_DELAY_MS = 3200;
 
 interface NadiPrefs {
   countSec: 4 | 6 | 8;
   holdSec: 0 | 2 | 4;
   audioMode: NadiAudioMode;
-  preferredMicId?: string;
 }
 
 const DEFAULT_PREFS: NadiPrefs = {
@@ -46,7 +35,6 @@ function restorePrefs(): NadiPrefs {
       countSec: p.countSec === 4 || p.countSec === 8 ? p.countSec : 6,
       holdSec: p.holdSec === 2 || p.holdSec === 4 ? p.holdSec : 0,
       audioMode: p.audioMode === 'swell' || p.audioMode === 'silent' ? p.audioMode : 'chimes',
-      preferredMicId: typeof p.preferredMicId === 'string' ? p.preferredMicId : undefined,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -61,31 +49,15 @@ const ENTROPY_LABEL: Record<EntropySourceKind, string> = {
 };
 
 export function NadiShodhana() {
+  const sensors = useSensors();
+  const { refreshMics, subscribeHrPackets, subscribeBreathFrames } = sensors;
   const [prefs, setPrefs] = useState<NadiPrefs>(restorePrefs);
   const [running, setRunning] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [immersed, setImmersed] = useState(false);
+  const [sessionTrace, setSessionTrace] = useState<CardHit | null>(null);
 
-  // Sensors
-  const [btSupported, setBtSupported] = useState(false);
-  const [hrStatus, setHrStatus] = useState<HrSensorStatus>('idle');
-  const [hrDeviceName, setHrDeviceName] = useState('');
-  const [hrError, setHrError] = useState('');
-  const [liveBpm, setLiveBpm] = useState<number | null>(null);
-
-  const [micActive, setMicActive] = useState(false);
-  const [micLabel, setMicLabel] = useState('');
-  const [micError, setMicError] = useState('');
-  const [availableMics, setAvailableMics] = useState<AudioInputDevice[]>([]);
-  const [breathLiveState, setBreathLiveState] = useState<BreathLiveState | null>(null);
-  const [breathDraft, setBreathDraft] = useState(0);
-  const [activeEntropy, setActiveEntropy] = useState<EntropySourceKind[]>(['crypto']);
-
-  const entropyRef = useRef(createPhysicalEntropySource());
-  const hrClientRef = useRef<HeartRateClient | null>(null);
-  const micProbeRef = useRef<MicBreathProbe | null>(null);
-  const micActiveRef = useRef(false);
-  micActiveRef.current = micActive;
   const lockRef = useRef<WakeLock | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const prefsRef = useRef<NadiPrefs>(prefs);
@@ -93,8 +65,17 @@ export function NadiShodhana() {
   const lastStepKeyRef = useRef<string>('');
   const startWallRef = useRef<number>(0);
   const baseElapsedRef = useRef<number>(0);
+  const elapsedRef = useRef<number>(0);
+  elapsedRef.current = elapsedSec;
   const runningRef = useRef(running);
   runningRef.current = running;
+  const sessionStartedAtRef = useRef<number>(0);
+  const sessionHrRef = useRef<HeartRateSample[]>([]);
+  const sessionBreathRef = useRef<BreathEvent[]>([]);
+  const micSourceRef = useRef(sensors.micSource);
+  micSourceRef.current = sensors.micSource;
+  const micActiveRef = useRef(sensors.micActive);
+  micActiveRef.current = sensors.micActive;
 
   useEffect(() => {
     try {
@@ -103,6 +84,10 @@ export function NadiShodhana() {
       // storage optional
     }
   }, [prefs]);
+
+  useEffect(() => {
+    if (settingsOpen) void refreshMics();
+  }, [settingsOpen, refreshMics]);
 
   const playTransitionCue = useCallback(
     (phase: NadiPhase, nostril: NadiNostril, durationSec: number) => {
@@ -168,61 +153,13 @@ export function NadiShodhana() {
     [],
   );
 
-  // Initialize entropy motion listener, Wake Lock, HR client, and breath mic
+  // Wake Lock & local audio cleanup (shared sensors stay alive across pages!)
   useEffect(() => {
-    const entropy = entropyRef.current;
-    const detachMotion = entropy.attachMotionListener();
-
     const lock = createWakeLock();
     lockRef.current = lock;
-
-    const supported = isWebBluetoothSupported();
-    setBtSupported(supported);
-    if (!supported) setHrStatus('unsupported');
-
-    const hrClient = createHeartRateClient({
-      onStatus: (status, detail) => {
-        setHrStatus(status);
-        if (status === 'error' && detail) setHrError(detail);
-        else if (status === 'connected' || status === 'idle') setHrError('');
-        if (status === 'idle' || status === 'disconnected') setLiveBpm(null);
-      },
-      onPacket: (pkt) => {
-        setLiveBpm(pkt.bpm);
-        entropy.pushTimingEntropy(pkt.receivedAt, pkt.bpm);
-      },
-    });
-    hrClientRef.current = hrClient;
-
-    const micProbe = createMicBreathProbe({
-      onFrame: (next) => {
-        setBreathLiveState(next.liveState);
-        entropy.pushAudioEntropy(next.levelDb, next.centroidHz);
-        const draft =
-          next.liveState === 'exhaling' || next.liveState === 'inhaling'
-            ? Math.min(1, next.snrDb / 18)
-            : 0;
-        setBreathDraft(draft);
-      },
-      onError: (msg) => {
-        setMicError(msg);
-        setMicActive(false);
-        setBreathLiveState(null);
-        setBreathDraft(0);
-      },
-    });
-    micProbeRef.current = micProbe;
-
-    const entropyPoll = setInterval(() => {
-      setActiveEntropy(entropy.getActiveSources());
-    }, 1500);
-
     return () => {
-      clearInterval(entropyPoll);
-      detachMotion();
       lock.dispose();
-      hrClient.disconnect();
-      micProbe.stop();
+      if (typeof document !== 'undefined') document.body.dataset.trataka = '';
       if (audioCtxRef.current) {
         void audioCtxRef.current.close().catch(() => {});
         audioCtxRef.current = null;
@@ -230,10 +167,78 @@ export function NadiShodhana() {
     };
   }, []);
 
+  // Subscribe to shared HR packets & breath frames for session trace
+  useEffect(() => {
+    const unsubHr = subscribeHrPackets((pkt) => {
+      if (!runningRef.current) return;
+      const tSec = Math.max(0, Math.round(elapsedRef.current * 10) / 10);
+      sessionHrRef.current.push({
+        tSec,
+        bpm: pkt.bpm,
+        ...(pkt.rrMs.length > 0 ? { rrMs: pkt.rrMs } : {}),
+      });
+    });
+
+    const unsubBreath = subscribeBreathFrames((frame) => {
+      if (!runningRef.current || !frame.triggered) return;
+      const ev = frame.triggered;
+      sessionBreathRef.current.push({
+        tSec: Math.max(0, Math.round(elapsedRef.current * 100) / 100),
+        segmentIndex: 0,
+        kind: ev.phase === 'pulse' ? 'pulse' : 'cycle',
+        phase: ev.phase,
+        durationSec: ev.durationSec,
+        centroidHz: ev.centroidHz,
+        confidence: ev.confidence,
+        snrDb: ev.snrDb,
+      });
+    });
+
+    return () => {
+      unsubHr();
+      unsubBreath();
+    };
+  }, [subscribeHrPackets, subscribeBreathFrames]);
+
   useEffect(() => {
     if (running) lockRef.current?.acquire();
     else lockRef.current?.release();
   }, [running]);
+
+  // Trataka fade-chrome mode: dim UI chrome after stillness while running
+  useEffect(() => {
+    if (!running || settingsOpen) {
+      setImmersed(false);
+      if (typeof document !== 'undefined') document.body.dataset.trataka = '';
+      return;
+    }
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const arm = () => {
+      setImmersed(false);
+      if (typeof document !== 'undefined') document.body.dataset.trataka = '';
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        setImmersed(true);
+        if (typeof document !== 'undefined') document.body.dataset.trataka = 'true';
+      }, IMMERSE_DELAY_MS);
+    };
+
+    arm();
+    window.addEventListener('pointermove', arm, { passive: true });
+    window.addEventListener('pointerdown', arm, { passive: true });
+    window.addEventListener('keydown', arm);
+    window.addEventListener('touchstart', arm, { passive: true });
+
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      window.removeEventListener('pointermove', arm);
+      window.removeEventListener('pointerdown', arm);
+      window.removeEventListener('keydown', arm);
+      window.removeEventListener('touchstart', arm);
+      if (typeof document !== 'undefined') document.body.dataset.trataka = '';
+    };
+  }, [running, settingsOpen]);
 
   // Continuous pacing timer
   useEffect(() => {
@@ -243,6 +248,7 @@ export function NadiShodhana() {
     const tick = () => {
       const next = baseElapsedRef.current + (performance.now() / 1000 - startWallRef.current);
       setElapsedSec(next);
+      elapsedRef.current = next;
       const snap = nadiSnapshotAt(next, {
         countSec: prefsRef.current.countSec,
         holdSec: prefsRef.current.holdSec,
@@ -258,21 +264,79 @@ export function NadiShodhana() {
     return () => cancelAnimationFrame(raf);
   }, [running, playTransitionCue]);
 
+  const buildSessionTrace = useCallback((durationSec: number) => {
+    const hrSamples = sessionHrRef.current;
+    const breathEvents = sessionBreathRef.current;
+    const hasTelemetry = hrSamples.length > 0 || breathEvents.length > 0;
+    if (durationSec < 10 && !hasTelemetry) return null;
+
+    const cycleLen = prefsRef.current.countSec * 4 + prefsRef.current.holdSec * 2;
+    const segments = [
+      {
+        index: 0,
+        label: 'Nadi Shodhana',
+        kind: 'set',
+        startSec: 0,
+        endSec: Math.max(1, Math.round(durationSec)),
+        recommendedBreaths: Math.max(1, Math.round((durationSec / cycleLen) * 2)),
+        breathSec: prefsRef.current.countSec * 2 + prefsRef.current.holdSec,
+        isPulse: false,
+      },
+    ];
+    const completedAt = Date.now();
+    const hrSummary = hrSamples.length > 0 ? summarizeHeartRate(hrSamples, segments) : undefined;
+    const breathSummary =
+      micActiveRef.current || breathEvents.length > 0
+        ? summarizeBreaths(breathEvents, segments, {
+            micSource: micSourceRef.current,
+            cueGated: false,
+          })
+        : undefined;
+
+    const trace: CardHit = {
+      id: 'nadi-session',
+      runId: 'nadi',
+      dateKey: localDateKey(completedAt),
+      startedAt: sessionStartedAtRef.current || completedAt - durationSec * 1000,
+      completedAt,
+      durationSec: Math.max(1, Math.round(durationSec)),
+      poseId: 'nadi-shodhana',
+      poseOrder: 0,
+      sets: 1,
+      pace: 6,
+      mode: 'card',
+      segments,
+      ...(hrSamples.length > 0 ? { hrSamples: [...hrSamples], hrSummary } : {}),
+      ...(breathSummary ? { breathEvents: [...breathEvents], breathSummary } : {}),
+    };
+    return trace;
+  }, []);
+
   const toggleRun = useCallback(() => {
     if (runningRef.current) {
       baseElapsedRef.current += performance.now() / 1000 - startWallRef.current;
       setElapsedSec(baseElapsedRef.current);
+      setSessionTrace(buildSessionTrace(baseElapsedRef.current));
       setRunning(false);
     } else {
+      if (baseElapsedRef.current === 0) {
+        sessionStartedAtRef.current = Date.now();
+        sessionHrRef.current = [];
+        sessionBreathRef.current = [];
+      }
+      setSessionTrace(null);
       setSettingsOpen(false);
       setRunning(true);
     }
-  }, []);
+  }, [buildSessionTrace]);
 
   const resetSession = useCallback(() => {
     setRunning(false);
     baseElapsedRef.current = 0;
     lastStepKeyRef.current = '';
+    sessionHrRef.current = [];
+    sessionBreathRef.current = [];
+    setSessionTrace(null);
     setElapsedSec(0);
   }, []);
 
@@ -298,87 +362,6 @@ export function NadiShodhana() {
     return () => window.removeEventListener('keydown', onKey);
   }, [toggleRun]);
 
-  const refreshMics = useCallback(async () => {
-    try {
-      const inputs = await listAudioInputs();
-      setAvailableMics(inputs);
-      return inputs;
-    } catch {
-      return [] as AudioInputDevice[];
-    }
-  }, []);
-
-  useEffect(() => {
-    if (settingsOpen) void refreshMics();
-  }, [settingsOpen, refreshMics]);
-
-  const startMicWithDevice = useCallback(
-    async (deviceId?: string) => {
-      const probe = micProbeRef.current;
-      if (!probe) return;
-      setMicError('');
-      try {
-        const inputs = await refreshMics();
-        const preferred = deviceId ?? prefsRef.current.preferredMicId;
-        const candidate =
-          (preferred ? inputs.find((d) => d.deviceId === preferred) : undefined) ??
-          inputs.find((d) => isLikelyBluetoothMic(d.label) && d.deviceId !== 'communications') ??
-          inputs.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default');
-        const info = await probe.start({ deviceId: candidate?.deviceId, mode: 'standard' });
-        const unlocked = await refreshMics();
-        const matched = unlocked.find(
-          (d) => d.label === info.label && d.deviceId !== 'default' && d.deviceId !== 'communications',
-        );
-        if (deviceId || (!prefsRef.current.preferredMicId && matched?.deviceId)) {
-          setPrefs((p) => ({ ...p, preferredMicId: deviceId ?? matched?.deviceId }));
-        }
-        setMicLabel(info.label);
-        setMicActive(true);
-      } catch {
-        setMicActive(false);
-        setBreathLiveState(null);
-        setBreathDraft(0);
-      }
-    },
-    [refreshMics],
-  );
-
-  const toggleBreathMic = useCallback(async () => {
-    if (micActiveRef.current) {
-      micProbeRef.current?.stop();
-      setMicActive(false);
-      setMicLabel('');
-      setBreathLiveState(null);
-      setBreathDraft(0);
-      return;
-    }
-    await startMicWithDevice();
-  }, [startMicWithDevice]);
-
-  const handleSelectMic = useCallback(
-    async (deviceId: string) => {
-      setPrefs((p) => ({ ...p, preferredMicId: deviceId || undefined }));
-      if (micActiveRef.current) await startMicWithDevice(deviceId || undefined);
-    },
-    [startMicWithDevice],
-  );
-
-  const connectHr = useCallback(async () => {
-    setHrError('');
-    try {
-      const info = await hrClientRef.current?.connect();
-      if (info) setHrDeviceName(info.deviceName);
-    } catch {
-      // handled by onStatus
-    }
-  }, []);
-
-  const disconnectHr = useCallback(() => {
-    hrClientRef.current?.disconnect();
-    setHrDeviceName('');
-    setLiveBpm(null);
-  }, []);
-
   const snap = useMemo(
     () => nadiSnapshotAt(elapsedSec, { countSec: prefs.countSec, holdSec: prefs.holdSec }),
     [elapsedSec, prefs.countSec, prefs.holdSec],
@@ -386,19 +369,29 @@ export function NadiShodhana() {
 
   const breathSync: 'neutral' | 'aligned' | 'counter' =
     running &&
-    (breathLiveState === 'inhaling' || breathLiveState === 'exhaling') &&
+    (sensors.breathLiveState === 'inhaling' || sensors.breathLiveState === 'exhaling') &&
     (snap.phase === 'inhale' || snap.phase === 'exhale')
-      ? (breathLiveState === 'inhaling' && snap.phase === 'inhale') ||
-        (breathLiveState === 'exhaling' && snap.phase === 'exhale')
+      ? (sensors.breathLiveState === 'inhaling' && snap.phase === 'inhale') ||
+        (sensors.breathLiveState === 'exhaling' && snap.phase === 'exhale')
         ? 'aligned'
         : 'counter'
       : 'neutral';
 
   const hrPeriodSec =
-    liveBpm !== null && liveBpm >= 35 && liveBpm <= 220 ? 60 / liveBpm : null;
+    sensors.liveBpm !== null && sensors.liveBpm >= 35 && sensors.liveBpm <= 220
+      ? 60 / sensors.liveBpm
+      : null;
+
+  const canReconnectHr =
+    sensors.hadHrConnection &&
+    (sensors.hrStatus === 'disconnected' || sensors.hrStatus === 'error');
 
   return (
-    <div className="ns-page" data-sync={breathSync}>
+    <div
+      className="ns-page"
+      data-sync={breathSync}
+      data-immersed={immersed ? 'true' : undefined}
+    >
       <div className="ns-sync-wash" data-sync={breathSync} aria-hidden="true" />
 
       <div className="ns-shell">
@@ -409,8 +402,17 @@ export function NadiShodhana() {
           </div>
           <div className="ns-top-right">
             {running && <span className="ns-round">Round {snap.round}</span>}
-            {hrStatus === 'connected' && liveBpm !== null && (
-              <span className="ns-bpm-pill">{liveBpm} bpm</span>
+            {sensors.hrStatus === 'connected' && sensors.liveBpm !== null && (
+              <span className="ns-bpm-pill">{sensors.liveBpm} bpm</span>
+            )}
+            {canReconnectHr && (
+              <button
+                type="button"
+                className="ns-reconnect-btn"
+                onClick={() => void sensors.connectHr()}
+              >
+                Reconnect HR
+              </button>
             )}
             <button
               type="button"
@@ -491,42 +493,46 @@ export function NadiShodhana() {
             </div>
 
             <div className="ns-field ns-field-divider">
-              <span className="ns-field-label">Sensors &amp; flame entropy</span>
+              <span className="ns-field-label">Sensors &amp; flame entropy (shared)</span>
               <div className="ns-pills">
                 <button
                   type="button"
-                  disabled={!btSupported || hrStatus === 'connecting'}
-                  aria-pressed={hrStatus === 'connected'}
-                  onClick={() => (hrStatus === 'connected' ? disconnectHr() : void connectHr())}
+                  disabled={!sensors.btSupported || sensors.hrStatus === 'connecting'}
+                  aria-pressed={sensors.hrStatus === 'connected'}
+                  onClick={() =>
+                    sensors.hrStatus === 'connected'
+                      ? sensors.disconnectHr()
+                      : void sensors.connectHr()
+                  }
                 >
-                  {hrStatus === 'connected'
-                    ? `HR · ${liveBpm ?? '—'} bpm`
-                    : hrStatus === 'connecting'
+                  {sensors.hrStatus === 'connected'
+                    ? `HR · ${sensors.liveBpm ?? '—'} bpm`
+                    : sensors.hrStatus === 'connecting'
                       ? 'Connecting…'
                       : 'Connect HR'}
                 </button>
                 <button
                   type="button"
-                  aria-pressed={micActive}
-                  onClick={() => void toggleBreathMic()}
+                  aria-pressed={sensors.micActive}
+                  onClick={() => void sensors.toggleMic('standard')}
                 >
-                  {micActive ? 'Breath mic On' : 'Breath mic Off'}
+                  {sensors.micActive ? 'Breath mic On' : 'Breath mic Off'}
                 </button>
-                {micActive && (
-                  <button type="button" onClick={() => micProbeRef.current?.flipPolarity()}>
+                {sensors.micActive && (
+                  <button type="button" onClick={sensors.flipBreathPolarity}>
                     Swap In/Out
                   </button>
                 )}
               </div>
-              {availableMics.length > 0 && (
+              {sensors.availableMics.length > 0 && (
                 <select
                   className="ns-select"
                   aria-label="Breath microphone"
-                  value={prefs.preferredMicId ?? ''}
-                  onChange={(e) => void handleSelectMic(e.target.value)}
+                  value={sensors.preferredMicId}
+                  onChange={(e) => void sensors.selectMic(e.target.value)}
                 >
                   <option value="">Auto (prefer Powerbeats)</option>
-                  {availableMics
+                  {sensors.availableMics
                     .filter((d) => d.deviceId !== 'communications')
                     .map((d) => (
                       <option key={d.deviceId || d.label} value={d.deviceId}>
@@ -535,14 +541,14 @@ export function NadiShodhana() {
                     ))}
                 </select>
               )}
-              {hrStatus === 'connected' && hrDeviceName && (
-                <p className="ns-note">{hrDeviceName} connected · tap HR button to disconnect.</p>
+              {sensors.hrStatus === 'connected' && sensors.hrDeviceName && (
+                <p className="ns-note">{sensors.hrDeviceName} connected · tap HR button to disconnect.</p>
               )}
-              {hrError && <p className="ns-note">{hrError}</p>}
-              {micActive && micLabel && <p className="ns-note">Mic: {micLabel}</p>}
-              {micError && <p className="ns-note">{micError}</p>}
+              {sensors.hrError && <p className="ns-note">{sensors.hrError}</p>}
+              {sensors.micActive && sensors.micLabel && <p className="ns-note">Mic: {sensors.micLabel}</p>}
+              {sensors.micError && <p className="ns-note">{sensors.micError}</p>}
               <p className="ns-note">
-                Entropy sources: {activeEntropy.map((s) => ENTROPY_LABEL[s]).join(' · ')}
+                Entropy sources: {sensors.activeEntropySources.map((s) => ENTROPY_LABEL[s]).join(' · ')}
               </p>
             </div>
           </section>
@@ -558,13 +564,13 @@ export function NadiShodhana() {
               />
             )}
             <CandleFlame
-              entropy={entropyRef.current}
+              entropy={sensors.entropy}
               plannedPhase={running ? snap.phase : 'rest'}
               activeNostril={running ? snap.nostril : 'both'}
               phaseProgress={running ? snap.phaseProgress : 0}
               breathSync={breathSync}
-              liveBpm={liveBpm}
-              breathDraft={breathDraft}
+              liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
+              breathDraft={sensors.breathDraft}
               paused={!running && elapsedSec > 0}
               size={340}
             />
@@ -590,6 +596,12 @@ export function NadiShodhana() {
               </p>
             )}
           </div>
+
+          {!running && sessionTrace && (
+            <div className="ns-trace-wrap">
+              <CardTrace hit={sessionTrace} label={`Nadi Shodhana · Round ${snap.round}`} />
+            </div>
+          )}
         </main>
 
         <footer className="ns-controls">

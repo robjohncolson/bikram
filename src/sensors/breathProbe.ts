@@ -85,7 +85,7 @@ const MIN_PHASE_DURATION_SEC = 0.35;
 const MAX_PAIR_GAP_SEC = 6.0;
 const PULSE_REFRACTORY_SEC = 0.42;
 const DEFAULT_CENTROID_SPLIT_HZ = 1350;
-const CONTRAST_OVERRIDE_DB = 2.5;
+const CONTRAST_OVERRIDE_SCORE = 2.2;
 
 function confidenceFor(snrDb: number, floorDb: number): BreathProbeConfidence {
   if (floorDb >= -28) return 'noisy';
@@ -140,6 +140,8 @@ export function createBreathDetector(
   let lastCompletedEndSec: number | null = null;
   let lastCentroidHz: number | undefined;
   let lastHighLowDb: number | undefined;
+  let lastSnrDb: number | undefined;
+  let firstEventIdx: number | null = null;
   let phaseLockCount = 0;
   let userFlipped = false;
   let openInhale = false;
@@ -206,17 +208,36 @@ export function createBreathDetector(
     if (lastPhase === null || afterLongGap) {
       phase = classifyByBrightness(meanCentroidHz, meanHighLowDb);
       phaseLockCount = 1;
+      firstEventIdx = events.length;
       userFlipped = false;
       openInhale = false;
     } else if (phaseLockCount === 1 && !userFlipped) {
-      let delta: number | null = null;
+      let brightDelta = 0;
       if (meanHighLowDb !== undefined && lastHighLowDb !== undefined) {
-        delta = meanHighLowDb - lastHighLowDb;
+        brightDelta = meanHighLowDb - lastHighLowDb;
       } else if (meanCentroidHz !== undefined && lastCentroidHz !== undefined) {
-        delta = (meanCentroidHz - lastCentroidHz) / 300;
+        brightDelta = (meanCentroidHz - lastCentroidHz) / 300;
       }
-      if (delta !== null && Math.abs(delta) >= CONTRAST_OVERRIDE_DB) {
-        phase = delta > 0 ? 'inhale' : 'exhale';
+      const loudDelta = lastSnrDb !== undefined ? acc.peakSnrDb - lastSnrDb : 0;
+      // Positive score => brighter & quieter (inhale); negative => warmer & louder (exhale)
+      const score = brightDelta - 0.35 * loudDelta;
+
+      if (Math.abs(score) >= CONTRAST_OVERRIDE_SCORE) {
+        phase = score > 0 ? 'inhale' : 'exhale';
+        // Retroactively flip Event #1 if contrast proves the opening tag was inverted
+        if (phase === lastPhase && firstEventIdx !== null && events[firstEventIdx]) {
+          const flippedFirst: 'inhale' | 'exhale' = phase === 'inhale' ? 'exhale' : 'inhale';
+          events[firstEventIdx] = { ...events[firstEventIdx], phase: flippedFirst };
+          if (flippedFirst === 'inhale') {
+            inhaleCount += 1;
+            exhaleCount = Math.max(0, exhaleCount - 1);
+            openInhale = true;
+          } else {
+            exhaleCount += 1;
+            inhaleCount = Math.max(0, inhaleCount - 1);
+            openInhale = false;
+          }
+        }
       } else {
         phase = lastPhase === 'inhale' ? 'exhale' : 'inhale';
       }
@@ -230,6 +251,7 @@ export function createBreathDetector(
     lastCompletedEndSec = acc.lastAboveExitSec;
     lastCentroidHz = meanCentroidHz;
     lastHighLowDb = meanHighLowDb;
+    lastSnrDb = acc.peakSnrDb;
 
     if (phase === 'inhale') {
       inhaleCount += 1;
@@ -394,6 +416,8 @@ export function createBreathDetector(
       lastCompletedEndSec = null;
       lastCentroidHz = undefined;
       lastHighLowDb = undefined;
+      lastSnrDb = undefined;
+      firstEventIdx = null;
       phaseLockCount = 0;
       userFlipped = false;
       openInhale = false;

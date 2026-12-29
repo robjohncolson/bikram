@@ -136,19 +136,41 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     expect(exEv.confidence).toBe('clear');
   });
 
-  it('self-corrects polarity via spectral contrast on the second phase', () => {
+  it('retroactively flips Event #1 when spectral + loudness contrast corrects polarity', () => {
     const d = createBreathDetector({ mode: 'standard', calibrationSec: 2 });
     calibrate(d);
 
-    // Ambiguous/slightly bright first phase wrongly tagged inhale (highLow +0.5)
-    d.push(3.0, -60, { centroidHz: 1380, highLowRatioDb: 0.5 });
-    d.push(4.5, -60, { centroidHz: 1380, highLowRatioDb: 0.5 });
-    expect(d.push(4.9, -80).triggered?.phase).toBe('inhale');
+    // Real diagnostic log Event #1: louder, slightly warm/ambiguous (30.5 dB, 1292 Hz, +1.1)
+    d.push(3.0, -49.5, { centroidHz: 1292, highLowRatioDb: 1.1 });
+    d.push(5.5, -49.5, { centroidHz: 1292, highLowRatioDb: 1.1 });
+    expect(d.push(5.9, -80).triggered?.phase).toBe('inhale');
 
-    // Much brighter second phase (+5.5 dB contrast >= 2.5 dB) corrects to inhale
-    d.push(5.5, -60, { centroidHz: 2100, highLowRatioDb: 6 });
-    d.push(7.0, -60, { centroidHz: 2100, highLowRatioDb: 6 });
-    expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+    // Real diagnostic log Event #2: quieter & brighter (22 dB, 1698 Hz, +4.9)
+    d.push(7.5, -58, { centroidHz: 1698, highLowRatioDb: 4.9 });
+    d.push(9.6, -58, { centroidHz: 1698, highLowRatioDb: 4.9 });
+    const ev2 = d.push(10.0, -80);
+    expect(ev2.triggered?.phase).toBe('inhale');
+    expect(ev2.inhaleCount).toBe(1);
+    expect(ev2.exhaleCount).toBe(1);
+    expect(d.getEvents()[0].phase).toBe('exhale');
+  });
+
+  it('uses loudness contrast when pitch is nearly identical (nasal-only breathing)', () => {
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 2 });
+    calibrate(d);
+
+    // Loud nasal exhale (-2.0 dB Hi/Lo, 28.2 dB SNR)
+    d.push(3.0, -51.8, { centroidHz: 1070, highLowRatioDb: -2.0 });
+    d.push(5.5, -51.8, { centroidHz: 1070, highLowRatioDb: -2.0 });
+    expect(d.push(5.9, -80).triggered?.phase).toBe('exhale');
+
+    // Quieter nasal inhale with similar pitch (-2.4 dB Hi/Lo, 17.6 dB SNR)
+    d.push(7.0, -62.4, { centroidHz: 1086, highLowRatioDb: -2.4 });
+    d.push(9.5, -62.4, { centroidHz: 1086, highLowRatioDb: -2.4 });
+    const ev2 = d.push(9.9, -80);
+    expect(ev2.triggered?.phase).toBe('inhale');
+    expect(ev2.inhaleCount).toBe(1);
+    expect(ev2.exhaleCount).toBe(1);
   });
 
   it('supports manual flipPolarity for swapping alternation', () => {

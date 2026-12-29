@@ -83,3 +83,13 @@
     font-size: 13.5px;
   }
 }
+
+body[data-trataka='true'] .app-nav {
+  opacity: 0.12;
+  transition: opacity 0.8s ease;
+}
+
+body[data-trataka='true'] .app-nav:hover,
+body[data-trataka='true'] .app-nav:focus-within {
+  opacity: 1;
+}

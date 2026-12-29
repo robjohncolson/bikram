@@ -128,6 +128,29 @@ export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
               );
             })}
 
+          {breathEvents
+            .filter(
+              (ev) =>
+                (ev.phase === 'inhale' || ev.phase === 'exhale') &&
+                ev.durationSec !== undefined &&
+                ev.durationSec > 0,
+            )
+            .map((ev, i) => {
+              const x1 = xAt(ev.tSec);
+              const x2 = xAt(ev.tSec + (ev.durationSec ?? 0));
+              return (
+                <rect
+                  key={`bb-${i}`}
+                  className="ct-breath-band"
+                  data-phase={ev.phase}
+                  x={x1}
+                  y={2}
+                  width={Math.max(2, x2 - x1)}
+                  height={HR_BOTTOM - 2}
+                />
+              );
+            })}
+
           {gridTicks.map((x, i) => (
             <line
               key={`g-${i}`}

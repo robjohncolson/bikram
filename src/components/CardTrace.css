@@ -73,3 +73,11 @@
 .ct-hr-dot {
   fill: var(--ember);
 }
+
+.ct-breath-band[data-phase='inhale'] {
+  fill: color-mix(in srgb, var(--stretches) 15%, transparent);
+}
+
+.ct-breath-band[data-phase='exhale'] {
+  fill: color-mix(in srgb, var(--ember) 12%, transparent);
+}

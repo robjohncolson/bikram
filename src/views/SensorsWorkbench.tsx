@@ -1,23 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { clipFor, playClip, silenceVoice, speak } from '../pacer';
-import {
-  createHeartRateClient,
-  createMicBreathProbe,
-  isLikelyBluetoothMic,
-  isWebBluetoothSupported,
-  listAudioInputs,
-  summarizeRrIntervals,
-} from '../sensors';
+import { isLikelyBluetoothMic, summarizeRrIntervals, useSensors } from '../sensors';
 import type {
-  ActiveTrackInfo,
-  AudioInputDevice,
   BreathDetectorFrame,
   BreathProbeEvent,
   BreathProbeMode,
-  HeartRateClient,
   HrSensorStatus,
-  MicBreathProbe,
   ParsedHeartRatePacket,
 } from '../sensors';
 import './SensorsWorkbench.css';
@@ -78,112 +67,75 @@ function statusLabel(status: HrSensorStatus): string {
 }
 
 export function SensorsWorkbench() {
-  // ————————————————————————————————————————————— Heart Rate (BLE)
-  const [btSupported, setBtSupported] = useState<boolean>(false);
-  const [hrStatus, setHrStatus] = useState<HrSensorStatus>('idle');
-  const [hrDetail, setHrDetail] = useState<string>('');
-  const [hrDeviceName, setHrDeviceName] = useState<string>('');
+  const sensors = useSensors();
+  const {
+    refreshMics,
+    subscribeHrPackets,
+    subscribeBreathFrames,
+    connectHr: sensorsConnectHr,
+    startMic: sensorsStartMic,
+    setMicMode: sensorsSetMicMode,
+    recalibrateMic: sensorsRecalibrateMic,
+  } = sensors;
+
   const [packets, setPackets] = useState<ParsedHeartRatePacket[]>([]);
   const [rrWindow, setRrWindow] = useState<number[]>([]);
   const [rrSeen, setRrSeen] = useState<boolean>(false);
-  const hrClientRef = useRef<HeartRateClient | null>(null);
 
-  // ————————————————————————————————————————————— Audio A2DP Test
   const [audioMsg, setAudioMsg] = useState<string>('');
   const toneCtxRef = useRef<AudioContext | null>(null);
 
-  // ————————————————————————————————————————————— Acoustic Breath Probe
-  const [mics, setMics] = useState<AudioInputDevice[]>([]);
-  const [selectedMicId, setSelectedMicId] = useState<string>('');
+  const [selectedMicId, setSelectedMicId] = useState<string>(sensors.preferredMicId);
   const [probeMode, setProbeMode] = useState<BreathProbeMode>('standard');
-  const [micActive, setMicActive] = useState<boolean>(false);
-  const [micError, setMicError] = useState<string>('');
-  const [trackInfo, setTrackInfo] = useState<ActiveTrackInfo | null>(null);
   const [frame, setFrame] = useState<BreathDetectorFrame | null>(null);
   const [breathEvents, setBreathEvents] = useState<BreathProbeEvent[]>([]);
-  const probeRef = useRef<MicBreathProbe | null>(null);
 
   const [exportMsg, setExportMsg] = useState<string>('');
 
-  const refreshMics = useCallback(async () => {
-    try {
-      const inputs = await listAudioInputs();
-      setMics(inputs);
-      setSelectedMicId((prev) => {
-        if (prev && inputs.some((d) => d.deviceId === prev)) return prev;
-        const builtIn = inputs.find((d) => !d.likelyBluetooth);
-        return builtIn?.deviceId ?? inputs[0]?.deviceId ?? '';
-      });
-    } catch {
-      // enumerateDevices may reject when blocked
-    }
-  }, []);
-
   useEffect(() => {
-    const supported = isWebBluetoothSupported();
-    setBtSupported(supported);
-    if (!supported) setHrStatus('unsupported');
-
-    const hrClient = createHeartRateClient({
-      onStatus: (status, detail) => {
-        setHrStatus(status);
-        setHrDetail(detail ?? '');
-      },
-      onPacket: (packet) => {
-        setPackets((prev) => [packet, ...prev].slice(0, MAX_PACKET_LOG));
-        if (packet.rrMs.length > 0) {
-          setRrSeen(true);
-          setRrWindow((prev) => [...prev, ...packet.rrMs].slice(-MAX_RR_WINDOW));
-        }
-      },
-    });
-    hrClientRef.current = hrClient;
-
-    const probe = createMicBreathProbe({
-      onFrame: (next) => {
-        setFrame(next);
-        if (next.triggered) {
-          const ev = next.triggered;
-          setBreathEvents((prev) => [ev, ...prev].slice(0, MAX_BREATH_EVENTS));
-        }
-      },
-      onError: (msg) => {
-        setMicError(msg);
-        setMicActive(false);
-      },
-    });
-    probeRef.current = probe;
-
     void refreshMics();
+    const unsubHr = subscribeHrPackets((packet) => {
+      setPackets((prev) => [packet, ...prev].slice(0, MAX_PACKET_LOG));
+      if (packet.rrMs.length > 0) {
+        setRrSeen(true);
+        setRrWindow((prev) => [...prev, ...packet.rrMs].slice(-MAX_RR_WINDOW));
+      }
+    });
+    const unsubBreath = subscribeBreathFrames((next) => {
+      setFrame(next);
+      if (next.triggered) {
+        const ev = next.triggered;
+        setBreathEvents((prev) => [ev, ...prev].slice(0, MAX_BREATH_EVENTS));
+      }
+    });
 
     return () => {
-      hrClient.disconnect();
-      probe.stop();
+      unsubHr();
+      unsubBreath();
       silenceVoice();
       if (toneCtxRef.current) {
         void toneCtxRef.current.close().catch(() => {});
         toneCtxRef.current = null;
       }
     };
-  }, [refreshMics]);
+  }, [refreshMics, subscribeHrPackets, subscribeBreathFrames]);
 
-  const connectHr = useCallback(async (acceptAllDevices: boolean) => {
-    setPackets([]);
-    setRrWindow([]);
-    setRrSeen(false);
-    setHrDetail('');
-    try {
-      const info = await hrClientRef.current?.connect({ acceptAllDevices });
-      if (info) setHrDeviceName(info.deviceName);
-    } catch {
-      // status & error message already reported via onStatus
+  useEffect(() => {
+    if (!selectedMicId && sensors.availableMics.length > 0) {
+      const builtIn = sensors.availableMics.find((d) => !d.likelyBluetooth);
+      setSelectedMicId(sensors.preferredMicId || builtIn?.deviceId || sensors.availableMics[0].deviceId);
     }
-  }, []);
+  }, [selectedMicId, sensors.availableMics, sensors.preferredMicId]);
 
-  const disconnectHr = useCallback(() => {
-    hrClientRef.current?.disconnect();
-    setHrDeviceName('');
-  }, []);
+  const connectHr = useCallback(
+    async (acceptAllDevices: boolean) => {
+      setPackets([]);
+      setRrWindow([]);
+      setRrSeen(false);
+      await sensorsConnectHr({ acceptAllDevices });
+    },
+    [sensorsConnectHr],
+  );
 
   const latestPacket = packets[0] ?? null;
   const rrStats = useMemo(() => summarizeRrIntervals(rrWindow), [rrWindow]);
@@ -254,73 +206,56 @@ export function SensorsWorkbench() {
     }
   }, []);
 
-  const startMic = useCallback(async (deviceIdOverride?: string) => {
-    setMicError('');
-    setBreathEvents([]);
-    setFrame(null);
-    const chosenId = deviceIdOverride ?? (selectedMicId || undefined);
-    try {
-      const info = await probeRef.current?.start({
-        deviceId: chosenId,
+  const startMic = useCallback(
+    async (deviceIdOverride?: string) => {
+      setBreathEvents([]);
+      setFrame(null);
+      await sensorsStartMic({
+        deviceId: deviceIdOverride ?? (selectedMicId || undefined),
         mode: probeMode,
       });
-      if (info) {
-        setTrackInfo(info);
-        setMicActive(true);
-        // After permission grant, labels become populated on most browsers
-        void refreshMics();
-      }
-    } catch {
-      setMicActive(false);
-    }
-  }, [selectedMicId, probeMode, refreshMics]);
+    },
+    [selectedMicId, probeMode, sensorsStartMic],
+  );
 
   const builtInMicFallback = useMemo(
-    () => mics.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default'),
-    [mics],
+    () => sensors.availableMics.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default'),
+    [sensors.availableMics],
   );
-  const usingBluetoothMic = Boolean(trackInfo && isLikelyBluetoothMic(trackInfo.label));
+  const usingBluetoothMic = Boolean(sensors.activeTrack && isLikelyBluetoothMic(sensors.activeTrack.label));
 
-  const stopMic = useCallback(() => {
-    probeRef.current?.stop();
-    setMicActive(false);
-    setTrackInfo(null);
-    setFrame(null);
-  }, []);
-
-  const changeMode = useCallback((mode: BreathProbeMode) => {
-    setProbeMode(mode);
-    probeRef.current?.setMode(mode);
-  }, []);
+  const changeMode = useCallback(
+    (mode: BreathProbeMode) => {
+      setProbeMode(mode);
+      sensorsSetMicMode(mode);
+    },
+    [sensorsSetMicMode],
+  );
 
   const recalibrateMic = useCallback(() => {
     setBreathEvents([]);
-    probeRef.current?.recalibrate();
-  }, []);
-
-  const swapPolarity = useCallback(() => {
-    probeRef.current?.flipPolarity();
-  }, []);
+    sensorsRecalibrateMic();
+  }, [sensorsRecalibrateMic]);
 
   const downloadDiagnosticJson = useCallback(() => {
     const payload = {
       exportedAt: new Date().toISOString(),
       environment: {
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'node',
-        webBluetoothSupported: btSupported,
+        webBluetoothSupported: sensors.btSupported,
       },
       heartRate: {
-        status: hrStatus,
-        deviceName: hrDeviceName || null,
+        status: sensors.hrStatus,
+        deviceName: sensors.hrDeviceName || null,
         rrIntervalsDetected: rrSeen,
         rrStats,
         packetRateHz,
         recentPackets: packets,
       },
       microphone: {
-        enumeratedInputs: mics,
+        enumeratedInputs: sensors.availableMics,
         selectedDeviceId: selectedMicId || null,
-        activeTrack: trackInfo,
+        activeTrack: sensors.activeTrack,
         mode: probeMode,
         lastFrame: frame,
         recentEvents: breathEvents,
@@ -335,16 +270,16 @@ export function SensorsWorkbench() {
     URL.revokeObjectURL(url);
     setExportMsg('Downloaded diagnostic JSON.');
   }, [
-    btSupported,
-    hrStatus,
-    hrDeviceName,
+    sensors.btSupported,
+    sensors.hrStatus,
+    sensors.hrDeviceName,
+    sensors.availableMics,
+    sensors.activeTrack,
     rrSeen,
     rrStats,
     packetRateHz,
     packets,
-    mics,
     selectedMicId,
-    trackInfo,
     probeMode,
     frame,
     breathEvents,
@@ -361,7 +296,7 @@ export function SensorsWorkbench() {
             <p className="eyebrow">Hardware Diagnostic</p>
             <h1 className="sw-title">Sensors Workbench</h1>
             <p className="sw-sub">
-              Verify Powerbeats Pro 2 Web Bluetooth heart rate, RR-interval availability, simultaneous A2DP audio, and built-in mic breath detection.
+              Connections made here stay live when you navigate back to Practice or Nadi Shodhana.
             </p>
           </div>
           <Link to="/" className="sw-back-link">
@@ -372,9 +307,9 @@ export function SensorsWorkbench() {
         <section className="card sw-card" aria-labelledby="sw-hr-title">
           <div className="sw-card-head">
             <h2 id="sw-hr-title">1. Heart Rate Monitor (BLE 0x180D / 0x2A37)</h2>
-            <span className="pill sw-status-pill" data-status={hrStatus}>
+            <span className="pill sw-status-pill" data-status={sensors.hrStatus}>
               <span className="dot" aria-hidden="true" />
-              {statusLabel(hrStatus)}
+              {statusLabel(sensors.hrStatus)}
             </span>
           </div>
 
@@ -382,7 +317,7 @@ export function SensorsWorkbench() {
             Being paired for Windows audio alone does not advertise BLE <code>0x180D</code>. Enable Heart Rate Sensor in the Beats app once, put <strong>both earbuds in your ears</strong>, and <strong>double-press and hold the &ldquo;b&rdquo; button</strong> until you hear the tone so they broadcast as <code>Powerbeats HR</code>. (If Windows still hides them, try Android Chrome.)
           </p>
 
-          {!btSupported && (
+          {!sensors.btSupported && (
             <p className="sw-note">
               Web Bluetooth is unavailable in this browser. Open this page in Chrome or Edge on Windows/Android over <code>localhost</code> or HTTPS.
             </p>
@@ -392,7 +327,7 @@ export function SensorsWorkbench() {
             <button
               type="button"
               className="sw-btn-primary"
-              disabled={!btSupported || hrStatus === 'connecting'}
+              disabled={!sensors.btSupported || sensors.hrStatus === 'connecting'}
               onClick={() => void connectHr(false)}
             >
               Connect Heart Rate
@@ -400,7 +335,7 @@ export function SensorsWorkbench() {
             <button
               type="button"
               className="sw-btn"
-              disabled={!btSupported || hrStatus === 'connecting'}
+              disabled={!sensors.btSupported || sensors.hrStatus === 'connecting'}
               onClick={() => void connectHr(true)}
             >
               Scan All BLE (debug)
@@ -408,25 +343,25 @@ export function SensorsWorkbench() {
             <button
               type="button"
               className="sw-btn"
-              disabled={hrStatus !== 'connected' && hrStatus !== 'connecting'}
-              onClick={disconnectHr}
+              disabled={sensors.hrStatus !== 'connected' && sensors.hrStatus !== 'connecting'}
+              onClick={sensors.disconnectHr}
             >
               Disconnect
             </button>
           </div>
 
-          {hrDetail && <p className="sw-detail">{hrDetail}</p>}
+          {sensors.hrError && <p className="sw-detail">{sensors.hrError}</p>}
 
           <div className="sw-metrics">
             <div className="sw-metric">
               <span className="sw-metric-label">Live BPM</span>
               <span className="sw-metric-val sw-metric-bpm">
-                {latestPacket ? latestPacket.bpm : '—'}
+                {sensors.liveBpm !== null ? sensors.liveBpm : latestPacket ? latestPacket.bpm : '—'}
               </span>
             </div>
             <div className="sw-metric">
               <span className="sw-metric-label">Device</span>
-              <span className="sw-metric-val">{hrDeviceName || '—'}</span>
+              <span className="sw-metric-val">{sensors.hrDeviceName || '—'}</span>
             </div>
             <div className="sw-metric">
               <span className="sw-metric-label">Contact</span>
@@ -503,10 +438,10 @@ export function SensorsWorkbench() {
 
         <section className="card sw-card" aria-labelledby="sw-mic-title">
           <div className="sw-card-head">
-            <h2 id="sw-mic-title">3. Acoustic Breath Probe (Built-in Mic)</h2>
-            <span className="pill sw-status-pill" data-status={micActive ? 'connected' : 'idle'}>
+            <h2 id="sw-mic-title">3. Acoustic Breath Probe (Built-in / Earbud Mic)</h2>
+            <span className="pill sw-status-pill" data-status={sensors.micActive ? 'connected' : 'idle'}>
               <span className="dot" aria-hidden="true" />
-              {micActive ? 'Listening' : 'Stopped'}
+              {sensors.micActive ? 'Listening' : 'Stopped'}
             </span>
           </div>
 
@@ -519,13 +454,16 @@ export function SensorsWorkbench() {
                 id="sw-mic-select"
                 className="sw-select"
                 value={selectedMicId}
-                onChange={(e) => setSelectedMicId(e.target.value)}
-                disabled={micActive}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSelectedMicId(id);
+                  void sensors.selectMic(id);
+                }}
               >
-                {mics.length === 0 ? (
+                {sensors.availableMics.length === 0 ? (
                   <option value="">Default microphone</option>
                 ) : (
-                  mics.map((d) => (
+                  sensors.availableMics.map((d) => (
                     <option key={d.deviceId || d.label} value={d.deviceId}>
                       {d.label}
                       {d.likelyBluetooth ? ' [Bluetooth — may trigger HFP]' : ''}
@@ -533,7 +471,7 @@ export function SensorsWorkbench() {
                   ))
                 )}
               </select>
-              <button type="button" className="sw-btn" onClick={() => void refreshMics()}>
+              <button type="button" className="sw-btn" onClick={() => void sensors.refreshMics()}>
                 Refresh mics
               </button>
             </div>
@@ -556,39 +494,39 @@ export function SensorsWorkbench() {
                 Kapalbhati (pulse)
               </button>
             </div>
-            {!micActive ? (
+            {!sensors.micActive ? (
               <button type="button" className="sw-btn-primary" onClick={() => void startMic()}>
                 Start mic
               </button>
             ) : (
               <>
-                <button type="button" className="sw-btn" onClick={swapPolarity}>
+                <button type="button" className="sw-btn" onClick={sensors.flipBreathPolarity}>
                   Swap In/Out
                 </button>
                 <button type="button" className="sw-btn" onClick={recalibrateMic}>
                   Recalibrate floor
                 </button>
-                <button type="button" className="sw-btn" onClick={stopMic}>
+                <button type="button" className="sw-btn" onClick={sensors.stopMic}>
                   Stop mic
                 </button>
               </>
             )}
           </div>
 
-          {micError && <p className="sw-note">{micError}</p>}
+          {sensors.micError && <p className="sw-note">{sensors.micError}</p>}
 
-          {trackInfo && (
+          {sensors.activeTrack && (
             <p className="sw-detail">
-              Active: <strong>{trackInfo.label}</strong>
-              {trackInfo.sampleRate ? ` · ${trackInfo.sampleRate} Hz` : ''}
-              {` · NS ${formatBool(trackInfo.noiseSuppression)} · EC ${formatBool(trackInfo.echoCancellation)} · AGC ${formatBool(trackInfo.autoGainControl)}`}
+              Active: <strong>{sensors.activeTrack.label}</strong>
+              {sensors.activeTrack.sampleRate ? ` · ${sensors.activeTrack.sampleRate} Hz` : ''}
+              {` · NS ${formatBool(sensors.activeTrack.noiseSuppression)} · EC ${formatBool(sensors.activeTrack.echoCancellation)} · AGC ${formatBool(sensors.activeTrack.autoGainControl)}`}
             </p>
           )}
 
           {usingBluetoothMic && builtInMicFallback && (
             <div className="sw-note sw-actions">
               <span>
-                Grabbed the Bluetooth headset mic (can degrade earbuds to HFP call mode).
+                Using Bluetooth headset mic (can degrade earbuds to HFP call mode).
               </span>
               <button
                 type="button"

@@ -4,6 +4,7 @@ import { Practice } from './views/Practice';
 import { Timeline } from './views/Timeline';
 import { PoseDetail } from './views/PoseDetail';
 import { NotFound } from './views/NotFound';
+import { SensorsProvider } from './sensors';
 import { navigationSection } from './navigation';
 import './App.css';
 
@@ -35,7 +36,7 @@ export default function App() {
   const { pathname } = useLocation();
   const section = navigationSection(pathname);
   return (
-    <>
+    <SensorsProvider>
       <ScrollToTop />
       <header className="app-nav">
         <div className="container app-nav-inner">
@@ -98,6 +99,6 @@ export default function App() {
           <Route path="/pace" element={<PracticeRedirect />} />
         </Routes>
       </main>
-    </>
+    </SensorsProvider>
   );
 }
