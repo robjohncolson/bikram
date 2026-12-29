@@ -34,10 +34,6 @@ export interface TimelinePose {
   startSec: number;
   endSec: number;
   segments: TimelineSegment[];
-  /** Hidden remedial vault rig sheet id (e.g. `remedial:virasana`) when playing a remedial session */
-  remedialRigId?: string;
-  /** Short reason why this posture was prescribed in a remedial session */
-  remedialReason?: string;
 }
 
 export type TimelineEventKind = CueEvent['kind'] | 'chime' | 'closing';
@@ -109,8 +105,6 @@ export interface ClassSnapshot {
   figureMotion?: PoseMotion;
   figureFrame?: FigureFrame;
   figurePose?: FigurePose;
-  remedialRigId?: string;
-  remedialReason?: string;
 }
 
 function findPoseIdx(list: TimelinePose[], sec: number): number {
@@ -646,8 +640,6 @@ export function snapshotAt(timeline: ClassTimeline, rawSeconds: number): ClassSn
     figureMotion: figureFrame?.motion ?? tPose.pose.motion,
     figureFrame,
     figurePose,
-    remedialRigId: tPose.remedialRigId,
-    remedialReason: tPose.remedialReason,
   };
 }
 

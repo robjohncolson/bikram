@@ -14,6 +14,8 @@ describe('Bikram 26 & 2 navigation', () => {
   it('extracts class selection parameters without figure flags', () => {
     expect(practiceQuery('?program=short&figure=rig')).toBe('program=short');
     expect(practiceQuery('?from=4&figure=sprite')).toBe('from=4');
+    expect(practiceQuery('?card=3&figure=rig')).toBe('card=3');
+    expect(practiceQuery('?ladder=3&sets=1')).toBe('ladder=3&sets=1');
     expect(practiceQuery('')).toBe('');
   });
 

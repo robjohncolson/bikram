@@ -1,34 +1,25 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { useLocation } from 'react-router-dom';
-import type { Pose, PoseMotion as Motion, RigData } from '../data';
+import type { PoseMotion as Motion } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
 import { PoseMotion } from '../components/PoseMotion';
-import { RigBoundary } from '../components/RigBoundary';
 import { holdUntilLoaded } from '../components/rigFallback';
-import { playAt } from '../rig';
 import type { ClassSnapshot } from '../pacer';
 import './StudioStage.css';
-
-const FigureRig = lazy(() => import('../components/FigureRig'));
 
 export interface StudioStageProps {
   snapshot: ClassSnapshot;
   paused: boolean;
   muted: boolean;
-  sessionKind?: 'bikram' | 'remedial';
-  flaggedPoseIds?: ReadonlySet<string>;
-  onFlagPose?: (pose: Pose, segmentLabel: string) => void;
-  onUnflagPose?: (poseId: string) => void;
+  loggedCount?: number;
+  loggedToast?: string | null;
   onTogglePause: () => void;
   onToggleMute: () => void;
   onBack: () => void;
   onNext: () => void;
-  onEndClass: () => void;
+  onCheckOut: () => void;
 }
-
-const FLAG_PROMPT_MS = 4000;
-const FLAG_TOAST_MS = 1600;
 
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -103,162 +94,37 @@ export function StudioStage({
   snapshot,
   paused,
   muted,
-  sessionKind = 'bikram',
-  flaggedPoseIds,
-  onFlagPose,
-  onUnflagPose,
+  loggedCount = 0,
+  loggedToast = null,
   onTogglePause,
   onToggleMute,
   onBack,
   onNext,
-  onEndClass,
+  onCheckOut,
 }: StudioStageProps) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const confirmRef = useRef<HTMLDialogElement>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [stage, setStage] = useState(() => stageSize());
-
-  // Tap-to-flag 4-second auto-dismissing confirm pill
-  const [flagPrompt, setFlagPrompt] = useState<{
-    pose: Pose;
-    segmentLabel: string;
-    alreadyFlagged: boolean;
-  } | null>(null);
-  const [flagToast, setFlagToast] = useState<string | null>(null);
-  const promptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearPromptTimer = useCallback(() => {
-    if (promptTimerRef.current !== null) {
-      clearTimeout(promptTimerRef.current);
-      promptTimerRef.current = null;
-    }
-  }, []);
-
-  const clearToastTimer = useCallback(() => {
-    if (toastTimerRef.current !== null) {
-      clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      clearPromptTimer();
-      clearToastTimer();
-    };
-  }, [clearPromptTimer, clearToastTimer]);
-
-  const showToast = useCallback(
-    (msg: string) => {
-      clearToastTimer();
-      setFlagToast(msg);
-      toastTimerRef.current = setTimeout(() => {
-        setFlagToast(null);
-        toastTimerRef.current = null;
-      }, FLAG_TOAST_MS);
-    },
-    [clearToastTimer],
-  );
-
-  const confirmFlag = useCallback(
-    (prompt: { pose: Pose; segmentLabel: string; alreadyFlagged: boolean }) => {
-      clearPromptTimer();
-      setFlagPrompt(null);
-      if (prompt.alreadyFlagged) {
-        onUnflagPose?.(prompt.pose.id);
-        showToast('Removed mark');
-      } else {
-        onFlagPose?.(prompt.pose, prompt.segmentLabel);
-        showToast(`Marked difficult · ${prompt.pose.englishName.replace(/\s+Pose$/i, '')}`);
-      }
-    },
-    [clearPromptTimer, onFlagPose, onUnflagPose, showToast],
-  );
-
-  const canFlag =
-    sessionKind === 'bikram' &&
-    snapshot.mode === 'active' &&
-    Boolean(onFlagPose);
-
-  const handleStageTap = useCallback(() => {
-    if (!canFlag) return;
-    if (flagPrompt && flagPrompt.pose.id === snapshot.pose.id) {
-      confirmFlag(flagPrompt);
-      return;
-    }
-    clearPromptTimer();
-    const alreadyFlagged = Boolean(flaggedPoseIds?.has(snapshot.pose.id));
-    setFlagPrompt({
-      pose: snapshot.pose,
-      segmentLabel: snapshot.segment.label,
-      alreadyFlagged,
-    });
-    promptTimerRef.current = setTimeout(() => {
-      setFlagPrompt(null);
-      promptTimerRef.current = null;
-    }, FLAG_PROMPT_MS);
-  }, [canFlag, flagPrompt, snapshot.pose, snapshot.segment.label, flaggedPoseIds, confirmFlag, clearPromptTimer]);
-
-  // Dismiss stale flag prompt when pose changes
-  useEffect(() => {
-    if (flagPrompt && flagPrompt.pose.id !== snapshot.pose.id) {
-      clearPromptTimer();
-      setFlagPrompt(null);
-    }
-  }, [flagPrompt, snapshot.pose.id, clearPromptTimer]);
+  const stageRef = useRef<number>(stageSize());
+  const [, bumpStage] = useReducer((n: number) => n + 1, 0);
 
   useEffect(() => {
     rootRef.current?.focus();
-    const onResize = () => setStage(stageSize());
+    const onResize = () => {
+      stageRef.current = stageSize();
+      bumpStage();
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  useEffect(() => {
-    const dlg = confirmRef.current;
-    if (!dlg) return;
-    if (confirmOpen) dlg.showModal?.();
-    else dlg.close?.();
-  }, [confirmOpen]);
-
+  const stage = stageRef.current;
   const figSize = Math.round(stage * 0.78);
   const isClosing = snapshot.mode === 'closing';
-  const isFlagged = Boolean(flaggedPoseIds?.has(snapshot.pose.id));
-
-  // Remedial vault rig sheet loader (when playing a remedial:* pose)
-  const remedialRigId = snapshot.remedialRigId;
-  const [loadedRemedial, setLoadedRemedial] = useState<RigData | undefined>(undefined);
-  useEffect(() => {
-    if (!remedialRigId) {
-      setLoadedRemedial(undefined);
-      return;
-    }
-    const cached = rigDataIfLoaded(remedialRigId);
-    if (cached) {
-      setLoadedRemedial(cached);
-      return;
-    }
-    let alive = true;
-    loadRigData(remedialRigId)
-      .then((d) => {
-        if (alive) setLoadedRemedial(d);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [remedialRigId]);
-
-  const remedialRigData = remedialRigId
-    ? (rigDataIfLoaded(remedialRigId) ?? (loadedRemedial?.id === remedialRigId ? loadedRemedial : undefined))
-    : undefined;
 
   // Live 3D rig resolution & hold-until-loaded guard for Bikram poses
   const { search } = useLocation();
   const override = useMemo(() => applyFigureFlag(search), [search]);
   const renderer = figureRenderer(snapshot.pose.id, override, 'class');
-  const rig = renderer === 'rig' && !remedialRigId;
+  const rig = renderer === 'rig';
 
   useEffect(() => {
     if (!rig) return;
@@ -308,12 +174,6 @@ export function StudioStage({
       ? undefined
       : { phase: seg.phase, seconds: seg.barSec };
 
-  const remedialBlend = useMemo(() => {
-    if (!remedialRigData) return undefined;
-    const elapsedInPose = Math.max(0, snapshot.seconds - snapshot.poseStartSec);
-    return playAt(remedialRigData, 8, elapsedInPose);
-  }, [remedialRigData, snapshot.seconds, snapshot.poseStartSec]);
-
   return (
     <div
       ref={rootRef}
@@ -324,7 +184,7 @@ export function StudioStage({
       aria-label={
         isClosing
           ? 'Final savasana'
-          : `${sessionKind === 'remedial' ? 'Remedial' : 'Practice'} — Posture ${snapshot.poseIdx + 1} of ${snapshot.poseCount}, ${snapshot.pose.englishName}`
+          : `Practice — Posture ${snapshot.pose.order}, ${snapshot.pose.englishName}`
       }
       tabIndex={-1}
     >
@@ -333,20 +193,19 @@ export function StudioStage({
         <div className="cm-top-title">
           <p className="cm-posture">
             {isClosing
-              ? 'Class complete'
-              : `${sessionKind === 'remedial' ? 'Remedial ' : 'Posture '}${snapshot.poseIdx + 1} of ${snapshot.poseCount}`}
-            {canFlag && isFlagged && <span className="cm-flag-tag">Flagged</span>}
+              ? 'Closing rest'
+              : `Card ${snapshot.pose.order} · ${snapshot.poseIdx + 1} of ${snapshot.poseCount}`}
+            {loggedCount > 0 && (
+              <span className="cm-logged-tag">{loggedCount} logged</span>
+            )}
           </p>
           <h2 className="cm-name">{isClosing ? 'Final savasana' : snapshot.pose.englishName}</h2>
           <p className="cm-sanskrit">
             {isClosing ? 'Lie back and let the breath go' : snapshot.pose.sanskritName}
           </p>
-          {!isClosing && snapshot.remedialReason && (
-            <p className="cm-remedial-reason">{snapshot.remedialReason}</p>
-          )}
         </div>
         <div className="cm-top-actions">
-          <span className="cm-master-clock" aria-label="Elapsed class time">
+          <span className="cm-master-clock" aria-label="Elapsed practice time">
             {formatClock(snapshot.seconds)} / {formatClock(snapshot.totalSec)}
           </span>
           <button
@@ -361,8 +220,8 @@ export function StudioStage({
           <button
             type="button"
             className="cm-icon-btn"
-            aria-label="End class"
-            onClick={() => setConfirmOpen(true)}
+            aria-label="Check out"
+            onClick={onCheckOut}
           >
             <CloseIcon />
           </button>
@@ -370,11 +229,7 @@ export function StudioStage({
       </header>
 
       <main className="cm-mid">
-        <div
-          className="cm-stage"
-          style={{ width: stage, height: stage }}
-          onClick={canFlag ? handleStageTap : undefined}
-        >
+        <div className="cm-stage" style={{ width: stage, height: stage }}>
           <div className="cm-ring-rest" aria-hidden="true" />
           <div
             className="cm-ring"
@@ -382,74 +237,30 @@ export function StudioStage({
             style={ringStyle}
             aria-hidden="true"
           />
-          {remedialRigData && remedialBlend && figSize > 0 ? (
+          {shown.motion && figSize > 0 && (
             <div className="cm-figure">
-              <RigBoundary onFail={() => {}}>
-                <Suspense fallback={null}>
-                  <FigureRig
-                    data={remedialRigData}
-                    size={figSize}
-                    pose={remedialBlend}
-                    layers={{ guides: false, ghost: false }}
-                    grounded
-                    breath={
-                      breathCue
-                        ? { phase: breathCue.phase, progress: seg.phaseProgress }
-                        : undefined
-                    }
-                  />
-                </Suspense>
-              </RigBoundary>
-            </div>
-          ) : (
-            shown.motion &&
-            figSize > 0 && (
-              <div className="cm-figure">
-                <PoseMotion
-                  motion={shown.motion}
-                  size={figSize}
-                  showStages={false}
-                  breath={breathCue}
-                  breathPaused={paused}
-                  breathProgress={isPulse ? undefined : seg.phaseProgress}
-                  layers={{
-                    guides: snapshot.activeLayer === 'guides',
-                    ghost: snapshot.activeLayer === 'ghost',
-                  }}
-                  fadeLayers
-                  frame={shown.frame}
-                  renderer={renderer}
-                  pose={shown.pose}
-                />
-              </div>
-            )
-          )}
-
-          {flagPrompt && (
-            <div
-              className="cm-flag-pill"
-              role="status"
-              aria-live="polite"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <span>
-                {flagPrompt.alreadyFlagged
-                  ? 'Marked difficult'
-                  : `Mark ${flagPrompt.pose.englishName.replace(/\s+Pose$/i, '')} difficult?`}
-              </span>
-              <button
-                type="button"
-                className="cm-flag-pill-btn"
-                onClick={() => confirmFlag(flagPrompt)}
-              >
-                {flagPrompt.alreadyFlagged ? 'Remove' : 'Yes'}
-              </button>
+              <PoseMotion
+                motion={shown.motion}
+                size={figSize}
+                showStages={false}
+                breath={breathCue}
+                breathPaused={paused}
+                breathProgress={isPulse ? undefined : seg.phaseProgress}
+                layers={{
+                  guides: snapshot.activeLayer === 'guides',
+                  ghost: snapshot.activeLayer === 'ghost',
+                }}
+                fadeLayers
+                frame={shown.frame}
+                renderer={renderer}
+                pose={shown.pose}
+              />
             </div>
           )}
 
-          {!flagPrompt && flagToast && (
-            <div className="cm-flag-toast" role="status" aria-live="polite">
-              {flagToast}
+          {loggedToast && (
+            <div className="cm-logged-toast" role="status" aria-live="polite">
+              {loggedToast}
             </div>
           )}
         </div>
@@ -508,9 +319,6 @@ export function StudioStage({
               </p>
             )}
           </div>
-          {canFlag && !flagPrompt && !flagToast && (
-            <p className="cm-stage-hint">Tap stage to mark difficult</p>
-          )}
         </div>
       </main>
 
@@ -522,12 +330,12 @@ export function StudioStage({
           {isClosing
             ? 'The bell rings cleanly when finished.'
             : snapshot.nextPose
-              ? `Next: ${snapshot.nextPose.englishName}`
+              ? `Next: #${snapshot.nextPose.order} ${snapshot.nextPose.englishName}`
               : 'Final savasana follows.'}
         </p>
         <div className="cm-controls">
           {isClosing ? (
-            <button type="button" className="cm-primary" onClick={onEndClass}>
+            <button type="button" className="cm-primary" onClick={onCheckOut}>
               Finish early
             </button>
           ) : (
@@ -551,43 +359,13 @@ export function StudioStage({
               >
                 ›
               </button>
-              {paused && (
-                <button type="button" className="cm-quiet" onClick={() => setConfirmOpen(true)}>
-                  End class
-                </button>
-              )}
+              <button type="button" className="cm-quiet" onClick={onCheckOut}>
+                Check out
+              </button>
             </>
           )}
         </div>
       </footer>
-
-      <dialog
-        ref={confirmRef}
-        className="cm-confirm"
-        aria-labelledby="cm-end-title"
-        onCancel={(e) => {
-          e.preventDefault();
-          setConfirmOpen(false);
-        }}
-      >
-        <h2 id="cm-end-title">End this class?</h2>
-        <p>You can stay on the mat or return to the threshold.</p>
-        <div className="cm-confirm-actions">
-          <button type="button" autoFocus onClick={() => setConfirmOpen(false)}>
-            Stay
-          </button>
-          <button
-            type="button"
-            className="cm-primary"
-            onClick={() => {
-              setConfirmOpen(false);
-              onEndClass();
-            }}
-          >
-            End class
-          </button>
-        </div>
-      </dialog>
 
       <div className="cm-live" aria-live="polite">
         {seg.label}

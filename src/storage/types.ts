@@ -1,0 +1,89 @@
+export type CoverageWindow = 'today' | '7d';
+export type RecencyTier = 'today' | 'recent' | 'fading' | 'untouched';
+export type ConfidenceLevel = 'clear' | 'faint' | 'noisy';
+export type ContactQuality = 'good' | 'intermittent' | 'poor';
+export type CardHitMode = 'card' | 'ladder' | 'class';
+
+export interface SegmentSnapshot {
+  index: number;
+  label: string;
+  kind: string;
+  startSec: number;
+  endSec: number;
+  recommendedBreaths: number;
+  breathSec: number;
+  isPulse: boolean;
+}
+
+export interface HeartRateSample {
+  tSec: number;
+  bpm: number;
+  contact?: boolean;
+  rrMs?: number[];
+}
+
+export interface HeartRateSummary {
+  startBpm: number;
+  peakBpm: number;
+  minBpm: number;
+  endBpm: number;
+  recoveryDropBpm?: number;
+  sampleCount: number;
+  hasRrIntervals: boolean;
+  contactQuality: ContactQuality;
+}
+
+export interface BreathEvent {
+  tSec: number;
+  segmentIndex: number;
+  kind: 'cycle' | 'pulse';
+  confidence: ConfidenceLevel;
+  snrDb?: number;
+}
+
+export interface BreathSummary {
+  heardCount: number;
+  recommendedCount: number;
+  confidence: ConfidenceLevel;
+  micSource: 'built-in' | 'default' | 'unknown';
+  cueGated: boolean;
+}
+
+export interface CardHit {
+  id: string;
+  runId: string;
+  dateKey: string;
+  startedAt: number;
+  completedAt: number;
+  durationSec: number;
+  poseId: string;
+  poseOrder: number;
+  sets: 1 | 2;
+  pace: 6 | 4;
+  mode: CardHitMode;
+  segments: SegmentSnapshot[];
+  hrSamples?: HeartRateSample[];
+  hrSummary?: HeartRateSummary;
+  breathEvents?: BreathEvent[];
+  breathSummary?: BreathSummary;
+}
+
+export interface DeckStats {
+  todayKey: string;
+  todayCountByPoseId: Record<string, number>;
+  weekCountByPoseId: Record<string, number>;
+  lastHitByPoseId: Record<string, CardHit>;
+  daysSinceByPoseId: Record<string, number>;
+  recencyByPoseId: Record<string, RecencyTier>;
+  todayTotalHits: number;
+  todayUniqueCards: number;
+  weekTotalHits: number;
+  weekUniqueCards: number;
+  frontierOrder: number;
+}
+
+export interface ExportEnvelope {
+  version: 1;
+  exportedAt: string;
+  hits: CardHit[];
+}

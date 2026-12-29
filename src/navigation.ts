@@ -4,11 +4,11 @@ export function navigationSection(path: string): 'practice' | 'sequence' | undef
   return undefined;
 }
 
-/** Query parameters that select a class or starting posture on `/`. */
+/** Query parameters that select a card, ladder, class, or starting posture on `/`. */
 export function practiceQuery(search: string): string {
   const query = new URLSearchParams(search);
   const selection = new URLSearchParams();
-  for (const key of ['program', 'from']) {
+  for (const key of ['program', 'from', 'card', 'ladder', 'sets']) {
     const value = query.get(key);
     if (value !== null) selection.set(key, value);
   }

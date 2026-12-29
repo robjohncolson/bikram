@@ -1,0 +1,146 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { poses } from '../data';
+import { FULL_CLASS, compileClassTimeline } from '../pacer';
+import {
+  buildSegmentSnapshots,
+  clearAllCardHits,
+  dateKeysForWindow,
+  exportCardHitsJson,
+  getAllCardHits,
+  getHitsByDateKey,
+  getHitsByPoseId,
+  importCardHitsJson,
+  localDateKey,
+  pickWildcardOrder,
+  recordCardHit,
+  summarizeDeck,
+} from './index';
+import type { CardHit } from './index';
+
+function makeHit(overrides: Partial<CardHit> & { id: string; poseId: string; poseOrder: number; dateKey: string }): CardHit {
+  const baseMs = Date.parse(`${overrides.dateKey}T12:00:00`);
+  return {
+    runId: 'run-1',
+    startedAt: baseMs,
+    completedAt: baseMs + 60_000,
+    durationSec: 60,
+    sets: 2,
+    pace: 6,
+    mode: 'card',
+    segments: [],
+    ...overrides,
+  };
+}
+
+describe('storage practiceDb (in-memory fallback)', () => {
+  beforeEach(async () => {
+    await clearAllCardHits();
+  });
+
+  it('formats local YYYY-MM-DD keys with zero padding', () => {
+    const d = new Date(2026, 0, 5, 9, 30, 0);
+    expect(localDateKey(d.getTime())).toBe('2026-01-05');
+  });
+
+  it('records, queries by date/pose, sorts by startedAt, exports and imports JSON', async () => {
+    const h2 = makeHit({ id: 'h2', poseId: 'half-moon', poseOrder: 2, dateKey: '2026-12-29', startedAt: 2000, completedAt: 2100 });
+    const h1 = makeHit({ id: 'h1', poseId: 'pranayama', poseOrder: 1, dateKey: '2026-12-29', startedAt: 1000, completedAt: 1100 });
+    const h0 = makeHit({ id: 'h0', poseId: 'pranayama', poseOrder: 1, dateKey: '2026-12-28', startedAt: 500, completedAt: 600 });
+
+    await recordCardHit(h2);
+    await recordCardHit(h1);
+    await recordCardHit(h0);
+
+    expect((await getAllCardHits()).map((h) => h.id)).toEqual(['h0', 'h1', 'h2']);
+    expect((await getHitsByDateKey('2026-12-29')).map((h) => h.id)).toEqual(['h1', 'h2']);
+    expect((await getHitsByPoseId('pranayama')).map((h) => h.id)).toEqual(['h0', 'h1']);
+
+    const json = await exportCardHitsJson();
+    await clearAllCardHits();
+    expect(await getAllCardHits()).toHaveLength(0);
+
+    const imported = await importCardHitsJson(json);
+    expect(imported.imported).toBe(3);
+    expect((await getAllCardHits()).map((h) => h.id)).toEqual(['h0', 'h1', 'h2']);
+  });
+
+  it('rejects malformed or invalid backup JSON', async () => {
+    await expect(importCardHitsJson('{bad json')).rejects.toThrow(/invalid json/i);
+    await expect(importCardHitsJson(JSON.stringify({ version: 99, hits: [] }))).rejects.toThrow(/unsupported/i);
+    await expect(
+      importCardHitsJson(JSON.stringify({ version: 1, hits: [{ id: 'x' }] })),
+    ).rejects.toThrow(/invalid card hit/i);
+  });
+});
+
+describe('deckStats', () => {
+  const now = new Date(2026, 11, 29, 15, 0, 0);
+
+  it('computes today and 7d local date keys ending today', () => {
+    expect(dateKeysForWindow('today', now)).toEqual(['2026-12-29']);
+    expect(dateKeysForWindow('7d', now)).toEqual([
+      '2026-12-23',
+      '2026-12-24',
+      '2026-12-25',
+      '2026-12-26',
+      '2026-12-27',
+      '2026-12-28',
+      '2026-12-29',
+    ]);
+  });
+
+  it('computes counts, recency tiers, and frontier order', () => {
+    const hits: CardHit[] = [
+      makeHit({ id: 'a', poseId: 'pranayama', poseOrder: 1, dateKey: '2026-12-29', completedAt: 100 }),
+      makeHit({ id: 'b', poseId: 'pranayama', poseOrder: 1, dateKey: '2026-12-29', completedAt: 200 }),
+      makeHit({ id: 'c', poseId: 'half-moon', poseOrder: 2, dateKey: '2026-12-29', completedAt: 300 }),
+      makeHit({ id: 'd', poseId: 'awkward', poseOrder: 3, dateKey: '2026-12-27', completedAt: 50 }),
+      makeHit({ id: 'e', poseId: 'eagle', poseOrder: 4, dateKey: '2026-12-24', completedAt: 40 }),
+      makeHit({ id: 'f', poseId: 'camel', poseOrder: 22, dateKey: '2026-12-10', completedAt: 10 }),
+    ];
+
+    const stats = summarizeDeck(hits, now);
+    expect(stats.todayTotalHits).toBe(3);
+    expect(stats.todayUniqueCards).toBe(2);
+    expect(stats.todayCountByPoseId['pranayama']).toBe(2);
+    expect(stats.todayCountByPoseId['half-moon']).toBe(1);
+    expect(stats.weekTotalHits).toBe(5);
+    expect(stats.weekUniqueCards).toBe(4);
+    expect(stats.frontierOrder).toBe(3);
+
+    expect(stats.recencyByPoseId['pranayama']).toBe('today');
+    expect(stats.recencyByPoseId['awkward']).toBe('recent');
+    expect(stats.recencyByPoseId['eagle']).toBe('fading');
+    expect(stats.recencyByPoseId['camel']).toBe('untouched');
+    expect(stats.recencyByPoseId['savasana']).toBe('untouched');
+  });
+
+  it('picks untouched cards for wildcard and falls back when all 26 are covered', () => {
+    const first = pickWildcardOrder([], 'today', now, () => 0);
+    expect(first).toBe(1);
+
+    const hitAll: CardHit[] = poses.map((p, idx) =>
+      makeHit({
+        id: `all-${p.order}`,
+        poseId: p.id,
+        poseOrder: p.order,
+        dateKey: '2026-12-29',
+        completedAt: p.order === 7 ? 1 : 100 + idx,
+      }),
+    );
+    expect(pickWildcardOrder(hitAll, 'today', now, () => 0.5)).toBe(7);
+  });
+
+  it('builds relative-time segment snapshots from a compiled TimelinePose', () => {
+    const tl = compileClassTimeline(FULL_CLASS, { beatsPerBar: 6 });
+    const hm = tl.poses[1];
+    const snaps = buildSegmentSnapshots(hm);
+    expect(snaps.length).toBe(hm.segments.length);
+    expect(snaps[0].startSec).toBe(0);
+    expect(snaps[0].recommendedBreaths).toBe(hm.segments[0].breaths);
+    expect(snaps[0].isPulse).toBe(false);
+
+    const kap = tl.poses[tl.poses.length - 1];
+    expect(buildSegmentSnapshots(kap).some((s) => s.isPulse)).toBe(true);
+  });
+});

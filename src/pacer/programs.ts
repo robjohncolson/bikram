@@ -52,6 +52,38 @@ export const SHORT_CLASS: ClassProgram = {
 
 export const PROGRAMS: ClassProgram[] = [FULL_CLASS, SHORT_CLASS];
 
+/**
+ * Canonical sequence starting at `startOrder` and continuing through #26.
+ * Supports tapping any card and letting practice flow forward without a tap.
+ */
+export function sequenceFromProgram(startOrder: number, sets: 1 | 2 = 2): ClassProgram {
+  const start = Math.max(1, Math.min(poses.length, Math.round(startOrder)));
+  return {
+    id: `from-${start}-${sets}`,
+    name: `From #${start}`,
+    blurb: `Starts at posture ${start} and continues in canonical sequence order.`,
+    items: poses
+      .filter((p) => p.order >= start)
+      .map((p) => (sets === 1 ? { order: p.order, sets: 1 } : { order: p.order })),
+  };
+}
+
+/**
+ * Canonical ladder run from #1 through `upToOrder` (inclusive).
+ * Supports piecewise `1 → N` weekend accumulation.
+ */
+export function ladderProgram(upToOrder: number, sets: 1 | 2 = 2): ClassProgram {
+  const end = Math.max(1, Math.min(poses.length, Math.round(upToOrder)));
+  return {
+    id: `ladder-${end}-${sets}`,
+    name: `Ladder 1 → ${end}`,
+    blurb: `Postures 1 through ${end} in canonical sequence order.`,
+    items: poses
+      .filter((p) => p.order <= end)
+      .map((p) => (sets === 1 ? { order: p.order, sets: 1 } : { order: p.order })),
+  };
+}
+
 /** Look a program up by id (e.g. from `/pace?program=short`); full by default. */
 export function programById(id: string | null | undefined): ClassProgram {
   return PROGRAMS.find((p) => p.id === id) ?? FULL_CLASS;

@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { FULL_CLASS, compileClassTimeline, snapshotAt } from '../pacer';
-import { REMEDIAL_STORAGE_KEY, buildFallbackRemedialPlan, compileRemedialTimeline } from '../remedial';
+import { FULL_CLASS, compileClassTimeline, ladderProgram, snapshotAt } from '../pacer';
+import { poses } from '../data';
 import { Practice } from './Practice';
 import { StudioStage } from './StudioStage';
 
@@ -14,49 +14,57 @@ function renderPractice(path = '/') {
   );
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-describe('Practice threshold & StudioStage', () => {
-  it('renders a lean threshold at / with Full/Short toggle, Begin CTA, and Audio & pace trigger', () => {
+describe('Practice Today\'s Deck & StudioStage', () => {
+  it('renders all 26 cards at / with 2 sets default, coverage toggle, Deal me one, ladder controls, and no remedial UI', () => {
     const html = renderPractice('/');
     expect(html).toContain('26 &amp; 2');
-    expect(html).toContain('Full 26 &amp; 2');
-    expect(html).toContain('Short');
-    expect(html).toContain('Begin');
+    expect(html).toContain('2 sets');
+    expect(html).toContain('1 set');
+    expect(html).toContain('Today');
+    expect(html).toContain('7 days');
+    expect(html).toContain('Deal me one');
     expect(html).toContain('Audio &amp; pace');
+    expect(html).toContain('Full 26 &amp; 2');
+    expect(html).toContain('Short class');
     expect(html).toContain('href="/editor"');
     expect(html).toContain('Timeline editor');
-    expect(html).not.toContain('Remedial poses');
+
+    // 2 sets defaults to aria-pressed="true"
+    expect(html).toMatch(/aria-pressed="true"[^>]*>2 sets</);
+    expect(html).toMatch(/aria-pressed="false"[^>]*>1 set</);
+
+    // Every posture card is rendered with a Guide link; ladder controls on #2..#26
+    for (const pose of poses) {
+      expect(html).toContain(`href="/pose/${pose.id}"`);
+      if (pose.order >= 2) {
+        expect(html).toContain(`aria-label="Run 1 to ${pose.order}"`);
+      }
+    }
+
+    expect(html).not.toContain('Remedial');
+    expect(html).not.toContain('Flagged');
     expect(html).not.toContain('Qigong');
     expect(html).not.toContain('Library');
-    expect(html).not.toContain('Class settings');
   });
 
-  it('shows Remedial poses button on threshold when a saved plan exists in localStorage', () => {
-    const plan = buildFallbackRemedialPlan([
-      { poseId: 'fixed-firm', poseName: 'Fixed Firm Pose', segmentLabel: 'First set', flaggedAt: 1000 },
-    ]);
-    vi.stubGlobal('localStorage', {
-      getItem: (k: string) => (k === REMEDIAL_STORAGE_KEY ? JSON.stringify(plan) : null),
-      setItem: () => {},
-      removeItem: () => {},
-    });
-    const html = renderPractice('/');
-    expect(html).toContain('Remedial poses');
-  });
-
-  it('honors ?program=short and ?from=N query selection while idle', () => {
-    const shortHtml = renderPractice('/?program=short');
-    expect(shortHtml).toContain('8 postures');
-
+  it('shows selection banner for ?from=N, ?card=N, ?ladder=N, and ?program=short', () => {
     const fromHtml = renderPractice('/?from=2');
     expect(fromHtml).toContain('Starting from #2');
     expect(fromHtml).toContain('Half Moon Pose with Hands to Feet Pose');
+
+    const cardHtml = renderPractice('/?card=3');
+    expect(cardHtml).toContain('Card #3');
+    expect(cardHtml).toContain('Awkward Pose');
+
+    const ladderHtml = renderPractice('/?ladder=3');
+    expect(ladderHtml).toContain('Ladder 1 → 3');
+    expect(ladderHtml).toContain('Awkward Pose');
+
+    const shortHtml = renderPractice('/?program=short');
+    expect(shortHtml).toContain('Short class · 8 postures');
   });
 
-  it('renders StudioStage with continuous master clock, breath readout, live caption, flag badge, and minimal controls', () => {
+  it('renders StudioStage with Check out, loggedCount badge, loggedToast, and no flag/confirm modal', () => {
     const timeline = compileClassTimeline(FULL_CLASS, { beatsPerBar: 6 });
     const hm = timeline.poses[1];
     const snap = snapshotAt(timeline, hm.startSec + 0.7);
@@ -66,37 +74,34 @@ describe('Practice threshold & StudioStage', () => {
           snapshot={snap}
           paused={false}
           muted={false}
-          sessionKind="bikram"
-          flaggedPoseIds={new Set(['half-moon'])}
-          onFlagPose={vi.fn()}
+          loggedCount={1}
+          loggedToast="Logged #1 Pranayama"
           onTogglePause={vi.fn()}
           onToggleMute={vi.fn()}
           onBack={vi.fn()}
           onNext={vi.fn()}
-          onEndClass={vi.fn()}
+          onCheckOut={vi.fn()}
         />
       </MemoryRouter>,
     );
 
-    expect(html).toContain('Posture 2 of 26');
-    expect(html).toContain('Flagged');
-    expect(html).toContain('Tap stage to mark difficult');
+    expect(html).toContain('Card 2 · 2 of 26');
+    expect(html).toContain('1 logged');
+    expect(html).toContain('Logged #1 Pranayama');
     expect(html).toContain('Half Moon Pose with Hands to Feet Pose');
     expect(html).toContain('Inhale');
-    expect(html).toContain('Posture 2. Half Moon Pose with Hands to Feet Pose.');
     expect(html).toContain('Pause');
     expect(html).toContain('Previous posture');
     expect(html).toContain('Next posture');
+    expect(html).toContain('Check out');
     expect(html).toContain('cm-master-clock');
-    expect(html).not.toContain('Immerse');
-    expect(html).not.toContain('Fullscreen');
+    expect(html).not.toContain('Flagged');
+    expect(html).not.toContain('Tap stage to mark difficult');
+    expect(html).not.toContain('End this class?');
   });
 
-  it('renders remedial mode with the prescribed reason and no flag prompt hint', () => {
-    const plan = buildFallbackRemedialPlan([
-      { poseId: 'fixed-firm', poseName: 'Fixed Firm Pose', segmentLabel: 'First set', flaggedAt: 1000 },
-    ]);
-    const tl = compileRemedialTimeline(plan, { beatsPerBar: 6 });
+  it('renders partial ladder snapshots with correct card count', () => {
+    const tl = compileClassTimeline(ladderProgram(3, 2), { beatsPerBar: 6 });
     const snap = snapshotAt(tl, 1);
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
@@ -104,19 +109,16 @@ describe('Practice threshold & StudioStage', () => {
           snapshot={snap}
           paused={false}
           muted={false}
-          sessionKind="remedial"
           onTogglePause={vi.fn()}
           onToggleMute={vi.fn()}
           onBack={vi.fn()}
           onNext={vi.fn()}
-          onEndClass={vi.fn()}
+          onCheckOut={vi.fn()}
         />
       </MemoryRouter>,
     );
 
-    expect(html).toContain('Remedial 1 of');
-    expect(html).toContain(plan.items[0].reason);
-    expect(html).not.toContain('Tap stage to mark difficult');
+    expect(html).toContain('Card 1 · 1 of 3');
   });
 
   it('renders Closing Savasana cleanly with Finish early control', () => {
@@ -132,7 +134,7 @@ describe('Practice threshold & StudioStage', () => {
           onToggleMute={vi.fn()}
           onBack={vi.fn()}
           onNext={vi.fn()}
-          onEndClass={vi.fn()}
+          onCheckOut={vi.fn()}
         />
       </MemoryRouter>,
     );

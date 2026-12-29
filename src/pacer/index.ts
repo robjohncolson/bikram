@@ -41,6 +41,8 @@ export {
   FULL_CLASS,
   SHORT_CLASS,
   PROGRAMS,
+  sequenceFromProgram,
+  ladderProgram,
   programById,
   firstSetOnly,
   programPoses,

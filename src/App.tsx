@@ -7,9 +7,12 @@ import { NotFound } from './views/NotFound';
 import { navigationSection } from './navigation';
 import './App.css';
 
-// Unlisted dev workbench: never linked in main navigation and kept out of landing bundle
+// Unlisted dev workbenches: never linked in main navigation and kept out of landing bundle
 const TimelineEditor = lazy(() =>
   import('./views/TimelineEditor').then((m) => ({ default: m.TimelineEditor })),
+);
+const SensorsWorkbench = lazy(() =>
+  import('./views/SensorsWorkbench').then((m) => ({ default: m.SensorsWorkbench })),
 );
 
 function ScrollToTop() {
@@ -62,6 +65,14 @@ export default function App() {
             element={
               <Suspense fallback={<p className="container">Loading timeline editor…</p>}>
                 <TimelineEditor />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/sensors"
+            element={
+              <Suspense fallback={<p className="container">Loading sensors workbench…</p>}>
+                <SensorsWorkbench />
               </Suspense>
             }
           />

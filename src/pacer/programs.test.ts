@@ -6,10 +6,12 @@ import {
   FULL_CLASS,
   SHORT_CLASS,
   firstSetOnly,
+  ladderProgram,
   programById,
   programMinutes,
   programPoses,
   programSeconds,
+  sequenceFromProgram,
 } from './programs';
 
 const byId = (id: string) => poses.find((p) => p.id === id)!;
@@ -85,5 +87,36 @@ describe('class programs', () => {
     expect(programById('short')).toBe(SHORT_CLASS);
     expect(programById('nope')).toBe(FULL_CLASS);
     expect(programById(null)).toBe(FULL_CLASS);
+  });
+
+  it('sequenceFromProgram starts at the chosen card, clamps bounds, and honors 1 vs 2 sets', () => {
+    const from3TwoSets = sequenceFromProgram(3);
+    expect(from3TwoSets.items.map((i) => i.order)).toEqual(
+      poses.filter((p) => p.order >= 3).map((p) => p.order),
+    );
+    expect(from3TwoSets.items.every((i) => i.sets === undefined)).toBe(true);
+    expect(programPoses(from3TwoSets)[0].id).toBe(poses[2].id);
+    expect(programPoses(from3TwoSets)[0].sets).toBe(poses[2].sets);
+
+    const from3OneSet = sequenceFromProgram(3, 1);
+    expect(from3OneSet.items.every((i) => i.sets === 1)).toBe(true);
+    expect(programPoses(from3OneSet)[0].sets).toBe(1);
+
+    expect(sequenceFromProgram(0).items[0].order).toBe(1);
+    expect(sequenceFromProgram(999).items.map((i) => i.order)).toEqual([poses.length]);
+  });
+
+  it('ladderProgram runs 1..N inclusive, clamps bounds, and honors 1 vs 2 sets', () => {
+    const ladder3TwoSets = ladderProgram(3);
+    expect(ladder3TwoSets.items.map((i) => i.order)).toEqual([1, 2, 3]);
+    expect(ladder3TwoSets.items.every((i) => i.sets === undefined)).toBe(true);
+    expect(programPoses(ladder3TwoSets).map((p) => p.order)).toEqual([1, 2, 3]);
+
+    const ladder4OneSet = ladderProgram(4, 1);
+    expect(ladder4OneSet.items.map((i) => i.order)).toEqual([1, 2, 3, 4]);
+    expect(ladder4OneSet.items.every((i) => i.sets === 1)).toBe(true);
+
+    expect(ladderProgram(-2).items.map((i) => i.order)).toEqual([1]);
+    expect(ladderProgram(100).items.length).toBe(poses.length);
   });
 });
