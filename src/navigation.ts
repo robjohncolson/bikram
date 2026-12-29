@@ -1,6 +1,7 @@
-export function navigationSection(path: string): 'practice' | 'sequence' | undefined {
+export function navigationSection(path: string): 'practice' | 'sequence' | 'breath' | undefined {
   if (path === '/' || path === '/bikram' || path === '/pace') return 'practice';
   if (path === '/sequence' || path.startsWith('/pose/')) return 'sequence';
+  if (path === '/nadi-shodhana') return 'breath';
   return undefined;
 }
 

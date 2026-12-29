@@ -1,0 +1,14 @@
+.cf-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  max-width: min(86vw, 380px);
+  max-height: min(86vw, 380px);
+  aspect-ratio: 1;
+}
+
+.cf-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}

@@ -265,12 +265,20 @@ export function StudioStage({
       <main className="cm-mid">
         <div className="cm-stage" style={{ width: stage, height: stage }}>
           {hrPeriodSec !== null && (
-            <div
-              className="cm-hr-pulse"
-              data-paused={paused ? 'true' : undefined}
-              style={{ '--hr-period': `${hrPeriodSec.toFixed(3)}s` } as CSSProperties}
-              aria-hidden="true"
-            />
+            <>
+              <div
+                className="cm-hr-pulse"
+                data-paused={paused ? 'true' : undefined}
+                style={{ '--hr-period': `${hrPeriodSec.toFixed(3)}s` } as CSSProperties}
+                aria-hidden="true"
+              />
+              <div
+                className="cm-hr-wave"
+                data-paused={paused ? 'true' : undefined}
+                style={{ '--hr-period': `${hrPeriodSec.toFixed(3)}s` } as CSSProperties}
+                aria-hidden="true"
+              />
+            </>
           )}
           <div className="cm-ring-rest" aria-hidden="true" />
           <div

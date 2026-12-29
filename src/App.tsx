@@ -14,6 +14,9 @@ const TimelineEditor = lazy(() =>
 const SensorsWorkbench = lazy(() =>
   import('./views/SensorsWorkbench').then((m) => ({ default: m.SensorsWorkbench })),
 );
+const NadiShodhana = lazy(() =>
+  import('./views/NadiShodhana').then((m) => ({ default: m.NadiShodhana })),
+);
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -51,6 +54,13 @@ export default function App() {
             >
               Sequence
             </NavLink>
+            <NavLink
+              to="/nadi-shodhana"
+              className={section === 'breath' ? 'active' : ''}
+              aria-current={section === 'breath' ? 'page' : undefined}
+            >
+              Nadi Shodhana
+            </NavLink>
           </nav>
         </div>
       </header>
@@ -65,6 +75,14 @@ export default function App() {
             element={
               <Suspense fallback={<p className="container">Loading timeline editor…</p>}>
                 <TimelineEditor />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/nadi-shodhana"
+            element={
+              <Suspense fallback={<p className="container">Loading Nadi Shodhana…</p>}>
+                <NadiShodhana />
               </Suspense>
             }
           />

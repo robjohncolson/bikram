@@ -40,3 +40,15 @@ export {
   summarizeBreaths,
   isCueWindowAt,
 } from './telemetry';
+
+export type {
+  EntropySourceKind,
+  FlameForces,
+  PhysicalEntropySource,
+} from './entropy';
+
+export {
+  mixEntropyPool,
+  readNormalizedEntropy,
+  createPhysicalEntropySource,
+} from './entropy';

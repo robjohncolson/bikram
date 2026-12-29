@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   createBreathDetector,
+  createPhysicalEntropySource,
   isCueWindowAt,
   isLikelyBluetoothMic,
+  mixEntropyPool,
   parseHeartRateMeasurement,
+  readNormalizedEntropy,
   summarizeBreaths,
   summarizeHeartRate,
   summarizeRrIntervals,
@@ -266,5 +269,47 @@ describe('telemetry summarizers', () => {
     expect(isCueWindowAt(events, 13.1)).toBe(true);
     expect(isCueWindowAt(events, 14.0)).toBe(false);
     expect(isCueWindowAt(events, 20.0)).toBe(false);
+  });
+});
+
+describe('physical entropy engine', () => {
+  it('mixes entropy words and returns normalized [0, 1) samples', () => {
+    const pool = new Uint32Array([1, 2, 3, 4]);
+    const before = readNormalizedEntropy(pool, () => 0x12345678);
+    mixEntropyPool(pool, -58.42);
+    mixEntropyPool(pool, 1420.5);
+    const after = readNormalizedEntropy(pool, () => 0x12345678);
+    expect(before).toBeGreaterThanOrEqual(0);
+    expect(before).toBeLessThan(1);
+    expect(after).toBeGreaterThanOrEqual(0);
+    expect(after).toBeLessThan(1);
+    expect(after).not.toBe(before);
+  });
+
+  it('tracks active physical sources and outputs bounded smooth FlameForces', () => {
+    let tick = 1000;
+    const src = createPhysicalEntropySource(() => {
+      tick = (tick * 1664525 + 1013904223) >>> 0;
+      return tick;
+    });
+    src.pushAudioEntropy(-45, 1320);
+    src.pushTimingEntropy(Date.now(), 82);
+
+    const sources = src.getActiveSources();
+    expect(sources).toContain('crypto');
+    expect(sources).toContain('mic');
+    expect(sources).toContain('hr-timing');
+
+    for (let i = 0; i < 30; i++) {
+      const f = src.step(0.016, i % 2 === 0 ? 0.4 : 0);
+      expect(f.draftX).toBeGreaterThanOrEqual(-1);
+      expect(f.draftX).toBeLessThanOrEqual(1);
+      expect(f.tipCurl).toBeGreaterThanOrEqual(-1);
+      expect(f.tipCurl).toBeLessThanOrEqual(1);
+      expect(f.flicker).toBeGreaterThanOrEqual(0);
+      expect(f.flicker).toBeLessThanOrEqual(1);
+      expect(f.shimmer).toBeGreaterThanOrEqual(0);
+      expect(f.shimmer).toBeLessThanOrEqual(1);
+    }
   });
 });

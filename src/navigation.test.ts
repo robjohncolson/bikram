@@ -8,6 +8,7 @@ describe('Bikram 26 & 2 navigation', () => {
     expect(navigationSection('/pace')).toBe('practice');
     expect(navigationSection('/sequence')).toBe('sequence');
     expect(navigationSection('/pose/camel')).toBe('sequence');
+    expect(navigationSection('/nadi-shodhana')).toBe('breath');
     expect(navigationSection('/missing')).toBeUndefined();
   });
 
