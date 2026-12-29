@@ -40,18 +40,16 @@ The existing engine (`src/pacer/programs.ts`, `src/pacer/timeline.ts`, `src/pace
 
 ## 2. Phase 1 — Modular 26-Card Deck & Ladder Flow
 
-### 2.1 Today's Deck (`/` home screen)
+### 2.1 Serene Threshold & Quiet 26-Pip Stamp Bar (`/` home screen)
 
-A clean, scannable grid or list of all 26 cards in canonical sequence order (`01`–`26`).
+Keep `/` as the calm, centered breathing disc with the live 3D figure, **defaulting always to Pose #1 (`Pranayama`)**, zero wall of cards, and zero sensory overload:
 
-Each card displays:
-- Sequence number (`01`–`26`) and posture name.
-- **Today's tally dots** (e.g., `01 Pranayama •••`, `02 Half Moon ••`, `03 Awkward •`, `04–26` blank).
-- **Recency patina** (instead of streaks): freshly hit cards glow slightly warmer; cards untouched for days gently cool/mute using existing CSS custom properties.
-- **Last-hit micro-summary** (optional, once data exists): e.g., `2:14 PM · ~7/8 br · 82→116 bpm`.
-- **1-set / 2-set toggle**: Deck-level preference **defaulting to 2 sets** (studio default), with a `1 set` toggle when launching shorter hits, passing `sets: 1 | 2` into `ClassProgram` (`firstSetOnly` in `src/pacer/programs.ts` already handles trimming).
-
-Monolithic programs (`Full class`, `Short class`) remain accessible as quiet secondary links below/beside the deck ("Play all") rather than dominating the screen.
+- **One prominent `Begin` button:** Always starts from `#1` by default (or the chosen pose/ladder when explicitly selected via `Jump to pose` or URL query), flowing naturally in canonical order and auto-logging every completed card to IndexedDB.
+- **Quiet 26-pip sequence stamp bar:** A single minimalist row of 26 pips showing which cards were touched and how often (`0`, `1`, `2`, `3+` hits) over the active window (`Today` or `Rolling 7 days`), without text clutter or broken-streak guilt.
+- **Collapsed-by-default drawers:**
+  - **`Jump to pose`** — compact list of `#01`–`#26` to start from any pose, launch a `1 → N` ladder, open its `Guide` (`/pose/:id`), or run `Short class`.
+  - **`Audio & pace`** — holds `2 sets` (default) / `1 set`, `Today` / `7 days` stamp window, breath pace (`6 · 6` / `4 · 4`), breath sound, narration, volume, and JSON backup export/import.
+- *(Removed: "Deal me one" wildcard button and expanded 26-card landing grid — both added unnecessary cognitive load.)*
 
 ### 2.2 Low-Executive-Function Actions
 
@@ -61,9 +59,9 @@ Monolithic programs (`Full class`, `Short class`) remain accessible as quiet sec
 
 ### 2.3 Untouched Cards (Non-Nagging Affordances)
 
-- **Coverage window toggle:** Switch the deck's dots/patina between **Today** and **Rolling 7 Days**, so piecemeal weekend sessions feel cumulative rather than resetting every midnight.
-- **Frontier indicator:** A quiet hairline or subtle marker on `#N+1`, the card immediately past today's highest reached ladder pose (e.g., `#4` waiting after a `1 → 3` ladder).
-- **"Deal me one" wildcard button:** One button that picks and immediately launches a single untouched card (or the frontier card) for when you have 2–3 minutes and zero spare decision-making energy.
+- **Coverage window toggle (inside `Audio & pace`):** Switch the 26-pip stamp bar between **Today** and **Rolling 7 Days**, so piecemeal weekend sessions feel cumulative rather than resetting every midnight.
+- **Subtle pip contrast:** Hit pips rise and warm in ember; untouched pips remain quiet until reached.
+- **Default `#1` with optional skip:** Always starts cleanly at `#1` (`Pranayama`), with `Jump to pose` (collapsed by default) to start at any pose or run a `1 → N` ladder.
 
 ### 2.4 Route & Query Design
 

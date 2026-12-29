@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { FULL_CLASS, compileClassTimeline, ladderProgram, snapshotAt } from '../pacer';
-import { poses } from '../data';
 import { Practice } from './Practice';
 import { StudioStage } from './StudioStage';
 
@@ -14,37 +13,26 @@ function renderPractice(path = '/') {
   );
 }
 
-describe('Practice Today\'s Deck & StudioStage', () => {
-  it('renders all 26 cards at / with 2 sets default, coverage toggle, Deal me one, ladder controls, and no remedial UI', () => {
+describe('Practice serene threshold & StudioStage', () => {
+  it('renders a calm threshold at / defaulting to #1 with 26-pip stamp strip, collapsed Jump to pose & Audio & pace, and no overload', () => {
     const html = renderPractice('/');
     expect(html).toContain('26 &amp; 2');
-    expect(html).toContain('2 sets');
-    expect(html).toContain('1 set');
-    expect(html).toContain('Today');
-    expect(html).toContain('7 days');
-    expect(html).toContain('Deal me one');
+    expect(html).toContain('Starts at #1');
+    expect(html).toContain('pr-stamp-strip');
+    expect((html.match(/class="pr-stamp-pip"/g) ?? []).length).toBe(26);
+    expect(html).toContain('Begin');
+    expect(html).toContain('Jump to pose');
     expect(html).toContain('Audio &amp; pace');
-    expect(html).toContain('Full 26 &amp; 2');
-    expect(html).toContain('Short class');
+    expect(html).toContain('href="/sensors"');
     expect(html).toContain('href="/editor"');
-    expect(html).toContain('Timeline editor');
 
-    // 2 sets defaults to aria-pressed="true"
-    expect(html).toMatch(/aria-pressed="true"[^>]*>2 sets</);
-    expect(html).toMatch(/aria-pressed="false"[^>]*>1 set</);
-
-    // Every posture card is rendered with a Guide link; ladder controls on #2..#26
-    for (const pose of poses) {
-      expect(html).toContain(`href="/pose/${pose.id}"`);
-      if (pose.order >= 2) {
-        expect(html).toContain(`aria-label="Run 1 to ${pose.order}"`);
-      }
-    }
-
+    // No clutter or retired controls on initial load
+    expect(html).not.toContain('Deal me one');
+    expect(html).not.toContain('deck-grid');
+    expect(html).not.toContain('pr-picker-list');
     expect(html).not.toContain('Remedial');
     expect(html).not.toContain('Flagged');
     expect(html).not.toContain('Qigong');
-    expect(html).not.toContain('Library');
   });
 
   it('shows selection banner for ?from=N, ?card=N, ?ladder=N, and ?program=short', () => {

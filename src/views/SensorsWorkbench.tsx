@@ -4,6 +4,7 @@ import { clipFor, playClip, silenceVoice, speak } from '../pacer';
 import {
   createHeartRateClient,
   createMicBreathProbe,
+  isLikelyBluetoothMic,
   isWebBluetoothSupported,
   listAudioInputs,
   summarizeRrIntervals,
@@ -238,13 +239,14 @@ export function SensorsWorkbench() {
     }
   }, []);
 
-  const startMic = useCallback(async () => {
+  const startMic = useCallback(async (deviceIdOverride?: string) => {
     setMicError('');
     setBreathEvents([]);
     setFrame(null);
+    const chosenId = deviceIdOverride ?? (selectedMicId || undefined);
     try {
       const info = await probeRef.current?.start({
-        deviceId: selectedMicId || undefined,
+        deviceId: chosenId,
         mode: probeMode,
       });
       if (info) {
@@ -257,6 +259,12 @@ export function SensorsWorkbench() {
       setMicActive(false);
     }
   }, [selectedMicId, probeMode, refreshMics]);
+
+  const builtInMicFallback = useMemo(
+    () => mics.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default'),
+    [mics],
+  );
+  const usingBluetoothMic = Boolean(trackInfo && isLikelyBluetoothMic(trackInfo.label));
 
   const stopMic = useCallback(() => {
     probeRef.current?.stop();
@@ -352,7 +360,7 @@ export function SensorsWorkbench() {
           </div>
 
           <p className="sw-hint">
-            Enable Heart Rate Sensor in the Beats app once. On the earbuds, <strong>double-press and hold the &ldquo;b&rdquo; button</strong> until you hear the tone so they broadcast as <code>Powerbeats HR</code>.
+            Being paired for Windows audio alone does not advertise BLE <code>0x180D</code>. Enable Heart Rate Sensor in the Beats app once, put <strong>both earbuds in your ears</strong>, and <strong>double-press and hold the &ldquo;b&rdquo; button</strong> until you hear the tone so they broadcast as <code>Powerbeats HR</code>. (If Windows still hides them, try Android Chrome.)
           </p>
 
           {!btSupported && (
@@ -553,6 +561,24 @@ export function SensorsWorkbench() {
               {trackInfo.sampleRate ? ` · ${trackInfo.sampleRate} Hz` : ''}
               {` · NS ${formatBool(trackInfo.noiseSuppression)} · EC ${formatBool(trackInfo.echoCancellation)} · AGC ${formatBool(trackInfo.autoGainControl)}`}
             </p>
+          )}
+
+          {usingBluetoothMic && builtInMicFallback && (
+            <div className="sw-note sw-actions">
+              <span>
+                Grabbed the Bluetooth headset mic (can degrade earbuds to HFP call mode).
+              </span>
+              <button
+                type="button"
+                className="sw-btn-primary"
+                onClick={() => {
+                  setSelectedMicId(builtInMicFallback.deviceId);
+                  void startMic(builtInMicFallback.deviceId);
+                }}
+              >
+                Switch to built-in mic
+              </button>
+            </div>
           )}
 
           <div className="sw-meter-block">

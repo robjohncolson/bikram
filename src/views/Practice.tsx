@@ -17,14 +17,16 @@ import {
 import type { BreathAudioStyle, ClassAudioEngine, ClassProgram, ClassTimeline, WakeLock } from '../pacer';
 import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
+import { PoseFigure } from '../components/PoseFigure';
+import { PoseMotion } from '../components/PoseMotion';
 import { preloadRig } from '../components/rigPreload';
+import { useRestingBreath } from '../components/useRestingBreath';
 import {
   buildSegmentSnapshots,
   exportCardHitsJson,
   getAllCardHits,
   importCardHitsJson,
   localDateKey,
-  pickWildcardOrder,
   recordCardHit,
   summarizeDeck,
 } from '../storage';
@@ -37,7 +39,7 @@ const STORAGE_KEY = 'bikram-practice-v3';
 const LEGACY_STORAGE_KEY = 'bikram-practice-v2';
 const LOGGED_TOAST_MS = 2400;
 
-type PracticeState = 'deck' | 'active' | 'paused' | 'closing' | 'complete';
+type PracticeState = 'threshold' | 'active' | 'paused' | 'closing' | 'complete';
 
 interface PracticePrefs {
   sets: 1 | 2;
@@ -98,10 +100,6 @@ function makeRunId(): string {
 
 function shortPoseName(pose: Pose): string {
   return pose.englishName.replace(/\s+Pose$/i, '');
-}
-
-function formatHitTime(epochMs: number): string {
-  return new Date(epochMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 interface ParsedSelection {
@@ -180,8 +178,9 @@ export function Practice() {
   const dataRouter = useContext(UNSAFE_DataRouterContext);
 
   const [prefs, setPrefs] = useState<PracticePrefs>(restorePrefs);
-  const [state, setState] = useState<PracticeState>('deck');
+  const [state, setState] = useState<PracticeState>('threshold');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [cardHits, setCardHits] = useState<CardHit[]>([]);
   const [transferMsg, setTransferMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -190,7 +189,7 @@ export function Practice() {
   const selectionKey = practiceQuery(search);
   const appliedKey = useRef(selectionKey);
   useEffect(() => {
-    if (state !== 'deck' || appliedKey.current === selectionKey) return;
+    if (state !== 'threshold' || appliedKey.current === selectionKey) return;
     appliedKey.current = selectionKey;
     setSelection(parseSelection(selectionKey));
   }, [selectionKey, state]);
@@ -450,6 +449,7 @@ export function Practice() {
       setLoggedToast(null);
       setClockSec(0);
       setSettingsOpen(false);
+      setPickerOpen(false);
       setCompletedNextOrder(null);
 
       engine.updatePrefs({
@@ -484,15 +484,7 @@ export function Practice() {
     [launchProgram],
   );
 
-  const startClassProgram = useCallback(
-    (prog: ClassProgram, setsOverride?: 1 | 2) => {
-      const sets = setsOverride ?? (prog.id === 'short' ? 1 : 2);
-      launchProgram(prog, { mode: 'class', sets });
-    },
-    [launchProgram],
-  );
-
-  const startSelection = useCallback(() => {
+  const startPrimary = useCallback(() => {
     const sets = selection.sets ?? prefs.sets;
     if (selection.kind === 'ladder' && selection.order !== null) {
       startLadder(selection.order, sets);
@@ -502,9 +494,11 @@ export function Practice() {
     ) {
       startFromCard(selection.order, sets);
     } else if (selection.kind === 'short') {
-      startClassProgram(SHORT_CLASS, 1);
+      launchProgram(SHORT_CLASS, { mode: 'class', sets: 1 });
+    } else {
+      startFromCard(1, sets);
     }
-  }, [selection, prefs.sets, startLadder, startFromCard, startClassProgram]);
+  }, [selection, prefs.sets, startLadder, startFromCard, launchProgram]);
 
   const togglePause = useCallback(() => {
     const engine = engineRef.current;
@@ -532,7 +526,7 @@ export function Practice() {
     setClockSec(0);
     ladderEndOrderRef.current = null;
     setCompletedNextOrder(null);
-    setState('deck');
+    setState('threshold');
   }, [logCompletedPosesAt, clearToastTimer]);
 
   const snapshot = useMemo(() => snapshotAt(activeTimeline, clockSec), [activeTimeline, clockSec]);
@@ -558,7 +552,7 @@ export function Practice() {
     setPrefs((p) => ({ ...p, muted: !p.muted }));
   }, []);
 
-  // Keyboard controls while running
+  // Keyboard controls
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const t = ev.target as HTMLElement | null;
@@ -576,10 +570,9 @@ export function Practice() {
       }
       if (ev.code === 'Space') {
         if (ev.repeat) return;
-        if (stateRef.current === 'active' || stateRef.current === 'paused') {
-          ev.preventDefault();
-          togglePause();
-        }
+        ev.preventDefault();
+        if (stateRef.current === 'threshold') startPrimary();
+        else if (stateRef.current === 'active' || stateRef.current === 'paused') togglePause();
       } else if (ev.key === 'ArrowLeft') {
         if (stateRef.current === 'active' || stateRef.current === 'paused') {
           ev.preventDefault();
@@ -596,7 +589,7 @@ export function Practice() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePause, skipPose, toggleMute]);
+  }, [startPrimary, togglePause, skipPose, toggleMute]);
 
   const deckStats = useMemo(() => summarizeDeck(cardHits), [cardHits]);
   const windowCounts =
@@ -605,11 +598,6 @@ export function Practice() {
     prefs.coverageWindow === '7d' ? deckStats.weekTotalHits : deckStats.todayTotalHits;
   const windowUniqueCards =
     prefs.coverageWindow === '7d' ? deckStats.weekUniqueCards : deckStats.todayUniqueCards;
-
-  const dealWildcard = useCallback(() => {
-    const order = pickWildcardOrder(cardHits, prefs.coverageWindow);
-    startFromCard(order);
-  }, [cardHits, prefs.coverageWindow, startFromCard]);
 
   const handleExport = useCallback(async () => {
     try {
@@ -644,6 +632,9 @@ export function Practice() {
 
   const selectionPose =
     selection.order !== null ? poses.find((p) => p.order === selection.order) : undefined;
+  const previewPose = selectionPose ?? poses[0];
+  const restingBreath = useRestingBreath(prefs.pace);
+
   const selectionBannerText =
     selection.kind === 'ladder' && selectionPose
       ? `Ladder 1 → ${selectionPose.order} · ${selectionPose.englishName}`
@@ -655,77 +646,40 @@ export function Practice() {
             ? 'Short class · 8 postures'
             : null;
 
+  const stampSummary = `${windowUniqueCards} of ${poses.length} cards touched ${prefs.coverageWindow === '7d' ? 'in 7 days' : 'today'}, ${windowTotalHits} total hits`;
+
   return (
     <div className="page pr-page">
-      <div className="container pr-deck-shell">
-        <header className="pr-deck-head">
-          <div className="pr-deck-title-group">
-            <p className="eyebrow">Bikram Hot Yoga</p>
-            <h1 className="pr-title">26 &amp; 2</h1>
-            <p className="pr-meta">
-              {windowTotalHits > 0
-                ? `${prefs.coverageWindow === '7d' ? '7 days' : 'Today'} · ${windowTotalHits} hit${windowTotalHits === 1 ? '' : 's'} across ${windowUniqueCards} card${windowUniqueCards === 1 ? '' : 's'}`
-                : 'Tap any card — flows in order until you check out.'}
-            </p>
+      <div className="pr-threshold">
+        <div className="pr-disc" aria-hidden="true">
+          <div className="pr-disc-ring" data-breath={restingBreath.phase} />
+          <div className="pr-disc-figure">
+            {previewPose.motion ? (
+              <PoseMotion
+                motion={previewPose.motion}
+                size={180}
+                autoplay={false}
+                showStages={false}
+                breath={restingBreath}
+                renderer="rig"
+              />
+            ) : (
+              <PoseFigure pose={previewPose} size={130} />
+            )}
           </div>
+        </div>
 
-          <div className="pr-deck-controls">
-            <div className="pr-seg" role="group" aria-label="Sets per card">
-              <button
-                type="button"
-                aria-pressed={prefs.sets === 2}
-                onClick={() => setPrefs((p) => ({ ...p, sets: 2 }))}
-              >
-                2 sets
-              </button>
-              <button
-                type="button"
-                aria-pressed={prefs.sets === 1}
-                onClick={() => setPrefs((p) => ({ ...p, sets: 1 }))}
-              >
-                1 set
-              </button>
-            </div>
-
-            <div className="pr-seg" role="group" aria-label="Coverage window">
-              <button
-                type="button"
-                aria-pressed={prefs.coverageWindow === 'today'}
-                onClick={() => setPrefs((p) => ({ ...p, coverageWindow: 'today' }))}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                aria-pressed={prefs.coverageWindow === '7d'}
-                onClick={() => setPrefs((p) => ({ ...p, coverageWindow: '7d' }))}
-              >
-                7 days
-              </button>
-            </div>
-
-            <button type="button" className="pr-deal-btn" onClick={dealWildcard}>
-              Deal me one
-            </button>
-
-            <button
-              type="button"
-              className="pr-settings-toggle"
-              aria-expanded={settingsOpen}
-              onClick={() => setSettingsOpen((v) => !v)}
-            >
-              Audio &amp; pace
-            </button>
-          </div>
-        </header>
-
-        {selectionBannerText && (
-          <div className="pr-selection-banner" role="region" aria-label="Selected practice">
-            <span>{selectionBannerText}</span>
-            <div className="pr-selection-actions">
-              <button type="button" className="pr-selection-begin" onClick={startSelection}>
-                Begin
-              </button>
+        <div className="pr-copy">
+          <p className="eyebrow">Bikram Hot Yoga</p>
+          <h1 className="pr-title">26 &amp; 2</h1>
+          <p className="pr-meta">
+            {windowTotalHits > 0
+              ? `${prefs.coverageWindow === '7d' ? '7 days' : 'Today'} · ${windowTotalHits} hit${windowTotalHits === 1 ? '' : 's'} across ${windowUniqueCards} card${windowUniqueCards === 1 ? '' : 's'}`
+              : `Starts at #1 · ${shortPoseName(poses[0])}`}
+          </p>
+          {selectionBannerText && (
+            <div className="pr-from-banner">
+              <span>{selectionBannerText}</span>
               <button
                 type="button"
                 className="pr-from-reset"
@@ -737,11 +691,154 @@ export function Practice() {
                 Reset
               </button>
             </div>
+          )}
+        </div>
+
+        <div className="pr-stamp-strip" role="img" aria-label={stampSummary}>
+          {poses.map((pose) => {
+            const count = windowCounts[pose.id] ?? 0;
+            const hitTier = count === 0 ? '0' : count === 1 ? '1' : count === 2 ? '2' : '3+';
+            const isSelected = selectionPose?.order === pose.order;
+            return (
+              <span
+                key={pose.id}
+                className="pr-stamp-pip"
+                data-hits={hitTier}
+                data-selected={isSelected ? 'true' : undefined}
+                title={`#${pose.order} ${shortPoseName(pose)}${count > 0 ? ` · ${count}` : ''}`}
+              />
+            );
+          })}
+        </div>
+
+        <div className="pr-actions">
+          <button type="button" className="pr-begin" onClick={startPrimary}>
+            Begin
+          </button>
+
+          <div className="pr-quiet-row">
+            <button
+              type="button"
+              className="pr-quiet-toggle"
+              aria-expanded={pickerOpen}
+              onClick={() => {
+                setPickerOpen((v) => !v);
+                setSettingsOpen(false);
+              }}
+            >
+              Jump to pose
+            </button>
+            <button
+              type="button"
+              className="pr-quiet-toggle"
+              aria-expanded={settingsOpen}
+              onClick={() => {
+                setSettingsOpen((v) => !v);
+                setPickerOpen(false);
+              }}
+            >
+              Audio &amp; pace
+            </button>
           </div>
+        </div>
+
+        {pickerOpen && (
+          <section className="pr-popover pr-picker" aria-label="Jump to pose or ladder">
+            <ul className="pr-picker-list">
+              {poses.map((pose) => {
+                const count = windowCounts[pose.id] ?? 0;
+                const effectivePose = prefs.sets === 1 ? firstSetOnly(pose) : pose;
+                const approxMin = Math.max(1, Math.round(poseGridSeconds(effectivePose, prefs.pace) / 60));
+                return (
+                  <li key={pose.id} className="pr-picker-item">
+                    <button
+                      type="button"
+                      className="pr-picker-start"
+                      onClick={() => startFromCard(pose.order)}
+                    >
+                      <span className="pr-picker-order">{String(pose.order).padStart(2, '0')}</span>
+                      <span className="pr-picker-name">{shortPoseName(pose)}</span>
+                      <span className="pr-picker-meta">
+                        ~{approxMin}m{count > 0 ? ` · ${count}×` : ''}
+                      </span>
+                    </button>
+                    {pose.order >= 2 && (
+                      <button
+                        type="button"
+                        className="pr-picker-ladder"
+                        aria-label={`Run 1 to ${pose.order}`}
+                        onClick={() => startLadder(pose.order)}
+                      >
+                        1 → {pose.order}
+                      </button>
+                    )}
+                    <Link className="pr-picker-guide" to={`/pose/${pose.id}`}>
+                      Guide
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="pr-picker-foot">
+              <button
+                type="button"
+                className="pr-secondary-btn"
+                onClick={() => launchProgram(SHORT_CLASS, { mode: 'class', sets: 1 })}
+              >
+                Short class (8 poses)
+              </button>
+            </div>
+          </section>
         )}
 
         {settingsOpen && (
           <section className="pr-popover" aria-label="Audio and pace preferences">
+            <div className="pr-field">
+              <div className="pr-field-head">
+                <span>Sets per card</span>
+                <span className="pr-field-val">{prefs.sets === 2 ? 'Classic 2 sets' : 'Single set'}</span>
+              </div>
+              <div className="pr-pills" role="group" aria-label="Sets per card">
+                <button
+                  type="button"
+                  aria-pressed={prefs.sets === 2}
+                  onClick={() => setPrefs((p) => ({ ...p, sets: 2 }))}
+                >
+                  2 sets
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={prefs.sets === 1}
+                  onClick={() => setPrefs((p) => ({ ...p, sets: 1 }))}
+                >
+                  1 set
+                </button>
+              </div>
+            </div>
+
+            <div className="pr-field">
+              <div className="pr-field-head">
+                <span>Stamp bar window</span>
+                <span className="pr-field-val">{prefs.coverageWindow === '7d' ? 'Rolling 7 days' : 'Today only'}</span>
+              </div>
+              <div className="pr-pills" role="group" aria-label="Coverage window">
+                <button
+                  type="button"
+                  aria-pressed={prefs.coverageWindow === 'today'}
+                  onClick={() => setPrefs((p) => ({ ...p, coverageWindow: 'today' }))}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={prefs.coverageWindow === '7d'}
+                  onClick={() => setPrefs((p) => ({ ...p, coverageWindow: '7d' }))}
+                >
+                  7 days
+                </button>
+              </div>
+            </div>
+
             <div className="pr-field">
               <div className="pr-field-head">
                 <span>Breath pace</span>
@@ -884,112 +981,14 @@ export function Practice() {
           </section>
         )}
 
-        <section className="deck-grid" aria-label="26 posture cards">
-          {poses.map((pose) => {
-            const count = windowCounts[pose.id] ?? 0;
-            const dotCount = Math.min(5, count);
-            const overflow = count - dotCount;
-            const recency = deckStats.recencyByPoseId[pose.id] ?? 'untouched';
-            const isFrontier = deckStats.todayTotalHits > 0 && pose.order === deckStats.frontierOrder;
-            const lastHit = deckStats.lastHitByPoseId[pose.id];
-            const daysSince = deckStats.daysSinceByPoseId[pose.id];
-            const effectivePose = prefs.sets === 1 ? firstSetOnly(pose) : pose;
-            const approxMin = Math.max(1, Math.round(poseGridSeconds(effectivePose, prefs.pace) / 60));
-
-            const recencyText = lastHit
-              ? daysSince === 0
-                ? formatHitTime(lastHit.completedAt)
-                : daysSince === 1
-                  ? '1d ago'
-                  : `${daysSince}d ago`
-              : null;
-
-            return (
-              <article
-                key={pose.id}
-                className="deck-card"
-                data-recency={recency}
-                data-frontier={isFrontier ? 'true' : undefined}
-              >
-                <button
-                  type="button"
-                  className="deck-card-main"
-                  aria-label={`Start from card ${pose.order}: ${pose.englishName}`}
-                  onClick={() => startFromCard(pose.order)}
-                >
-                  <div className="deck-card-top">
-                    <span className="deck-card-order">{String(pose.order).padStart(2, '0')}</span>
-                    {isFrontier && <span className="deck-frontier-pill">Frontier</span>}
-                    {count > 0 && (
-                      <span
-                        className="deck-tally"
-                        aria-label={`${count} hit${count === 1 ? '' : 's'} ${prefs.coverageWindow === '7d' ? 'in 7 days' : 'today'}`}
-                      >
-                        {Array.from({ length: dotCount }, (_, i) => (
-                          <span key={i} className="deck-dot" aria-hidden="true" />
-                        ))}
-                        {overflow > 0 && <span className="deck-overflow">+{overflow}</span>}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="deck-card-body">
-                    <h2 className="deck-card-name">{shortPoseName(pose)}</h2>
-                    <p className="deck-card-meta">
-                      <span>~{approxMin} min</span>
-                      {recencyText && <span>· {recencyText}</span>}
-                    </p>
-                  </div>
-                </button>
-
-                <div className="deck-card-foot">
-                  {pose.order >= 2 ? (
-                    <button
-                      type="button"
-                      className="deck-ladder-btn"
-                      aria-label={`Run 1 to ${pose.order}`}
-                      onClick={() => startLadder(pose.order)}
-                    >
-                      1 → {pose.order}
-                    </button>
-                  ) : (
-                    <span className="deck-card-foot-spacer" aria-hidden="true" />
-                  )}
-                  <Link className="deck-guide-link" to={`/pose/${pose.id}`}>
-                    Guide
-                  </Link>
-                </div>
-              </article>
-            );
-          })}
-        </section>
-
-        <footer className="pr-deck-footer">
-          <div className="pr-play-all" role="group" aria-label="Classic class runs">
-            <button
-              type="button"
-              className="pr-secondary-btn"
-              onClick={() => startClassProgram(FULL_CLASS, 2)}
-            >
-              Full 26 &amp; 2
-            </button>
-            <button
-              type="button"
-              className="pr-secondary-btn"
-              onClick={() => startClassProgram(SHORT_CLASS, 1)}
-            >
-              Short class
-            </button>
-          </div>
-          <div className="pr-dev-links">
-            <Link to="/sensors" className="pr-editor-link">
-              Sensors
-            </Link>
-            <Link to="/editor" className="pr-editor-link">
-              Timeline editor
-            </Link>
-          </div>
-        </footer>
+        <div className="pr-dev-links">
+          <Link to="/sensors" className="pr-editor-link">
+            Sensors
+          </Link>
+          <Link to="/editor" className="pr-editor-link">
+            Timeline editor
+          </Link>
+        </div>
       </div>
 
       {inSession &&
@@ -1019,7 +1018,7 @@ export function Practice() {
             </p>
             <div className="pr-complete-actions">
               <button type="button" className="pr-complete-btn" onClick={checkOut}>
-                Back to deck
+                Return
               </button>
               {completedNextOrder !== null && (
                 <button
