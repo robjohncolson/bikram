@@ -23,8 +23,6 @@ describe('parseHeartRateMeasurement (BLE 0x2A37)', () => {
   });
 
   it('parses 16-bit BPM with contact supported and detected', () => {
-    // flags: 0x01 (16-bit) | 0x04 (contact supported) | 0x02 (contact detected) = 0x07
-    // BPM 0x0118 = 280 little-endian -> [0x18, 0x01]
     const pkt = parseHeartRateMeasurement(dvOf([0x07, 0x18, 0x01]));
     expect(pkt.bpm).toBe(280);
     expect(pkt.is16Bit).toBe(true);
@@ -34,8 +32,6 @@ describe('parseHeartRateMeasurement (BLE 0x2A37)', () => {
   });
 
   it('skips energy expended field and decodes multiple RR intervals', () => {
-    // flags: 0x08 (energy expended) | 0x10 (RR present) = 0x18
-    // BPM: 60 (0x3c), Energy: 100 kJ (0x64, 0x00), RR1: 1024 (1000ms), RR2: 512 (500ms)
     const pkt = parseHeartRateMeasurement(
       dvOf([0x18, 60, 0x64, 0x00, 0x00, 0x04, 0x00, 0x02]),
     );
@@ -67,41 +63,111 @@ describe('summarizeRrIntervals', () => {
   });
 });
 
-describe('createBreathDetector', () => {
-  it('calibrates noise floor before triggering and prevents jitter double-counts', () => {
+describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
+  function calibrate(d: ReturnType<typeof createBreathDetector>, floor = -80) {
+    d.push(0, floor);
+    d.push(1, floor);
+    d.push(2.5, floor);
+  }
+
+  it('holds a 5-second inhale with a brief 0.1s dip as one single phase', () => {
     const d = createBreathDetector({ mode: 'standard', calibrationSec: 2 });
-    expect(d.push(0, -50).calibrating).toBe(true);
-    expect(d.push(1, -50).calibrating).toBe(true);
-    expect(d.push(2, -50).calibrating).toBe(false);
+    calibrate(d);
 
-    // First breath crosses enter threshold (+6 dB over -50 => -44)
-    const f1 = d.push(3, -38);
-    expect(f1.triggered?.kind).toBe('cycle');
-    expect(f1.confidence).toBe('clear');
-    expect(f1.count).toBe(1);
+    const bright = { centroidHz: 1850, highLowRatioDb: 4 };
+    expect(d.push(3.0, -64, bright).liveState).toBe('inhaling');
+    expect(d.push(4.5, -60, bright).triggered).toBeNull();
+    expect(d.push(4.9, -60, bright).triggered).toBeNull();
+    // Brief 0.1s dip below exit stays inside the same breath phase
+    expect(d.push(5.0, -79, bright).triggered).toBeNull();
+    expect(d.push(5.1, -62, bright).triggered).toBeNull();
+    expect(d.push(8.0, -62, bright).triggered).toBeNull();
 
-    // Staying loud or jittering slightly above exit does NOT double-count
-    expect(d.push(3.5, -39).triggered).toBeNull();
-    expect(d.push(4.0, -45).triggered).toBeNull();
-
-    // Drops below exit (-47.5) and re-arms, but blocked by refractory (2.2s)
-    expect(d.push(4.2, -50).armed).toBe(true);
-    expect(d.push(4.5, -38).triggered).toBeNull();
-
-    // After refractory window, triggers cycle 2
-    const f2 = d.push(5.6, -38);
-    expect(f2.triggered?.kind).toBe('cycle');
-    expect(f2.count).toBe(2);
+    // Silence longer than hangover (0.28s) closes the single phase
+    expect(d.push(8.15, -80).triggered).toBeNull();
+    const done = d.push(8.35, -80);
+    expect(done.triggered?.phase).toBe('inhale');
+    expect(done.triggered?.durationSec).toBe(5);
+    expect(done.inhaleCount).toBe(1);
+    expect(done.exhaleCount).toBe(0);
+    expect(done.breathCount).toBe(0);
   });
 
-  it('uses shorter refractory spacing in pulse (Kapalbhati) mode', () => {
+  it('ignores short transient clicks under minDurationSec', () => {
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 2 });
+    calibrate(d);
+
+    d.push(3.0, -60, { centroidHz: 2000, highLowRatioDb: 5 });
+    d.push(3.15, -60, { centroidHz: 2000, highLowRatioDb: 5 });
+    const done = d.push(3.5, -80);
+    expect(done.triggered).toBeNull();
+    expect(d.getEvents()).toHaveLength(0);
+  });
+
+  it('pairs bright inhale and warm exhale into 1 full breath cycle', () => {
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 2 });
+    calibrate(d);
+
+    // Bright inhale (3.0 -> 5.0)
+    const bright = { centroidHz: 1850, highLowRatioDb: 4 };
+    d.push(3.0, -60, bright);
+    d.push(5.0, -60, bright);
+    const inEv = d.push(5.4, -80);
+    expect(inEv.triggered?.phase).toBe('inhale');
+    expect(inEv.breathCount).toBe(0);
+
+    // Warm exhale (6.0 -> 8.0)
+    const warm = { centroidHz: 750, highLowRatioDb: -4 };
+    d.push(6.0, -60, warm);
+    d.push(8.0, -60, warm);
+    const exEv = d.push(8.4, -80);
+    expect(exEv.triggered?.phase).toBe('exhale');
+    expect(exEv.inhaleCount).toBe(1);
+    expect(exEv.exhaleCount).toBe(1);
+    expect(exEv.breathCount).toBe(1);
+    expect(exEv.confidence).toBe('clear');
+  });
+
+  it('self-corrects polarity via spectral contrast on the second phase', () => {
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 2 });
+    calibrate(d);
+
+    // Ambiguous/slightly bright first phase wrongly tagged inhale (highLow +0.5)
+    d.push(3.0, -60, { centroidHz: 1380, highLowRatioDb: 0.5 });
+    d.push(4.5, -60, { centroidHz: 1380, highLowRatioDb: 0.5 });
+    expect(d.push(4.9, -80).triggered?.phase).toBe('inhale');
+
+    // Much brighter second phase (+5.5 dB contrast >= 2.5 dB) corrects to inhale
+    d.push(5.5, -60, { centroidHz: 2100, highLowRatioDb: 6 });
+    d.push(7.0, -60, { centroidHz: 2100, highLowRatioDb: 6 });
+    expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+  });
+
+  it('supports manual flipPolarity for swapping alternation', () => {
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 2 });
+    calibrate(d);
+
+    d.push(3.0, -60, { centroidHz: 1800, highLowRatioDb: 3 });
+    d.push(4.5, -60, { centroidHz: 1800, highLowRatioDb: 3 });
+    expect(d.push(4.9, -80).triggered?.phase).toBe('inhale');
+
+    d.flipPolarity(); // pretends last phase was exhale, so next is inhale
+    d.push(5.5, -60);
+    d.push(7.0, -60);
+    expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+  });
+
+  it('counts rapid bursts in pulse (Kapalbhati) mode', () => {
     const d = createBreathDetector({ mode: 'pulse', calibrationSec: 1 });
     d.push(0, -50);
     d.push(1, -50);
 
-    expect(d.push(1.2, -38).triggered?.kind).toBe('pulse');
+    const p1 = d.push(1.2, -38);
+    expect(p1.triggered?.phase).toBe('pulse');
     d.push(1.4, -50);
-    expect(d.push(1.8, -38).triggered?.kind).toBe('pulse');
+    const p2 = d.push(1.8, -38);
+    expect(p2.triggered?.phase).toBe('pulse');
+    expect(p2.breathCount).toBe(2);
     expect(d.getEvents()).toHaveLength(2);
   });
 
@@ -109,7 +175,9 @@ describe('createBreathDetector', () => {
     const d = createBreathDetector({ mode: 'standard', calibrationSec: 1 });
     d.push(0, -24);
     d.push(1, -24);
-    const ev = d.push(2, -16);
+    d.push(2.0, -14);
+    d.push(3.0, -14);
+    const ev = d.push(3.4, -24);
     expect(ev.triggered?.confidence).toBe('noisy');
   });
 });

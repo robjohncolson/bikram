@@ -16,6 +16,9 @@ export {
 export type {
   BreathProbeMode,
   BreathProbeConfidence,
+  BreathPhaseKind,
+  BreathLiveState,
+  BreathSpectralFeatures,
   BreathProbeEvent,
   BreathDetectorFrame,
   AudioInputDevice,

@@ -45,6 +45,21 @@ function formatTime(epochMs: number): string {
   });
 }
 
+function liveStateLabel(state: BreathDetectorFrame['liveState']): string {
+  switch (state) {
+    case 'calibrating':
+      return 'Calibrating…';
+    case 'quiet':
+      return 'Quiet';
+    case 'inhaling':
+      return 'Inhaling';
+    case 'exhaling':
+      return 'Exhaling';
+    case 'pulse':
+      return 'Pulse';
+  }
+}
+
 function statusLabel(status: HrSensorStatus): string {
   switch (status) {
     case 'unsupported':
@@ -281,6 +296,10 @@ export function SensorsWorkbench() {
   const recalibrateMic = useCallback(() => {
     setBreathEvents([]);
     probeRef.current?.recalibrate();
+  }, []);
+
+  const swapPolarity = useCallback(() => {
+    probeRef.current?.flipPolarity();
   }, []);
 
   const downloadDiagnosticJson = useCallback(() => {
@@ -543,6 +562,9 @@ export function SensorsWorkbench() {
               </button>
             ) : (
               <>
+                <button type="button" className="sw-btn" onClick={swapPolarity}>
+                  Swap In/Out
+                </button>
                 <button type="button" className="sw-btn" onClick={recalibrateMic}>
                   Recalibrate floor
                 </button>
@@ -583,7 +605,7 @@ export function SensorsWorkbench() {
 
           <div className="sw-meter-block">
             <div className="sw-meter-head">
-              <span>Bandpass level (300–2500 Hz centered 1.1 kHz)</span>
+              <span>Breath band (220–3800 Hz)</span>
               <span>
                 {frame
                   ? `${frame.levelDb.toFixed(1)} dBFS · floor ${frame.floorDb.toFixed(1)} · SNR +${frame.snrDb.toFixed(1)} dB`
@@ -598,14 +620,26 @@ export function SensorsWorkbench() {
 
           <div className="sw-metrics">
             <div className="sw-metric">
-              <span className="sw-metric-label">Status</span>
+              <span className="sw-metric-label">State</span>
               <span className="sw-metric-val">
-                {!frame ? '—' : frame.calibrating ? 'Calibrating…' : frame.armed ? 'Armed' : 'In breath'}
+                {frame ? liveStateLabel(frame.liveState) : '—'}
               </span>
             </div>
             <div className="sw-metric">
-              <span className="sw-metric-label">Detected</span>
-              <span className="sw-metric-val sw-metric-bpm">{frame ? frame.count : 0}</span>
+              <span className="sw-metric-label">Full breaths</span>
+              <span className="sw-metric-val sw-metric-bpm">{frame ? frame.breathCount : 0}</span>
+            </div>
+            <div className="sw-metric">
+              <span className="sw-metric-label">In / Out</span>
+              <span className="sw-metric-val">
+                {frame ? `${frame.inhaleCount} in · ${frame.exhaleCount} out` : '0 in · 0 out'}
+              </span>
+            </div>
+            <div className="sw-metric">
+              <span className="sw-metric-label">Centroid</span>
+              <span className="sw-metric-val">
+                {frame?.centroidHz !== undefined ? `${Math.round(frame.centroidHz)} Hz` : '—'}
+              </span>
             </div>
             <div className="sw-metric">
               <span className="sw-metric-label">Signal</span>
@@ -614,16 +648,38 @@ export function SensorsWorkbench() {
           </div>
 
           {breathEvents.length > 0 && (
-            <ul className="sw-event-list" aria-label="Recent detected breath events">
-              {breathEvents.slice(0, 8).map((ev, i) => (
-                <li key={`${ev.tSec}-${i}`}>
-                  <span>{ev.tSec.toFixed(2)}s</span>
-                  <span>{ev.kind}</span>
-                  <span>+{ev.snrDb.toFixed(1)} dB</span>
-                  <span>{ev.confidence}</span>
-                </li>
-              ))}
-            </ul>
+            <div className="sw-log-wrap">
+              <table className="sw-log-table" aria-label="Recent detected breath events">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Phase</th>
+                    <th>Dur</th>
+                    <th>SNR</th>
+                    <th>Centroid</th>
+                    <th>Hi/Lo</th>
+                    <th>Signal</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {breathEvents.map((ev, i) => (
+                    <tr key={`${ev.tSec}-${i}`}>
+                      <td>{ev.tSec.toFixed(2)}s</td>
+                      <td>{ev.phase}</td>
+                      <td>{ev.durationSec > 0 ? `${ev.durationSec.toFixed(2)}s` : '—'}</td>
+                      <td>+{ev.snrDb.toFixed(1)} dB</td>
+                      <td>{ev.centroidHz !== undefined ? `${ev.centroidHz} Hz` : '—'}</td>
+                      <td>
+                        {ev.highLowRatioDb !== undefined
+                          ? `${ev.highLowRatioDb >= 0 ? '+' : ''}${ev.highLowRatioDb.toFixed(1)} dB`
+                          : '—'}
+                      </td>
+                      <td>{ev.confidence}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
 
