@@ -508,3 +508,31 @@
   white-space: nowrap;
   pointer-events: none;
 }
+
+.cm-sensor-bpm {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cm-ember);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cm-sensor-mic {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cm-faint);
+  flex: none;
+  transition: transform 0.15s, background 0.15s;
+}
+
+.cm-sensor-mic[data-state='inhaling'] {
+  background: var(--stretches);
+  transform: scale(1.3);
+}
+
+.cm-sensor-mic[data-state='exhaling'],
+.cm-sensor-mic[data-state='pulse'] {
+  background: var(--cm-ember);
+  transform: scale(1.3);
+}

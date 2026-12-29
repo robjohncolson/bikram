@@ -516,3 +516,33 @@
     transition: none;
   }
 }
+
+.pr-meta-btn {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
+  transition: color 0.15s;
+}
+
+.pr-meta-btn:hover,
+.pr-meta-btn[aria-expanded='true'] {
+  color: var(--text);
+}
+
+.pr-sensor-line {
+  font-size: 12.5px;
+  color: var(--ember-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.pr-log-drawer {
+  gap: 10px;
+}
+
+.pr-trace-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}

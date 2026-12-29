@@ -1,13 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { applyFigureFlag, getNeighbors, getPose, muscleById, poses } from '../data';
 import { NotFound } from './NotFound';
 import type { BreathCadence, MuscleId, Pose } from '../data';
 import { BodyMap } from '../components/BodyMap';
 import type { MuscleHighlight } from '../components/BodyMap';
+import { CardTrace } from '../components/CardTrace';
 import { PoseFigure } from '../components/PoseFigure';
 import { PoseMotion } from '../components/PoseMotion';
 import { useRestingBreath } from '../components/useRestingBreath';
+import { getHitsByPoseId } from '../storage';
+import type { CardHit } from '../storage';
 import './PoseDetail.css';
 
 /** Compact prev/next link shown above the header. */
@@ -72,7 +75,36 @@ export function PoseDetail() {
     window.scrollTo(0, 0);
   }, [id]);
 
+  const [poseHits, setPoseHits] = useState<CardHit[]>([]);
+  useEffect(() => {
+    if (!pose) {
+      setPoseHits([]);
+      return;
+    }
+    let alive = true;
+    void getHitsByPoseId(pose.id)
+      .then((hits) => {
+        if (alive) setPoseHits(hits);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [pose]);
+
   if (!pose) return <NotFound />;
+
+  // Number repeat hits per day chronologically so Hit #1 cold vs Hit #3 warm is clear
+  const numberedHits = (() => {
+    const byDate = new Map<string, number>();
+    return poseHits
+      .map((hit) => {
+        const next = (byDate.get(hit.dateKey) ?? 0) + 1;
+        byDate.set(hit.dateKey, next);
+        return { hit, dayNum: next };
+      })
+      .reverse();
+  })();
 
   const { prev, next } = getNeighbors(pose);
 
@@ -276,6 +308,22 @@ export function PoseDetail() {
             </section>
           )}
         </div>
+
+        {numberedHits.length > 0 && (
+          <section className="card pd-card pd-history">
+            <h2 className="pd-h">Observatory log</h2>
+            <div className="pd-history-list">
+              {numberedHits.slice(0, 20).map(({ hit, dayNum }) => (
+                <CardTrace
+                  key={hit.id}
+                  hit={hit}
+                  label={`Hit #${dayNum}`}
+                  showDate
+                />
+              ))}
+            </div>
+          </section>
+        )}
 
         {(prev || next) && (
           <nav className="pd-navcards" aria-label="Sequence navigation">

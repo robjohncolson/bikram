@@ -11,18 +11,38 @@ import {
   firstSetOnly,
   ladderProgram,
   poseGridSeconds,
+  segmentAtGlobalSec,
   sequenceFromProgram,
   snapshotAt,
 } from '../pacer';
 import type { BreathAudioStyle, ClassAudioEngine, ClassProgram, ClassTimeline, WakeLock } from '../pacer';
 import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
+import { CardTrace } from '../components/CardTrace';
 import { PoseFigure } from '../components/PoseFigure';
 import { PoseMotion } from '../components/PoseMotion';
 import { preloadRig } from '../components/rigPreload';
 import { useRestingBreath } from '../components/useRestingBreath';
 import {
+  createHeartRateClient,
+  createMicBreathProbe,
+  isCueWindowAt,
+  isLikelyBluetoothMic,
+  isWebBluetoothSupported,
+  listAudioInputs,
+  summarizeBreaths,
+  summarizeHeartRate,
+} from '../sensors';
+import type {
+  BreathLiveState,
+  BreathProbeMode,
+  HeartRateClient,
+  HrSensorStatus,
+  MicBreathProbe,
+} from '../sensors';
+import {
   buildSegmentSnapshots,
+  dateKeysForWindow,
   exportCardHitsJson,
   getAllCardHits,
   importCardHitsJson,
@@ -30,7 +50,13 @@ import {
   recordCardHit,
   summarizeDeck,
 } from '../storage';
-import type { CardHit, CardHitMode, CoverageWindow } from '../storage';
+import type {
+  BreathEvent,
+  CardHit,
+  CardHitMode,
+  CoverageWindow,
+  HeartRateSample,
+} from '../storage';
 import { practiceQuery, shouldBlockClassNavigation } from '../navigation';
 import { StudioStage } from './StudioStage';
 import './Practice.css';
@@ -49,6 +75,8 @@ interface PracticePrefs {
   voiceEnabled: boolean;
   volume: number;
   muted: boolean;
+  preferredMicId?: string;
+  cueGateMic: boolean;
 }
 
 const DEFAULT_PREFS: PracticePrefs = {
@@ -59,6 +87,7 @@ const DEFAULT_PREFS: PracticePrefs = {
   voiceEnabled: DEFAULT_AUDIO_PREFS.voiceEnabled,
   volume: DEFAULT_AUDIO_PREFS.volume,
   muted: DEFAULT_AUDIO_PREFS.muted,
+  cueGateMic: false,
 };
 
 function restorePrefs(): PracticePrefs {
@@ -80,6 +109,8 @@ function restorePrefs(): PracticePrefs {
           ? Math.min(1, Math.max(0, p.volume))
           : DEFAULT_PREFS.volume,
       muted: typeof p.muted === 'boolean' ? p.muted : DEFAULT_PREFS.muted,
+      preferredMicId: typeof p.preferredMicId === 'string' ? p.preferredMicId : undefined,
+      cueGateMic: typeof p.cueGateMic === 'boolean' ? p.cueGateMic : false,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -181,9 +212,28 @@ export function Practice() {
   const [state, setState] = useState<PracticeState>('threshold');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   const [cardHits, setCardHits] = useState<CardHit[]>([]);
   const [transferMsg, setTransferMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ————————————————————————————————————————————— Observatory Sensors
+  const [btSupported, setBtSupported] = useState(false);
+  const [hrStatus, setHrStatus] = useState<HrSensorStatus>('idle');
+  const [hrDeviceName, setHrDeviceName] = useState('');
+  const [hrError, setHrError] = useState('');
+  const [liveBpm, setLiveBpm] = useState<number | null>(null);
+  const hrClientRef = useRef<HeartRateClient | null>(null);
+
+  const [micActive, setMicActive] = useState(false);
+  const [micLabel, setMicLabel] = useState('');
+  const [micError, setMicError] = useState('');
+  const [breathLiveState, setBreathLiveState] = useState<BreathLiveState | null>(null);
+  const micProbeRef = useRef<MicBreathProbe | null>(null);
+  const micActiveRef = useRef(false);
+  micActiveRef.current = micActive;
+  const micSourceRef = useRef<'built-in' | 'default' | 'unknown'>('unknown');
+  const micModeRef = useRef<BreathProbeMode>('standard');
 
   const [selection, setSelection] = useState<ParsedSelection>(() => parseSelection(search));
   const selectionKey = practiceQuery(search);
@@ -257,7 +307,144 @@ export function Practice() {
   const loggedPoseIdxRef = useRef<Set<number>>(new Set());
   const skippedPoseIdxRef = useRef<Set<number>>(new Set());
   const poseEnteredAtRef = useRef<Map<number, number>>(new Map());
+  const poseHrSamplesRef = useRef<Map<number, HeartRateSample[]>>(new Map());
+  const poseBreathEventsRef = useRef<Map<number, BreathEvent[]>>(new Map());
+  const poseMicSeenRef = useRef<Set<number>>(new Set());
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Initialize persistent observatory sensor clients (survive card runs & checkouts)
+  useEffect(() => {
+    const supported = isWebBluetoothSupported();
+    setBtSupported(supported);
+    if (!supported) setHrStatus('unsupported');
+
+    const hrClient = createHeartRateClient({
+      onStatus: (status, detail) => {
+        setHrStatus(status);
+        if (status === 'error' && detail) setHrError(detail);
+        else if (status === 'connected' || status === 'idle') setHrError('');
+        if (status === 'idle' || status === 'disconnected') setLiveBpm(null);
+      },
+      onPacket: (pkt) => {
+        setLiveBpm(pkt.bpm);
+        const engine = engineRef.current;
+        if (!engine || (stateRef.current !== 'active' && stateRef.current !== 'closing')) return;
+        const sec = engine.currentSeconds();
+        const loc = segmentAtGlobalSec(activeTimelineRef.current, sec);
+        if (!loc) return;
+        const idx = loc.pose.index;
+        const list = poseHrSamplesRef.current.get(idx) ?? [];
+        list.push({
+          tSec: Math.max(0, Math.round((sec - loc.pose.startSec) * 10) / 10),
+          bpm: pkt.bpm,
+          ...(pkt.contactSupported ? { contact: pkt.contactDetected } : {}),
+          ...(pkt.rrMs.length > 0 ? { rrMs: pkt.rrMs } : {}),
+        });
+        poseHrSamplesRef.current.set(idx, list);
+      },
+    });
+    hrClientRef.current = hrClient;
+
+    const micProbe = createMicBreathProbe({
+      onFrame: (next) => {
+        setBreathLiveState(next.liveState);
+        if (!next.triggered) return;
+        const engine = engineRef.current;
+        if (!engine || stateRef.current !== 'active') return;
+        const sec = engine.currentSeconds();
+        const tl = activeTimelineRef.current;
+        if (prefsRef.current.cueGateMic && isCueWindowAt(tl.events, sec)) return;
+        const loc = segmentAtGlobalSec(tl, sec);
+        if (!loc) return;
+        const idx = loc.pose.index;
+        poseMicSeenRef.current.add(idx);
+        const ev = next.triggered;
+        const list = poseBreathEventsRef.current.get(idx) ?? [];
+        list.push({
+          tSec: Math.max(0, Math.round((sec - loc.pose.startSec) * 100) / 100),
+          segmentIndex: loc.segment.index,
+          kind: ev.phase === 'pulse' ? 'pulse' : 'cycle',
+          phase: ev.phase,
+          durationSec: ev.durationSec,
+          centroidHz: ev.centroidHz,
+          confidence: ev.confidence,
+          snrDb: ev.snrDb,
+        });
+        poseBreathEventsRef.current.set(idx, list);
+      },
+      onError: (msg) => {
+        setMicError(msg);
+        setMicActive(false);
+        setBreathLiveState(null);
+      },
+    });
+    micProbeRef.current = micProbe;
+
+    return () => {
+      hrClient.disconnect();
+      micProbe.stop();
+    };
+  }, []);
+
+  const connectHr = useCallback(async () => {
+    setHrError('');
+    try {
+      const info = await hrClientRef.current?.connect();
+      if (info) setHrDeviceName(info.deviceName);
+    } catch {
+      // status reported via callback
+    }
+  }, []);
+
+  const disconnectHr = useCallback(() => {
+    hrClientRef.current?.disconnect();
+    setHrDeviceName('');
+    setLiveBpm(null);
+  }, []);
+
+  const toggleBreathMic = useCallback(async () => {
+    const probe = micProbeRef.current;
+    if (!probe) return;
+    if (micActiveRef.current) {
+      probe.stop();
+      setMicActive(false);
+      setMicLabel('');
+      setBreathLiveState(null);
+      return;
+    }
+
+    setMicError('');
+    try {
+      const inputs = await listAudioInputs();
+      const preferred = prefsRef.current.preferredMicId;
+      const candidate =
+        (preferred ? inputs.find((d) => d.deviceId === preferred) : undefined) ??
+        inputs.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default');
+      let info = await probe.start({
+        deviceId: candidate?.deviceId,
+        mode: micModeRef.current,
+      });
+
+      // If first permission grant picked a Bluetooth headset mic, swap automatically to built-in array
+      if (isLikelyBluetoothMic(info.label)) {
+        const unlocked = await listAudioInputs();
+        const builtIn = unlocked.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default');
+        if (builtIn) {
+          info = await probe.start({ deviceId: builtIn.deviceId, mode: micModeRef.current });
+          setPrefs((p) => ({ ...p, preferredMicId: builtIn.deviceId }));
+        }
+      } else if (candidate?.deviceId) {
+        setPrefs((p) => ({ ...p, preferredMicId: candidate.deviceId }));
+      }
+
+      micSourceRef.current = isLikelyBluetoothMic(info.label) ? 'default' : 'built-in';
+      setMicLabel(info.label);
+      setMicActive(true);
+    } catch {
+      setMicActive(false);
+      setBreathLiveState(null);
+    }
+  }, []);
 
   const clearToastTimer = useCallback(() => {
     if (toastTimerRef.current !== null) {
@@ -283,8 +470,13 @@ export function Practice() {
   const logCompletedPosesAt = useCallback(
     (tl: ClassTimeline, sec: number) => {
       for (const tPose of tl.poses) {
-        if (sec >= tPose.startSec && sec < tPose.endSec && !poseEnteredAtRef.current.has(tPose.index)) {
-          poseEnteredAtRef.current.set(tPose.index, Date.now());
+        if (sec >= tPose.startSec && sec < tPose.endSec) {
+          if (!poseEnteredAtRef.current.has(tPose.index)) {
+            poseEnteredAtRef.current.set(tPose.index, Date.now());
+          }
+          if (micActiveRef.current) {
+            poseMicSeenRef.current.add(tPose.index);
+          }
         }
         if (
           sec >= tPose.endSec &&
@@ -295,6 +487,18 @@ export function Practice() {
           loggedPoseIdxRef.current.add(tPose.index);
           const completedAt = Date.now();
           const startedAt = poseEnteredAtRef.current.get(tPose.index) ?? completedAt;
+          const segments = buildSegmentSnapshots(tPose);
+          const hrSamples = poseHrSamplesRef.current.get(tPose.index);
+          const hrSummary = hrSamples ? summarizeHeartRate(hrSamples, segments) : undefined;
+          const breathEvents = poseBreathEventsRef.current.get(tPose.index);
+          const hadMic = poseMicSeenRef.current.has(tPose.index) || (breathEvents?.length ?? 0) > 0;
+          const breathSummary = hadMic
+            ? summarizeBreaths(breathEvents ?? [], segments, {
+                micSource: micSourceRef.current,
+                cueGated: prefsRef.current.cueGateMic,
+              })
+            : undefined;
+
           const hit: CardHit = {
             id: `${runIdRef.current}-${tPose.pose.id}-${tPose.index}`,
             runId: runIdRef.current,
@@ -307,7 +511,9 @@ export function Practice() {
             sets: runSetsRef.current,
             pace: runPaceRef.current,
             mode: runModeRef.current,
-            segments: buildSegmentSnapshots(tPose),
+            segments,
+            ...(hrSamples && hrSamples.length > 0 ? { hrSamples, hrSummary } : {}),
+            ...(hadMic ? { breathEvents: breathEvents ?? [], breathSummary } : {}),
           };
           void recordCardHit(hit).catch(() => {});
           setCardHits((prev) => [...prev, hit]);
@@ -390,7 +596,7 @@ export function Practice() {
     return () => window.removeEventListener('beforeunload', onUnload);
   }, [inSession]);
 
-  // Single continuous rAF loop driving clock, auto-logging, and partial-ladder stop
+  // Single continuous rAF loop driving clock, auto-logging, pose-aware mic mode, and partial-ladder stop
   useEffect(() => {
     if (state !== 'active' && state !== 'closing') return;
     let raf = 0;
@@ -401,6 +607,16 @@ export function Practice() {
         const sec = engine.currentSeconds();
         setClockSec(sec);
         logCompletedPosesAt(tl, sec);
+
+        // Auto-switch breath detector mode between standard holds and Kapalbhati pulse
+        if (micActiveRef.current && stateRef.current === 'active') {
+          const loc = segmentAtGlobalSec(tl, sec);
+          const wantedMode: BreathProbeMode = loc && loc.segment.barSec <= 1 ? 'pulse' : 'standard';
+          if (wantedMode !== micModeRef.current) {
+            micModeRef.current = wantedMode;
+            micProbeRef.current?.setMode(wantedMode);
+          }
+        }
 
         const isPartialLadder =
           runModeRef.current === 'ladder' &&
@@ -441,6 +657,9 @@ export function Practice() {
       loggedPoseIdxRef.current = new Set();
       skippedPoseIdxRef.current = new Set();
       poseEnteredAtRef.current = new Map([[0, Date.now()]]);
+      poseHrSamplesRef.current = new Map();
+      poseBreathEventsRef.current = new Map();
+      poseMicSeenRef.current = micActiveRef.current ? new Set([0]) : new Set();
 
       setActiveTimeline(tl);
       activeTimelineRef.current = tl;
@@ -450,6 +669,7 @@ export function Practice() {
       setClockSec(0);
       setSettingsOpen(false);
       setPickerOpen(false);
+      setLogOpen(false);
       setCompletedNextOrder(null);
 
       engine.updatePrefs({
@@ -599,6 +819,14 @@ export function Practice() {
   const windowUniqueCards =
     prefs.coverageWindow === '7d' ? deckStats.weekUniqueCards : deckStats.todayUniqueCards;
 
+  const recentWindowHits = useMemo(() => {
+    const keys = new Set(dateKeysForWindow(prefs.coverageWindow));
+    return [...cardHits]
+      .filter((h) => keys.has(h.dateKey))
+      .sort((a, b) => b.completedAt - a.completedAt)
+      .slice(0, 20);
+  }, [cardHits, prefs.coverageWindow]);
+
   const handleExport = useCallback(async () => {
     try {
       const json = await exportCardHitsJson();
@@ -648,6 +876,16 @@ export function Practice() {
 
   const stampSummary = `${windowUniqueCards} of ${poses.length} cards touched ${prefs.coverageWindow === '7d' ? 'in 7 days' : 'today'}, ${windowTotalHits} total hits`;
 
+  const sensorLineParts: string[] = [];
+  if (hrStatus === 'connected') {
+    sensorLineParts.push(liveBpm !== null ? `${liveBpm} bpm` : 'HR connected');
+  }
+  if (micActive) {
+    sensorLineParts.push(
+      breathLiveState === 'calibrating' ? 'Mic calibrating' : 'Mic listening',
+    );
+  }
+
   return (
     <div className="page pr-page">
       <div className="pr-threshold">
@@ -672,11 +910,25 @@ export function Practice() {
         <div className="pr-copy">
           <p className="eyebrow">Bikram Hot Yoga</p>
           <h1 className="pr-title">26 &amp; 2</h1>
-          <p className="pr-meta">
-            {windowTotalHits > 0
-              ? `${prefs.coverageWindow === '7d' ? '7 days' : 'Today'} · ${windowTotalHits} hit${windowTotalHits === 1 ? '' : 's'} across ${windowUniqueCards} card${windowUniqueCards === 1 ? '' : 's'}`
-              : `Starts at #1 · ${shortPoseName(poses[0])}`}
-          </p>
+          {windowTotalHits > 0 ? (
+            <button
+              type="button"
+              className="pr-meta pr-meta-btn"
+              aria-expanded={logOpen}
+              onClick={() => {
+                setLogOpen((v) => !v);
+                setSettingsOpen(false);
+                setPickerOpen(false);
+              }}
+            >
+              {`${prefs.coverageWindow === '7d' ? '7 days' : 'Today'} · ${windowTotalHits} hit${windowTotalHits === 1 ? '' : 's'} across ${windowUniqueCards} card${windowUniqueCards === 1 ? '' : 's'}`}
+            </button>
+          ) : (
+            <p className="pr-meta">{`Starts at #1 · ${shortPoseName(poses[0])}`}</p>
+          )}
+          {sensorLineParts.length > 0 && (
+            <p className="pr-sensor-line">{sensorLineParts.join(' · ')}</p>
+          )}
           {selectionBannerText && (
             <div className="pr-from-banner">
               <span>{selectionBannerText}</span>
@@ -724,6 +976,7 @@ export function Practice() {
               onClick={() => {
                 setPickerOpen((v) => !v);
                 setSettingsOpen(false);
+                setLogOpen(false);
               }}
             >
               Jump to pose
@@ -735,12 +988,40 @@ export function Practice() {
               onClick={() => {
                 setSettingsOpen((v) => !v);
                 setPickerOpen(false);
+                setLogOpen(false);
               }}
             >
               Audio &amp; pace
             </button>
           </div>
         </div>
+
+        {logOpen && recentWindowHits.length > 0 && (
+          <section className="pr-popover pr-log-drawer" aria-label="Observatory card log">
+            <div className="pr-field-head">
+              <span>{prefs.coverageWindow === '7d' ? 'Last 7 days' : 'Today'}</span>
+              <span className="pr-field-val">
+                {recentWindowHits.length} recent hit{recentWindowHits.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="pr-trace-list">
+              {recentWindowHits.map((hit) => {
+                const pose = poses.find((p) => p.id === hit.poseId);
+                const label = pose
+                  ? `#${pose.order} ${shortPoseName(pose)}`
+                  : `#${hit.poseOrder}`;
+                return (
+                  <CardTrace
+                    key={hit.id}
+                    hit={hit}
+                    label={label}
+                    showDate={prefs.coverageWindow === '7d'}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {pickerOpen && (
           <section className="pr-popover pr-picker" aria-label="Jump to pose or ladder">
@@ -958,6 +1239,55 @@ export function Practice() {
 
             <div className="pr-field pr-field-divider">
               <div className="pr-field-head">
+                <span>Observatory sensors</span>
+                <span className="pr-field-val">Passive recording</span>
+              </div>
+              <div className="pr-pills">
+                <button
+                  type="button"
+                  disabled={!btSupported || hrStatus === 'connecting'}
+                  aria-pressed={hrStatus === 'connected'}
+                  onClick={() =>
+                    hrStatus === 'connected' ? disconnectHr() : void connectHr()
+                  }
+                >
+                  {hrStatus === 'connected'
+                    ? `HR · ${liveBpm ?? '—'} bpm`
+                    : hrStatus === 'connecting'
+                      ? 'Connecting…'
+                      : 'Connect HR'}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={micActive}
+                  onClick={() => void toggleBreathMic()}
+                >
+                  {micActive ? 'Breath mic On' : 'Breath mic Off'}
+                </button>
+              </div>
+              {hrStatus === 'connected' && hrDeviceName && (
+                <p className="pr-transfer-msg">{hrDeviceName} · tap HR button to disconnect.</p>
+              )}
+              {hrError && <p className="pr-transfer-msg">{hrError}</p>}
+              {micActive && (
+                <>
+                  <p className="pr-transfer-msg">Mic: {micLabel || 'Active input'}</p>
+                  <div className="pr-pills">
+                    <button
+                      type="button"
+                      aria-pressed={prefs.cueGateMic}
+                      onClick={() => setPrefs((p) => ({ ...p, cueGateMic: !p.cueGateMic }))}
+                    >
+                      {prefs.cueGateMic ? 'Speaker cue-gate On' : 'Speaker cue-gate Off'}
+                    </button>
+                  </div>
+                </>
+              )}
+              {micError && <p className="pr-transfer-msg">{micError}</p>}
+            </div>
+
+            <div className="pr-field pr-field-divider">
+              <div className="pr-field-head">
                 <span>Card log backup</span>
                 <span className="pr-field-val">{cardHits.length} total saved</span>
               </div>
@@ -999,6 +1329,8 @@ export function Practice() {
             muted={prefs.muted}
             loggedCount={runLoggedCount}
             loggedToast={loggedToast}
+            liveBpm={hrStatus === 'connected' ? liveBpm : null}
+            breathLiveState={micActive ? breathLiveState : null}
             onTogglePause={togglePause}
             onToggleMute={toggleMute}
             onBack={() => skipPose(-1)}

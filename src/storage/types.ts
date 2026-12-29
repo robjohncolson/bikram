@@ -37,6 +37,9 @@ export interface BreathEvent {
   tSec: number;
   segmentIndex: number;
   kind: 'cycle' | 'pulse';
+  phase?: 'inhale' | 'exhale' | 'pulse';
+  durationSec?: number;
+  centroidHz?: number;
   confidence: ConfidenceLevel;
   snrDb?: number;
 }

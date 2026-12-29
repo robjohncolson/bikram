@@ -6,6 +6,7 @@ import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBr
 import { PoseMotion } from '../components/PoseMotion';
 import { holdUntilLoaded } from '../components/rigFallback';
 import type { ClassSnapshot } from '../pacer';
+import type { BreathLiveState } from '../sensors';
 import './StudioStage.css';
 
 export interface StudioStageProps {
@@ -14,6 +15,8 @@ export interface StudioStageProps {
   muted: boolean;
   loggedCount?: number;
   loggedToast?: string | null;
+  liveBpm?: number | null;
+  breathLiveState?: BreathLiveState | null;
   onTogglePause: () => void;
   onToggleMute: () => void;
   onBack: () => void;
@@ -96,6 +99,8 @@ export function StudioStage({
   muted,
   loggedCount = 0,
   loggedToast = null,
+  liveBpm = null,
+  breathLiveState = null,
   onTogglePause,
   onToggleMute,
   onBack,
@@ -205,6 +210,19 @@ export function StudioStage({
           </p>
         </div>
         <div className="cm-top-actions">
+          {breathLiveState !== null && (
+            <span
+              className="cm-sensor-mic"
+              data-state={breathLiveState}
+              aria-label={`Breath listener: ${breathLiveState}`}
+              title={`Breath mic: ${breathLiveState}`}
+            />
+          )}
+          {liveBpm !== null && (
+            <span className="cm-sensor-bpm" aria-label="Live heart rate">
+              {liveBpm} bpm
+            </span>
+          )}
           <span className="cm-master-clock" aria-label="Elapsed practice time">
             {formatClock(snapshot.seconds)} / {formatClock(snapshot.totalSec)}
           </span>

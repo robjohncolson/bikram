@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   createBreathDetector,
+  isCueWindowAt,
   isLikelyBluetoothMic,
   parseHeartRateMeasurement,
+  summarizeBreaths,
+  summarizeHeartRate,
   summarizeRrIntervals,
 } from './index';
+import type { TimelineEvent } from '../pacer';
+import type { BreathEvent, SegmentSnapshot } from '../storage';
 
 function dvOf(bytes: number[]): DataView {
   return new DataView(new Uint8Array(bytes).buffer);
@@ -188,5 +193,78 @@ describe('isLikelyBluetoothMic', () => {
     expect(isLikelyBluetoothMic('Bluetooth Headset')).toBe(true);
     expect(isLikelyBluetoothMic('Microphone Array (Realtek(R) Audio)')).toBe(false);
     expect(isLikelyBluetoothMic('Built-in Microphone')).toBe(false);
+  });
+});
+
+describe('telemetry summarizers', () => {
+  const segments: SegmentSnapshot[] = [
+    { index: 0, label: 'First set', kind: 'set', startSec: 0, endSec: 20, recommendedBreaths: 4, breathSec: 5, isPulse: false },
+    { index: 1, label: 'Rest', kind: 'rest', startSec: 20, endSec: 40, recommendedBreaths: 2, breathSec: 10, isPulse: false },
+  ];
+
+  it('summarizes heart rate and computes rest recovery drop', () => {
+    expect(summarizeHeartRate([], segments)).toBeUndefined();
+
+    const summary = summarizeHeartRate(
+      [
+        { tSec: 0, bpm: 80, contact: true },
+        { tSec: 10, bpm: 112, contact: true },
+        { tSec: 20, bpm: 108, contact: true },
+        { tSec: 35, bpm: 90, contact: true },
+        { tSec: 40, bpm: 92, contact: true },
+      ],
+      segments,
+    );
+    expect(summary).toEqual({
+      startBpm: 80,
+      peakBpm: 112,
+      minBpm: 80,
+      endBpm: 92,
+      recoveryDropBpm: 22,
+      sampleCount: 5,
+      hasRrIntervals: false,
+      contactQuality: 'good',
+    });
+  });
+
+  it('summarizes paired standard breaths and pulse bursts with confidence', () => {
+    const events: BreathEvent[] = [
+      { tSec: 2, segmentIndex: 0, kind: 'cycle', phase: 'inhale', confidence: 'clear' },
+      { tSec: 5, segmentIndex: 0, kind: 'cycle', phase: 'exhale', confidence: 'clear' },
+      { tSec: 8, segmentIndex: 0, kind: 'cycle', phase: 'inhale', confidence: 'faint' },
+      { tSec: 11, segmentIndex: 0, kind: 'cycle', phase: 'exhale', confidence: 'clear' },
+      { tSec: 14, segmentIndex: 0, kind: 'cycle', phase: 'inhale', confidence: 'faint' },
+    ];
+    expect(summarizeBreaths(events, segments, { micSource: 'built-in', cueGated: false })).toEqual({
+      heardCount: 2,
+      recommendedCount: 6,
+      confidence: 'clear',
+      micSource: 'built-in',
+      cueGated: false,
+    });
+
+    const pulses: BreathEvent[] = [
+      { tSec: 1, segmentIndex: 0, kind: 'pulse', phase: 'pulse', confidence: 'noisy' },
+      { tSec: 2, segmentIndex: 0, kind: 'pulse', phase: 'pulse', confidence: 'noisy' },
+    ];
+    expect(summarizeBreaths(pulses, segments, { micSource: 'built-in', cueGated: true })).toEqual({
+      heardCount: 2,
+      recommendedCount: 6,
+      confidence: 'noisy',
+      micSource: 'built-in',
+      cueGated: true,
+    });
+  });
+
+  it('detects spoken cue windows with padding', () => {
+    const events: TimelineEvent[] = [
+      { id: 'c1', atSec: 10, endSec: 13, kind: 'guide', text: 'Hold steady', poseIdx: 0, segIdx: 0 },
+      { id: 'ch', atSec: 20, endSec: 20, kind: 'chime', chime: 'change', poseIdx: 0, segIdx: 0 },
+    ];
+    expect(isCueWindowAt(events, 9.9)).toBe(true);
+    expect(isCueWindowAt(events, 11.5)).toBe(true);
+    expect(isCueWindowAt(events, 13.1)).toBe(true);
+    expect(isCueWindowAt(events, 14.0)).toBe(false);
+    expect(isCueWindowAt(events, 20.0)).toBe(false);
   });
 });

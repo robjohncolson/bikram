@@ -34,3 +34,9 @@ export {
   listAudioInputs,
   createMicBreathProbe,
 } from './breathProbe';
+
+export {
+  summarizeHeartRate,
+  summarizeBreaths,
+  isCueWindowAt,
+} from './telemetry';

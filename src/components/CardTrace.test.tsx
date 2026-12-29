@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { CardHit } from '../storage';
+import { CardTrace } from './CardTrace';
+
+const baseHit: CardHit = {
+  id: 'hit-1',
+  runId: 'run-1',
+  dateKey: '2026-12-29',
+  startedAt: Date.parse('2026-12-29T14:00:00'),
+  completedAt: Date.parse('2026-12-29T14:02:00'),
+  durationSec: 120,
+  poseId: 'half-moon',
+  poseOrder: 2,
+  sets: 2,
+  pace: 6,
+  mode: 'card',
+  segments: [
+    { index: 0, label: 'First set', kind: 'set', startSec: 0, endSec: 60, recommendedBreaths: 5, breathSec: 12, isPulse: false },
+    { index: 1, label: 'Rest', kind: 'rest', startSec: 60, endSec: 80, recommendedBreaths: 2, breathSec: 10, isPulse: false },
+  ],
+};
+
+describe('CardTrace', () => {
+  it('renders full HR + breath SVG trace and summary', () => {
+    const html = renderToStaticMarkup(
+      <CardTrace
+        hit={{
+          ...baseHit,
+          hrSamples: [
+            { tSec: 0, bpm: 82 },
+            { tSec: 50, bpm: 116 },
+            { tSec: 80, bpm: 89 },
+          ],
+          hrSummary: {
+            startBpm: 82,
+            peakBpm: 116,
+            minBpm: 82,
+            endBpm: 89,
+            recoveryDropBpm: 27,
+            sampleCount: 3,
+            hasRrIntervals: false,
+            contactQuality: 'good',
+          },
+          breathEvents: [
+            { tSec: 10, segmentIndex: 0, kind: 'cycle', phase: 'inhale', confidence: 'clear' },
+            { tSec: 16, segmentIndex: 0, kind: 'cycle', phase: 'exhale', confidence: 'clear' },
+          ],
+          breathSummary: {
+            heardCount: 6,
+            recommendedCount: 7,
+            confidence: 'clear',
+            micSource: 'built-in',
+            cueGated: false,
+          },
+        }}
+        label="Hit #3"
+      />,
+    );
+
+    expect(html).toContain('Hit #3');
+    expect(html).toContain('~6/7 breaths');
+    expect(html).toContain('HR 82 → 116 → 89');
+    expect(html).toContain('−27 rest');
+    expect(html).toContain('<polyline');
+    expect(html).toContain('ct-band-rest');
+    expect(html).toContain('data-phase="inhale"');
+    expect(html).toContain('data-phase="exhale"');
+  });
+
+  it('renders HR-only and breath-only cleanly', () => {
+    const hrOnly = renderToStaticMarkup(
+      <CardTrace
+        hit={{
+          ...baseHit,
+          hrSamples: [{ tSec: 10, bpm: 95 }],
+          hrSummary: {
+            startBpm: 95,
+            peakBpm: 95,
+            minBpm: 95,
+            endBpm: 95,
+            sampleCount: 1,
+            hasRrIntervals: false,
+            contactQuality: 'good',
+          },
+        }}
+      />,
+    );
+    expect(hrOnly).toContain('ct-hr-dot');
+    expect(hrOnly).toContain('HR 95 → 95 → 95');
+
+    const breathOnly = renderToStaticMarkup(
+      <CardTrace
+        hit={{
+          ...baseHit,
+          breathEvents: [{ tSec: 10, segmentIndex: 0, kind: 'cycle', phase: 'inhale', confidence: 'faint' }],
+          breathSummary: {
+            heardCount: 4,
+            recommendedCount: 7,
+            confidence: 'faint',
+            micSource: 'built-in',
+            cueGated: false,
+          },
+        }}
+      />,
+    );
+    expect(breathOnly).toContain('~4/7 breaths (faint)');
+    expect(breathOnly).not.toContain('<polyline');
+  });
+
+  it('omits SVG when no sensor data was recorded', () => {
+    const html = renderToStaticMarkup(<CardTrace hit={baseHit} />);
+    expect(html).toContain('2 min logged');
+    expect(html).not.toContain('<svg');
+  });
+});

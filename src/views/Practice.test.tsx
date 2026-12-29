@@ -86,6 +86,33 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).not.toContain('Flagged');
     expect(html).not.toContain('Tap stage to mark difficult');
     expect(html).not.toContain('End this class?');
+    expect(html).not.toContain('cm-sensor-bpm');
+    expect(html).not.toContain('cm-sensor-mic');
+  });
+
+  it('renders subtle HR and breath mic indicators in StudioStage when sensors are active', () => {
+    const timeline = compileClassTimeline(FULL_CLASS, { beatsPerBar: 6 });
+    const snap = snapshotAt(timeline, 5);
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/']}>
+        <StudioStage
+          snapshot={snap}
+          paused={false}
+          muted={false}
+          liveBpm={84}
+          breathLiveState="inhaling"
+          onTogglePause={vi.fn()}
+          onToggleMute={vi.fn()}
+          onBack={vi.fn()}
+          onNext={vi.fn()}
+          onCheckOut={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('84 bpm');
+    expect(html).toContain('cm-sensor-mic');
+    expect(html).toContain('data-state="inhaling"');
   });
 
   it('renders partial ladder snapshots with correct card count', () => {

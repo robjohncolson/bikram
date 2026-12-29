@@ -1,0 +1,149 @@
+import type { CardHit } from '../storage';
+import './CardTrace.css';
+
+export interface CardTraceProps {
+  hit: CardHit;
+  label?: string;
+  showDate?: boolean;
+}
+
+const SVG_W = 320;
+const SVG_H = 58;
+const HR_TOP = 6;
+const HR_BOTTOM = 36;
+const GRID_Y1 = 44;
+const GRID_Y2 = 54;
+const BREATH_Y1 = 40;
+const BREATH_Y2 = 50;
+
+function formatTimestamp(epochMs: number, showDate: boolean): string {
+  const d = new Date(epochMs);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (!showDate) return time;
+  const date = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return `${date} · ${time}`;
+}
+
+export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
+  const totalSec = Math.max(1, hit.durationSec);
+  const xAt = (tSec: number) => Math.max(0, Math.min(SVG_W, (tSec / totalSec) * SVG_W));
+
+  const hrSamples = hit.hrSamples ?? [];
+  const breathEvents = hit.breathEvents ?? [];
+  const hasTrace = hrSamples.length > 0 || breathEvents.length > 0;
+
+  let hrPoints = '';
+  let hrSingle: { x: number; y: number } | null = null;
+  if (hrSamples.length > 0) {
+    let minBpm = Infinity;
+    let maxBpm = -Infinity;
+    for (const s of hrSamples) {
+      if (s.bpm < minBpm) minBpm = s.bpm;
+      if (s.bpm > maxBpm) maxBpm = s.bpm;
+    }
+    const lo = minBpm - 4;
+    const hi = maxBpm + 4;
+    const span = Math.max(1, hi - lo);
+    const yAt = (bpm: number) => HR_BOTTOM - ((bpm - lo) / span) * (HR_BOTTOM - HR_TOP);
+
+    if (hrSamples.length === 1) {
+      hrSingle = { x: xAt(hrSamples[0].tSec), y: yAt(hrSamples[0].bpm) };
+    } else {
+      hrPoints = hrSamples
+        .map((s) => `${xAt(s.tSec).toFixed(1)},${yAt(s.bpm).toFixed(1)}`)
+        .join(' ');
+    }
+  }
+
+  const gridTicks: number[] = [];
+  for (const seg of hit.segments) {
+    if (seg.recommendedBreaths <= 0) continue;
+    const segLen = Math.max(0, seg.endSec - seg.startSec);
+    if (segLen <= 0) continue;
+    const step = segLen / seg.recommendedBreaths;
+    for (let i = 0; i < seg.recommendedBreaths; i++) {
+      gridTicks.push(xAt(seg.startSec + i * step + step * 0.5));
+    }
+  }
+
+  const summaryParts: string[] = [];
+  if (hit.breathSummary) {
+    const { heardCount, recommendedCount, confidence } = hit.breathSummary;
+    const confNote = confidence === 'clear' ? '' : ` (${confidence})`;
+    summaryParts.push(`~${heardCount}/${recommendedCount} breaths${confNote}`);
+  }
+  if (hit.hrSummary) {
+    const { startBpm, peakBpm, endBpm, recoveryDropBpm } = hit.hrSummary;
+    const dropNote = recoveryDropBpm ? ` · −${recoveryDropBpm} rest` : '';
+    summaryParts.push(`HR ${startBpm} → ${peakBpm} → ${endBpm}${dropNote}`);
+  }
+  if (summaryParts.length === 0) {
+    summaryParts.push(`${Math.max(1, Math.round(hit.durationSec / 60))} min logged`);
+  }
+
+  return (
+    <article className="ct">
+      <div className="ct-head">
+        <span className="ct-title">{label ?? `#${hit.poseOrder}`}</span>
+        <span className="ct-meta">
+          {formatTimestamp(hit.completedAt, showDate)} · {hit.sets} {hit.sets === 1 ? 'set' : 'sets'}
+        </span>
+      </div>
+
+      <p className="ct-summary">{summaryParts.join(' · ')}</p>
+
+      {hasTrace && (
+        <svg
+          className="ct-svg"
+          viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+          role="img"
+          aria-label={`Trace: ${summaryParts.join(', ')}`}
+          preserveAspectRatio="none"
+        >
+          {hit.segments
+            .filter((seg) => seg.kind === 'rest')
+            .map((seg) => {
+              const x1 = xAt(seg.startSec);
+              const x2 = xAt(seg.endSec);
+              return (
+                <rect
+                  key={`rest-${seg.index}`}
+                  className="ct-band-rest"
+                  x={x1}
+                  y={0}
+                  width={Math.max(1, x2 - x1)}
+                  height={SVG_H}
+                />
+              );
+            })}
+
+          {gridTicks.map((x, i) => (
+            <line
+              key={`g-${i}`}
+              className="ct-grid-tick"
+              x1={x}
+              y1={GRID_Y1}
+              x2={x}
+              y2={GRID_Y2}
+            />
+          ))}
+
+          {breathEvents.map((ev, i) => (
+            <line
+              key={`b-${i}`}
+              className="ct-breath-tick"
+              data-phase={ev.phase ?? ev.kind}
+              x1={xAt(ev.tSec)}
+              y1={BREATH_Y1}
+              x2={xAt(ev.tSec)}
+              y2={BREATH_Y2}
+            />
+          ))}
+
+          {hrPoints && <polyline className="ct-hr-line" points={hrPoints} />}
+          {hrSingle && <circle className="ct-hr-dot" cx={hrSingle.x} cy={hrSingle.y} r={3} />}
+        </svg>
+      )}
+    </article>
+  );
+}
