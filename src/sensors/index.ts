@@ -19,6 +19,8 @@ export type {
   BreathPhaseKind,
   BreathLiveState,
   BreathSpectralFeatures,
+  CalibrationSample,
+  PersonalBreathProfile,
   BreathProbeEvent,
   BreathDetectorFrame,
   AudioInputDevice,
@@ -30,6 +32,8 @@ export type {
 
 export {
   isLikelyBluetoothMic,
+  buildPersonalBreathProfile,
+  classifyWithProfile,
   createBreathDetector,
   listAudioInputs,
   createMicBreathProbe,

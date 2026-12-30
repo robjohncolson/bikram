@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildPersonalBreathProfile,
+  classifyWithProfile,
   createBreathDetector,
   createPhysicalEntropySource,
   isCueWindowAt,
@@ -185,6 +187,30 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     d.push(5.5, -60);
     d.push(7.0, -60);
     expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+  });
+
+  it('uses personal breath profile to classify Breath #1 accurately', () => {
+    const profile = buildPersonalBreathProfile([
+      { phase: 'inhale', centroidHz: 1850, highLowRatioDb: 4.2, snrDb: 17.5, durationSec: 2.8 },
+      { phase: 'exhale', centroidHz: 1120, highLowRatioDb: -1.8, snrDb: 28.0, durationSec: 3.0 },
+    ]);
+    expect(profile).not.toBeNull();
+    expect(profile!.inhaleDurationSec).toBe(2.8);
+    expect(profile!.exhaleDurationSec).toBe(3.0);
+
+    expect(
+      classifyWithProfile({ centroidHz: 1150, highLowRatioDb: -1.5, snrDb: 27.5 }, profile!),
+    ).toBe('exhale');
+    expect(
+      classifyWithProfile({ centroidHz: 1820, highLowRatioDb: 4.0, snrDb: 18.0 }, profile!),
+    ).toBe('inhale');
+
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 2, profile });
+    calibrate(d);
+    // Warm, louder breath arrives first -> immediately labeled 'exhale' on Breath #1
+    d.push(3.0, -52, { centroidHz: 1120, highLowRatioDb: -1.8 });
+    d.push(5.8, -52, { centroidHz: 1120, highLowRatioDb: -1.8 });
+    expect(d.push(6.2, -80).triggered?.phase).toBe('exhale');
   });
 
   it('counts rapid bursts in pulse (Kapalbhati) mode', () => {

@@ -8,10 +8,7 @@ import { SensorsProvider } from './sensors';
 import { navigationSection } from './navigation';
 import './App.css';
 
-// Unlisted dev workbenches: never linked in main navigation and kept out of landing bundle
-const TimelineEditor = lazy(() =>
-  import('./views/TimelineEditor').then((m) => ({ default: m.TimelineEditor })),
-);
+// Unlisted dev workbench: never linked in main navigation and kept out of landing bundle
 const SensorsWorkbench = lazy(() =>
   import('./views/SensorsWorkbench').then((m) => ({ default: m.SensorsWorkbench })),
 );
@@ -71,14 +68,6 @@ export default function App() {
           <Route path="/" element={<Practice />} />
           <Route path="/sequence" element={<Timeline />} />
           <Route path="/pose/:id" element={<PoseDetail />} />
-          <Route
-            path="/editor"
-            element={
-              <Suspense fallback={<p className="container">Loading timeline editor…</p>}>
-                <TimelineEditor />
-              </Suspense>
-            }
-          />
           <Route
             path="/nadi-shodhana"
             element={

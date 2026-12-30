@@ -29,11 +29,13 @@ import type {
   BreathLiveState,
   BreathProbeMode,
   MicBreathProbe,
+  PersonalBreathProfile,
 } from './breathProbe';
 import { createPhysicalEntropySource } from './entropy';
 import type { EntropySourceKind, PhysicalEntropySource } from './entropy';
 
 const STORAGE_KEY = 'bikram-sensors-v1';
+const PROFILE_STORAGE_KEY = 'bikram-breath-profile-v1';
 
 export type MicSourceKind = 'earbud' | 'built-in' | 'default' | 'unknown';
 
@@ -64,6 +66,9 @@ export interface SensorsContextValue {
   setMicMode(mode: BreathProbeMode): void;
   recalibrateMic(): void;
   flipBreathPolarity(): void;
+  breathProfile: PersonalBreathProfile | null;
+  saveBreathProfile(profile: PersonalBreathProfile): void;
+  clearBreathProfile(): void;
 
   entropy: PhysicalEntropySource;
   activeEntropySources: EntropySourceKind[];
@@ -101,6 +106,9 @@ const DEFAULT_VALUE: SensorsContextValue = {
   setMicMode: () => {},
   recalibrateMic: () => {},
   flipBreathPolarity: () => {},
+  breathProfile: null,
+  saveBreathProfile: () => {},
+  clearBreathProfile: () => {},
   entropy: FALLBACK_ENTROPY,
   activeEntropySources: ['crypto'],
   subscribeHrPackets: () => NOOP_UNSUB,
@@ -117,6 +125,30 @@ function loadPreferredMicId(): string {
     return typeof parsed.preferredMicId === 'string' ? parsed.preferredMicId : '';
   } catch {
     return '';
+  }
+}
+
+function loadBreathProfile(): PersonalBreathProfile | null {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<PersonalBreathProfile>;
+    if (
+      typeof p.inhaleCentroidHz === 'number' &&
+      typeof p.exhaleCentroidHz === 'number' &&
+      typeof p.inhaleHighLowDb === 'number' &&
+      typeof p.exhaleHighLowDb === 'number' &&
+      typeof p.inhaleSnrDb === 'number' &&
+      typeof p.exhaleSnrDb === 'number' &&
+      typeof p.inhaleDurationSec === 'number' &&
+      typeof p.exhaleDurationSec === 'number' &&
+      typeof p.calibratedAt === 'number'
+    ) {
+      return p as PersonalBreathProfile;
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -138,6 +170,9 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
   const [breathLiveState, setBreathLiveState] = useState<BreathLiveState | null>(null);
   const [breathDraft, setBreathDraft] = useState(0);
   const [activeEntropySources, setActiveEntropySources] = useState<EntropySourceKind[]>(['crypto']);
+  const [breathProfile, setBreathProfile] = useState<PersonalBreathProfile | null>(loadBreathProfile);
+  const breathProfileRef = useRef(breathProfile);
+  breathProfileRef.current = breathProfile;
 
   const entropyRef = useRef<PhysicalEntropySource | null>(null);
   if (!entropyRef.current) {
@@ -270,6 +305,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
         const info = await probe.start({
           deviceId: candidate?.deviceId,
           mode: micModeRef.current,
+          profile: breathProfileRef.current,
         });
         const unlocked = await refreshMics();
 
@@ -342,6 +378,26 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
     micProbeRef.current?.flipPolarity();
   }, []);
 
+  const saveBreathProfile = useCallback((profile: PersonalBreathProfile) => {
+    setBreathProfile(profile);
+    micProbeRef.current?.setProfile(profile);
+    try {
+      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    } catch {
+      // storage optional
+    }
+  }, []);
+
+  const clearBreathProfile = useCallback(() => {
+    setBreathProfile(null);
+    micProbeRef.current?.setProfile(null);
+    try {
+      localStorage.removeItem(PROFILE_STORAGE_KEY);
+    } catch {
+      // storage optional
+    }
+  }, []);
+
   const subscribeHrPackets = useCallback((listener: (pkt: ParsedHeartRatePacket) => void) => {
     hrListenersRef.current.add(listener);
     return () => {
@@ -383,6 +439,9 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       setMicMode,
       recalibrateMic,
       flipBreathPolarity,
+      breathProfile,
+      saveBreathProfile,
+      clearBreathProfile,
       entropy,
       activeEntropySources,
       subscribeHrPackets,
@@ -414,6 +473,9 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       setMicMode,
       recalibrateMic,
       flipBreathPolarity,
+      breathProfile,
+      saveBreathProfile,
+      clearBreathProfile,
       entropy,
       activeEntropySources,
       subscribeHrPackets,

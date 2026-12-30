@@ -396,22 +396,16 @@
   border-color: var(--border-strong);
 }
 
-.pr-dev-links {
-  margin-top: 6px;
-  display: inline-flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.pr-editor-link {
-  font-size: 12.5px;
+.pr-diag-link {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: 12px;
   color: var(--text-faint);
   text-decoration: underline;
   text-underline-offset: 3px;
-  transition: color 0.15s;
 }
 
-.pr-editor-link:hover {
+.pr-diag-link:hover {
   color: var(--text-soft);
 }
 

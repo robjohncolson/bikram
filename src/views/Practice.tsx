@@ -18,6 +18,7 @@ import {
 import type { BreathAudioStyle, ClassAudioEngine, ClassProgram, ClassTimeline, WakeLock } from '../pacer';
 import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
+import { BreathCalibration } from '../components/BreathCalibration';
 import { CardTrace } from '../components/CardTrace';
 import { PoseFigure } from '../components/PoseFigure';
 import { PoseMotion } from '../components/PoseMotion';
@@ -1275,6 +1276,7 @@ export function Practice() {
                 </>
               )}
               {sensors.micError && <p className="pr-transfer-msg">{sensors.micError}</p>}
+              <BreathCalibration tone="surface" />
             </div>
 
             <div className="pr-field pr-field-divider">
@@ -1298,18 +1300,12 @@ export function Practice() {
                 onChange={(e) => void handleImportFile(e.target.files?.[0])}
               />
               {transferMsg && <p className="pr-transfer-msg">{transferMsg}</p>}
+              <Link to="/sensors" className="pr-diag-link">
+                Sensor diagnostics
+              </Link>
             </div>
           </section>
         )}
-
-        <div className="pr-dev-links">
-          <Link to="/sensors" className="pr-editor-link">
-            Sensors
-          </Link>
-          <Link to="/editor" className="pr-editor-link">
-            Timeline editor
-          </Link>
-        </div>
       </div>
 
       {inSession &&

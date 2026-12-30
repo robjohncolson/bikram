@@ -23,10 +23,11 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('Begin');
     expect(html).toContain('Jump to pose');
     expect(html).toContain('Audio &amp; pace');
-    expect(html).toContain('href="/sensors"');
-    expect(html).toContain('href="/editor"');
 
     // No clutter or retired controls on initial load
+    expect(html).not.toContain('href="/editor"');
+    expect(html).not.toContain('Timeline editor');
+    expect(html).not.toContain('href="/sensors"');
     expect(html).not.toContain('Deal me one');
     expect(html).not.toContain('deck-grid');
     expect(html).not.toContain('pr-picker-list');

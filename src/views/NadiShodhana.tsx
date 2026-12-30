@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BreathCalibration } from '../components/BreathCalibration';
 import { CandleFlame } from '../components/CandleFlame';
 import { CardTrace } from '../components/CardTrace';
 import { createWakeLock, nadiSnapshotAt } from '../pacer';
@@ -547,6 +548,7 @@ export function NadiShodhana() {
               {sensors.hrError && <p className="ns-note">{sensors.hrError}</p>}
               {sensors.micActive && sensors.micLabel && <p className="ns-note">Mic: {sensors.micLabel}</p>}
               {sensors.micError && <p className="ns-note">{sensors.micError}</p>}
+              <BreathCalibration tone="stage" />
               <p className="ns-note">
                 Entropy sources: {sensors.activeEntropySources.map((s) => ENTROPY_LABEL[s]).join(' · ')}
               </p>

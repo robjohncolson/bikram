@@ -8,6 +8,26 @@ export interface BreathSpectralFeatures {
   highLowRatioDb?: number;
 }
 
+export interface CalibrationSample {
+  phase: 'inhale' | 'exhale';
+  centroidHz?: number;
+  highLowRatioDb?: number;
+  snrDb: number;
+  durationSec: number;
+}
+
+export interface PersonalBreathProfile {
+  inhaleCentroidHz: number;
+  exhaleCentroidHz: number;
+  inhaleHighLowDb: number;
+  exhaleHighLowDb: number;
+  inhaleSnrDb: number;
+  exhaleSnrDb: number;
+  inhaleDurationSec: number;
+  exhaleDurationSec: number;
+  calibratedAt: number;
+}
+
 export interface BreathProbeEvent {
   tSec: number;
   endSec: number;
@@ -54,6 +74,7 @@ export interface ActiveTrackInfo {
 export interface BreathDetector {
   push(tSec: number, levelDb: number, spectral?: BreathSpectralFeatures): BreathDetectorFrame;
   setMode(mode: BreathProbeMode): void;
+  setProfile(profile: PersonalBreathProfile | null): void;
   recalibrate(): void;
   flipPolarity(): void;
   getEvents(): BreathProbeEvent[];
@@ -65,8 +86,13 @@ export interface MicBreathProbeCallbacks {
 }
 
 export interface MicBreathProbe {
-  start(opts: { deviceId?: string; mode: BreathProbeMode }): Promise<ActiveTrackInfo>;
+  start(opts: {
+    deviceId?: string;
+    mode: BreathProbeMode;
+    profile?: PersonalBreathProfile | null;
+  }): Promise<ActiveTrackInfo>;
   setMode(mode: BreathProbeMode): void;
+  setProfile(profile: PersonalBreathProfile | null): void;
   recalibrate(): void;
   flipPolarity(): void;
   stop(): void;
@@ -110,6 +136,58 @@ interface ActivePhaseAccumulator {
   highLowWeight: number;
 }
 
+function avg(values: number[], fallback: number): number {
+  if (values.length === 0) return fallback;
+  return values.reduce((sum, v) => sum + v, 0) / values.length;
+}
+
+/** Build a personal inhale/exhale acoustic fingerprint from guided calibration samples. */
+export function buildPersonalBreathProfile(
+  samples: readonly CalibrationSample[],
+  now: number = Date.now(),
+): PersonalBreathProfile | null {
+  const ins = samples.filter((s) => s.phase === 'inhale');
+  const outs = samples.filter((s) => s.phase === 'exhale');
+  if (ins.length === 0 || outs.length === 0) return null;
+
+  const numOf = (list: readonly CalibrationSample[], fn: (s: CalibrationSample) => number | undefined) =>
+    list.map(fn).filter((v): v is number => v !== undefined && Number.isFinite(v));
+
+  return {
+    inhaleCentroidHz: Math.round(avg(numOf(ins, (s) => s.centroidHz), 1650)),
+    exhaleCentroidHz: Math.round(avg(numOf(outs, (s) => s.centroidHz), 1100)),
+    inhaleHighLowDb: Math.round(avg(numOf(ins, (s) => s.highLowRatioDb), 2.5) * 10) / 10,
+    exhaleHighLowDb: Math.round(avg(numOf(outs, (s) => s.highLowRatioDb), -1.0) * 10) / 10,
+    inhaleSnrDb: Math.round(avg(numOf(ins, (s) => s.snrDb), 18) * 10) / 10,
+    exhaleSnrDb: Math.round(avg(numOf(outs, (s) => s.snrDb), 24) * 10) / 10,
+    inhaleDurationSec: Math.round(avg(numOf(ins, (s) => s.durationSec), 3.0) * 10) / 10,
+    exhaleDurationSec: Math.round(avg(numOf(outs, (s) => s.durationSec), 3.0) * 10) / 10,
+    calibratedAt: now,
+  };
+}
+
+/** Classify a breath phase against the user's calibrated inhale vs. exhale prototypes. */
+export function classifyWithProfile(
+  features: { centroidHz?: number; highLowRatioDb?: number; snrDb: number },
+  profile: PersonalBreathProfile,
+): 'inhale' | 'exhale' {
+  const c = features.centroidHz ?? (profile.inhaleCentroidHz + profile.exhaleCentroidHz) / 2;
+  const h = features.highLowRatioDb ?? (profile.inhaleHighLowDb + profile.exhaleHighLowDb) / 2;
+  const s = features.snrDb;
+
+  const dIn = Math.hypot(
+    (h - profile.inhaleHighLowDb) / 2.5,
+    (c - profile.inhaleCentroidHz) / 400,
+    (s - profile.inhaleSnrDb) / 6,
+  );
+  const dOut = Math.hypot(
+    (h - profile.exhaleHighLowDb) / 2.5,
+    (c - profile.exhaleCentroidHz) / 400,
+    (s - profile.exhaleSnrDb) / 6,
+  );
+  return dIn <= dOut ? 'inhale' : 'exhale';
+}
+
 function classifyByBrightness(
   centroidHz: number | undefined,
   highLowRatioDb: number | undefined,
@@ -124,9 +202,10 @@ function classifyByBrightness(
  * wideband breath-band RMS energy (dBFS) and optional spectral features.
  */
 export function createBreathDetector(
-  opts: { mode?: BreathProbeMode; calibrationSec?: number } = {},
+  opts: { mode?: BreathProbeMode; calibrationSec?: number; profile?: PersonalBreathProfile | null } = {},
 ): BreathDetector {
   let mode: BreathProbeMode = opts.mode ?? 'standard';
+  let profile: PersonalBreathProfile | null = opts.profile ?? null;
   const calibrationSec = opts.calibrationSec ?? 2.5;
 
   let calStartSec: number | null = null;
@@ -173,7 +252,10 @@ export function createBreathDetector(
       acc.centroidWeight > 0 ? acc.centroidWeightedSum / acc.centroidWeight : spectral?.centroidHz;
     const h =
       acc.highLowWeight > 0 ? acc.highLowWeightedSum / acc.highLowWeight : spectral?.highLowRatioDb;
-    return classifyByBrightness(c, h) === 'inhale' ? 'inhaling' : 'exhaling';
+    const guessed = profile
+      ? classifyWithProfile({ centroidHz: c, highLowRatioDb: h, snrDb: acc.peakSnrDb }, profile)
+      : classifyByBrightness(c, h);
+    return guessed === 'inhale' ? 'inhaling' : 'exhaling';
   }
 
   function accumulate(acc: ActivePhaseAccumulator, snrDb: number, spectral?: BreathSpectralFeatures) {
@@ -206,8 +288,13 @@ export function createBreathDetector(
 
     let phase: 'inhale' | 'exhale';
     if (lastPhase === null || afterLongGap) {
-      phase = classifyByBrightness(meanCentroidHz, meanHighLowDb);
-      phaseLockCount = 1;
+      phase = profile
+        ? classifyWithProfile(
+            { centroidHz: meanCentroidHz, highLowRatioDb: meanHighLowDb, snrDb: acc.peakSnrDb },
+            profile,
+          )
+        : classifyByBrightness(meanCentroidHz, meanHighLowDb);
+      phaseLockCount = profile ? 2 : 1;
       firstEventIdx = events.length;
       userFlipped = false;
       openInhale = false;
@@ -407,6 +494,10 @@ export function createBreathDetector(
       pulseArmed = true;
     },
 
+    setProfile(nextProfile: PersonalBreathProfile | null) {
+      profile = nextProfile;
+    },
+
     recalibrate() {
       calStartSec = null;
       calSamples = [];
@@ -505,6 +596,7 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
   let rafId: number | null = null;
   let startedAtMs = 0;
   let detector = createBreathDetector();
+  let activeProfile: PersonalBreathProfile | null = null;
 
   function stop() {
     if (rafId !== null) {
@@ -524,8 +616,13 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
   }
 
   return {
-    async start(opts: { deviceId?: string; mode: BreathProbeMode }): Promise<ActiveTrackInfo> {
+    async start(opts: {
+      deviceId?: string;
+      mode: BreathProbeMode;
+      profile?: PersonalBreathProfile | null;
+    }): Promise<ActiveTrackInfo> {
       stop();
+      if (opts.profile !== undefined) activeProfile = opts.profile;
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         const msg = 'Microphone access is not available in this browser.';
         callbacks.onError?.(msg);
@@ -573,7 +670,11 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
 
         const timeSamples = new Float32Array(analyser.fftSize);
         const freqDb = new Float32Array(analyser.frequencyBinCount);
-        detector = createBreathDetector({ mode: opts.mode, calibrationSec: 2.5 });
+        detector = createBreathDetector({
+          mode: opts.mode,
+          calibrationSec: 2.5,
+          profile: activeProfile,
+        });
         startedAtMs = performance.now();
 
         const tick = () => {
@@ -618,6 +719,11 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
 
     setMode(mode: BreathProbeMode) {
       detector.setMode(mode);
+    },
+
+    setProfile(profile: PersonalBreathProfile | null) {
+      activeProfile = profile;
+      detector.setProfile(profile);
     },
 
     recalibrate() {

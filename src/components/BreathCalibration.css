@@ -1,0 +1,83 @@
+.bc-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bc-prompt {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ember-text);
+}
+
+.bc-status {
+  font-size: 12.5px;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.bc-wrap[data-tone='stage'] .bc-prompt {
+  color: var(--cm-ember);
+}
+
+.bc-wrap[data-tone='stage'] .bc-status {
+  color: var(--cm-soft);
+}
+
+.bc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bc-dots {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.bc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.bc-dot[data-done='true'] {
+  background: var(--ember);
+}
+
+.bc-dot[data-now='true'] {
+  background: var(--stretches);
+  transform: scale(1.25);
+}
+
+.bc-btn {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-sunken);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.bc-wrap[data-tone='stage'] .bc-btn {
+  border-color: var(--cm-line);
+  background: var(--cm-hover);
+  color: var(--cm-text);
+}
+
+.bc-link-btn {
+  font-size: 12px;
+  color: var(--text-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  flex: none;
+}
+
+.bc-wrap[data-tone='stage'] .bc-link-btn {
+  color: var(--cm-faint);
+}
