@@ -3,30 +3,45 @@ import { describe, expect, it } from 'vitest';
 import { BreathSparkles } from './BreathSparkles';
 import {
   SPARKLE_COUNTER_DECAY_RATE,
+  SPARKLE_COUNTER_LIFE_SHRINK,
+  SPARKLE_MAX_LIFE,
   SPARKLE_MAX_PARTICLES,
+  SPARKLE_MIN_LIFE,
   createBreathWarmthState,
   stepBreathWarmth,
   stepSparkles,
 } from './sparklesEngine';
 
-describe('sparklesEngine', () => {
-  it('spawns sparkles when aligned during inhale and exhale', () => {
-    const out = stepSparkles({
-      particles: [],
-      spawnCarry: 0,
+function spawnInitial(input: {
+  plannedPhase: 'inhale' | 'exhale';
+  intensity: number;
+  warmth?: number;
+}) {
+  let state = { particles: [] as ReturnType<typeof stepSparkles>['particles'], spawnCarry: 0 };
+  for (let i = 0; i < 3; i++) {
+    state = stepSparkles({
+      ...state,
       dt: 0.1,
       size: 300,
       active: true,
-      plannedPhase: 'exhale',
+      plannedPhase: input.plannedPhase,
       breathSync: 'aligned',
-      intensity: 0.5,
+      intensity: input.intensity,
+      warmth: input.warmth,
       random: () => 0.5,
     });
+  }
+  return state;
+}
+
+describe('sparklesEngine', () => {
+  it('spawns sparkles when aligned during inhale and exhale', () => {
+    const out = spawnInitial({ plannedPhase: 'exhale', intensity: 0.5 });
     expect(out.particles.length).toBeGreaterThan(0);
     expect(out.particles.every((p) => p.kind === 'exhale')).toBe(true);
   });
 
-  it('stops spawning and kills particles much faster when counter-breathing', () => {
+  it('lengthens living particle lifetime during aligned breathing and holds gently during neutral turnarounds', () => {
     const initial = stepSparkles({
       particles: [],
       spawnCarry: 0,
@@ -35,10 +50,68 @@ describe('sparklesEngine', () => {
       active: true,
       plannedPhase: 'inhale',
       breathSync: 'aligned',
-      intensity: 0.8,
+      intensity: 0.6,
+      warmth: 0.4,
       random: () => 0.5,
     });
     expect(initial.particles.length).toBeGreaterThan(0);
+    const startLife = initial.particles[0].life;
+
+    const alignedStep = stepSparkles({
+      particles: [initial.particles[0]],
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 300,
+      active: true,
+      plannedPhase: 'inhale',
+      breathSync: 'aligned',
+      intensity: 0.6,
+      warmth: 0.4,
+      random: () => 0.5,
+    });
+    expect(alignedStep.particles[0].life).toBeGreaterThan(startLife);
+
+    // Sustained aligned breathing caps lifetime at SPARKLE_MAX_LIFE
+    let longLived = [alignedStep.particles[0]];
+    for (let i = 0; i < 120; i++) {
+      const out = stepSparkles({
+        particles: longLived,
+        spawnCarry: 0,
+        dt: 0.1,
+        size: 300,
+        active: true,
+        plannedPhase: 'inhale',
+        breathSync: 'aligned',
+        intensity: 1,
+        warmth: 1,
+        random: () => 0.5,
+      });
+      longLived = out.particles.slice(0, 1);
+    }
+    expect(longLived[0].life).toBe(SPARKLE_MAX_LIFE);
+
+    // Neutral turnaround preserves life without penalty and ages slower than real time
+    const neutralStep = stepSparkles({
+      particles: [initial.particles[0]],
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 300,
+      active: true,
+      plannedPhase: 'exhale',
+      breathSync: 'neutral',
+      intensity: 0.6,
+      warmth: 0.4,
+      random: () => 0.5,
+    });
+    expect(neutralStep.particles[0].life).toBe(startLife);
+    expect(neutralStep.particles[0].age).toBeCloseTo(0.07, 5);
+  });
+
+  it('shortens particle lifetime and ages faster when counter-breathing, without wiping on a single tick', () => {
+    const initial = spawnInitial({ plannedPhase: 'inhale', intensity: 0.8 });
+    expect(initial.particles.length).toBeGreaterThan(0);
+    const startAge = initial.particles[0].age;
+    const startLife = initial.particles[0].life;
 
     const neutralStep = stepSparkles({
       particles: initial.particles,
@@ -65,12 +138,22 @@ describe('sparklesEngine', () => {
     });
 
     expect(counterStep.particles.length).toBe(initial.particles.length);
-    expect(counterStep.particles[0].age).toBeCloseTo(0.08 * SPARKLE_COUNTER_DECAY_RATE, 5);
-    expect(counterStep.particles[0].age).toBeGreaterThan(neutralStep.particles[0].age * 4);
+    expect(counterStep.particles[0].age - startAge).toBeCloseTo(
+      0.08 * SPARKLE_COUNTER_DECAY_RATE,
+      5,
+    );
+    expect(counterStep.particles[0].life).toBeCloseTo(
+      Math.max(SPARKLE_MIN_LIFE, startLife - 0.08 * SPARKLE_COUNTER_LIFE_SHRINK),
+      5,
+    );
+    expect(counterStep.particles[0].life).toBeLessThan(startLife);
+    expect(counterStep.particles[0].age - startAge).toBeGreaterThan(
+      (neutralStep.particles[0].age - startAge) * 3,
+    );
 
-    // After ~0.4s of counter breathing, all particles expire
+    // Sustained counter breathing extinguishes all particles cleanly
     let state = counterStep;
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 16; i++) {
       state = stepSparkles({
         particles: state.particles,
         spawnCarry: state.spawnCarry,
@@ -86,39 +169,38 @@ describe('sparklesEngine', () => {
     expect(state.particles.length).toBe(0);
   });
 
-  it('caps active particles at SPARKLE_MAX_PARTICLES', () => {
-    let particles = [] as ReturnType<typeof stepSparkles>['particles'];
-    let carry = 0;
-    for (let i = 0; i < 100; i++) {
-      const out = stepSparkles({
-        particles,
-        spawnCarry: carry,
-        dt: 0.05,
-        size: 300,
-        active: true,
-        plannedPhase: 'inhale',
-        breathSync: 'aligned',
-        intensity: 1,
-        random: () => 0.25,
-      });
-      particles = out.particles;
-      carry = out.spawnCarry;
-    }
-    expect(particles.length).toBeLessThanOrEqual(SPARKLE_MAX_PARTICLES);
+  it('builds higher density and longer initial lifetimes at higher warmth, capped at SPARKLE_MAX_PARTICLES', () => {
+    const runWithWarmth = (warmth: number) => {
+      let particles = [] as ReturnType<typeof stepSparkles>['particles'];
+      let carry = 0;
+      for (let i = 0; i < 60; i++) {
+        const out = stepSparkles({
+          particles,
+          spawnCarry: carry,
+          dt: 0.1,
+          size: 300,
+          active: true,
+          plannedPhase: 'inhale',
+          breathSync: 'aligned',
+          intensity: 0.7,
+          warmth,
+          random: () => 0.25,
+        });
+        particles = out.particles;
+        carry = out.spawnCarry;
+      }
+      return particles;
+    };
+
+    const cool = runWithWarmth(0);
+    const warm = runWithWarmth(1);
+    expect(cool.length).toBeLessThan(warm.length);
+    expect(warm.length).toBeLessThanOrEqual(SPARKLE_MAX_PARTICLES);
+    expect(warm[warm.length - 1].life).toBeGreaterThan(cool[cool.length - 1].life);
   });
 
   it('keeps sparkles alive and gently hovering during an aligned hold, and tops up from empty', () => {
-    const initial = stepSparkles({
-      particles: [],
-      spawnCarry: 0,
-      dt: 0.1,
-      size: 300,
-      active: true,
-      plannedPhase: 'inhale',
-      breathSync: 'aligned',
-      intensity: 0.6,
-      random: () => 0.5,
-    });
+    const initial = spawnInitial({ plannedPhase: 'inhale', intensity: 0.6 });
     expect(initial.particles.length).toBeGreaterThan(0);
     const startCount = initial.particles.length;
     const startSpeed = Math.hypot(initial.particles[0].vx, initial.particles[0].vy);
@@ -159,22 +241,12 @@ describe('sparklesEngine', () => {
     expect(emptyHold.particles.length).toBe(24);
   });
 
-  it('rapidly expires sparkles during a hold if breath is detected (counter)', () => {
-    const initial = stepSparkles({
-      particles: [],
-      spawnCarry: 0,
-      dt: 0.1,
-      size: 300,
-      active: true,
-      plannedPhase: 'inhale',
-      breathSync: 'aligned',
-      intensity: 0.8,
-      random: () => 0.5,
-    });
+  it('extinguishes sparkles during a hold under sustained counter breathing', () => {
+    const initial = spawnInitial({ plannedPhase: 'inhale', intensity: 0.8 });
     expect(initial.particles.length).toBeGreaterThan(0);
 
     let state = initial;
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 16; i++) {
       state = stepSparkles({
         particles: state.particles,
         spawnCarry: state.spawnCarry,
@@ -190,7 +262,7 @@ describe('sparklesEngine', () => {
     expect(state.particles.length).toBe(0);
   });
 
-  it('tracks aligned-breath warmth quietly and resets on counter or inactive', () => {
+  it('builds warmth smoothly over continual aligned phases, recovers from brief counter blips, and drains under sustained counter or inactive', () => {
     let w = createBreathWarmthState();
     expect(w.warmth).toBe(0);
 
@@ -203,27 +275,35 @@ describe('sparklesEngine', () => {
     w = stepBreathWarmth(w, { active: true, phaseKey: 'p1', breathSync: 'aligned' });
     expect(w.warmth).toBe(0);
 
-    // Subsequent consecutive aligned phases ramp quietly toward 1
+    // Subsequent consecutive aligned phases ramp quietly toward 1 over 8 phases
     w = stepBreathWarmth(w, { active: true, phaseKey: 'p2', breathSync: 'aligned' });
-    expect(w.warmth).toBeCloseTo(0.2, 5);
+    expect(w.warmth).toBeCloseTo(1 / 7, 5);
     w = stepBreathWarmth(w, { active: true, phaseKey: 'p3', breathSync: 'aligned' });
-    expect(w.warmth).toBeCloseTo(0.4, 5);
-    for (let i = 4; i <= 7; i++) {
+    expect(w.warmth).toBeCloseTo(2 / 7, 5);
+    for (let i = 4; i <= 8; i++) {
       w = stepBreathWarmth(w, { active: true, phaseKey: `p${i}`, breathSync: 'aligned' });
     }
     expect(w.warmth).toBe(1);
 
-    // Counter breath immediately resets to 0
-    w = stepBreathWarmth(w, { active: true, phaseKey: 'p7', breathSync: 'counter' });
+    // Brief counter blip at phase start steps down temporarily and recovers when phase aligns
+    w = stepBreathWarmth(w, { active: true, phaseKey: 'p9', breathSync: 'counter' });
+    expect(w.warmth).toBeGreaterThan(0);
+    expect(w.warmth).toBeLessThan(1);
+    w = stepBreathWarmth(w, { active: true, phaseKey: 'p9', breathSync: 'aligned' });
+    expect(w.warmth).toBe(1);
+
+    // Sustained counter phases drain warmth back to 0
+    for (let i = 10; i <= 15; i++) {
+      w = stepBreathWarmth(w, { active: true, phaseKey: `p${i}`, breathSync: 'counter' });
+    }
     expect(w.warmth).toBe(0);
     expect(w.alignedPhases).toBe(0);
-    expect(w.sawCounter).toBe(true);
 
     // Inactive resets completely
-    w = stepBreathWarmth(w, { active: true, phaseKey: 'p8', breathSync: 'aligned' });
-    w = stepBreathWarmth(w, { active: true, phaseKey: 'p9', breathSync: 'aligned' });
+    w = stepBreathWarmth(w, { active: true, phaseKey: 'p16', breathSync: 'aligned' });
+    w = stepBreathWarmth(w, { active: true, phaseKey: 'p17', breathSync: 'aligned' });
     expect(w.warmth).toBeGreaterThan(0);
-    w = stepBreathWarmth(w, { active: false, phaseKey: 'p9', breathSync: 'neutral' });
+    w = stepBreathWarmth(w, { active: false, phaseKey: 'p17', breathSync: 'neutral' });
     expect(w).toEqual(createBreathWarmthState());
   });
 

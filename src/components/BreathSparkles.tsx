@@ -115,15 +115,17 @@ export function BreathSparkles({
       spawnCarry = stepped.spawnCarry;
 
       for (const m of particles) {
-        const lifeT = m.age / m.life;
-        const fadeIn = Math.min(1, lifeT / 0.16);
-        const fadeOut = Math.pow(Math.max(0, 1 - lifeT), 1.35);
+        const fadeIn = Math.min(1, m.age / 0.35);
+        const remaining = Math.max(0, m.life - m.age);
+        const fadeOutSpan = Math.min(1.8, m.life * 0.45);
+        const fadeOut = fadeOutSpan > 0 ? Math.pow(Math.min(1, remaining / fadeOutSpan), 1.25) : 0;
         const twinkle = 0.72 + 0.28 * Math.sin(now * 0.008 + m.twinklePhase);
         const alpha = fadeIn * fadeOut * twinkle;
         if (alpha <= 0.01) continue;
 
         const w = m.warmth ?? 0;
-        const r = m.radius * (p.breathSync === 'counter' ? 0.8 + 0.2 * (1 - lifeT) : 1);
+        const sizeScale = 0.72 + 0.28 * Math.min(1, remaining / Math.max(0.4, fadeOutSpan));
+        const r = m.radius * sizeScale * (p.breathSync === 'counter' ? 0.85 : 1);
         const glowR = r * (3.4 + w * 0.7);
         const grad = ctx.createRadialGradient(m.x, m.y, 0.1, m.x, m.y, glowR);
         if (m.kind === 'inhale') {
