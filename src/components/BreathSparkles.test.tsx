@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BreathSparkles } from './BreathSparkles';
 import {
+  SPARKLE_BLOOM_AGE,
   SPARKLE_COUNTER_DECAY_RATE,
   SPARKLE_COUNTER_LIFE_SHRINK,
   SPARKLE_MAX_LIFE,
@@ -91,21 +92,55 @@ describe('sparklesEngine', () => {
     }
     expect(longLived[0].life).toBe(SPARKLE_MAX_LIFE);
 
-    // Neutral turnaround preserves life without penalty and ages slower than real time
-    const neutralStep = stepSparkles({
-      particles: [initial.particles[0]],
+    // Neutral turnaround preserves life & persists indefinitely across 12+ seconds
+    let neutralState = [longLived[0]];
+    for (let i = 0; i < 120; i++) {
+      const out = stepSparkles({
+        particles: neutralState,
+        spawnCarry: 0,
+        dt: 0.1,
+        size: 300,
+        active: true,
+        plannedPhase: 'exhale',
+        breathSync: 'neutral',
+        intensity: 0.6,
+        warmth: 0.4,
+        random: () => 0.5,
+      });
+      neutralState = out.particles;
+    }
+    expect(neutralState.length).toBe(1);
+    expect(neutralState[0].life).toBe(SPARKLE_MAX_LIFE);
+    expect(neutralState[0].age).toBe(SPARKLE_BLOOM_AGE);
+
+    // Brief counter damage ages the star, and returning to aligned heals it back toward bloom
+    const damaged = stepSparkles({
+      particles: neutralState,
       spawnCarry: 0,
       dt: 0.1,
       size: 300,
       active: true,
       plannedPhase: 'exhale',
-      breathSync: 'neutral',
+      breathSync: 'counter',
       intensity: 0.6,
       warmth: 0.4,
       random: () => 0.5,
-    });
-    expect(neutralStep.particles[0].life).toBe(startLife);
-    expect(neutralStep.particles[0].age).toBeCloseTo(0.07, 5);
+    }).particles;
+    expect(damaged[0].age).toBeGreaterThan(SPARKLE_BLOOM_AGE);
+    const healed = stepSparkles({
+      particles: damaged,
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 300,
+      active: true,
+      plannedPhase: 'exhale',
+      breathSync: 'aligned',
+      intensity: 0.6,
+      warmth: 0.4,
+      random: () => 0.5,
+    }).particles;
+    expect(healed[0].age).toBeLessThan(damaged[0].age);
+    expect(healed[0].age).toBeGreaterThanOrEqual(SPARKLE_BLOOM_AGE);
   });
 
   it('shortens particle lifetime and ages faster when counter-breathing, without wiping on a single tick', () => {
@@ -149,7 +184,7 @@ describe('sparklesEngine', () => {
     );
     expect(counterStep.particles[0].life).toBeLessThan(startLife);
     expect(counterStep.particles[0].age - startAge).toBeGreaterThan(
-      (neutralStep.particles[0].age - startAge) * 3,
+      (neutralStep.particles[0].age - startAge) * 2,
     );
 
     // Sustained counter breathing extinguishes all particles cleanly

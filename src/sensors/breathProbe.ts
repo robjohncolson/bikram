@@ -112,7 +112,8 @@ const QUIET_ENTER_DB = 4.2;
 const QUIET_EXIT_DB = 1.8;
 const QUIET_FLOOR_DB = -48;
 const TONAL_FLATNESS_REJECT = 0.06;
-const PROFILE_OVERRIDE_MARGIN = 0.85;
+const PROFILE_OVERRIDE_MARGIN = 1.8;
+const PROFILE_OVERRIDE_MAX_DIST = 1.2;
 const HANGOVER_SEC = 0.28;
 const MIN_PHASE_DURATION_SEC = 0.35;
 const MAX_PAIR_GAP_SEC = 6.0;
@@ -141,6 +142,8 @@ interface ActivePhaseAccumulator {
   centroidWeight: number;
   highLowWeightedSum: number;
   highLowWeight: number;
+  recentCentroidHz?: number;
+  recentHighLowDb?: number;
 }
 
 function avg(values: number[], fallback: number): number {
@@ -185,11 +188,11 @@ export function buildProfileFromLabeledSamples(
   return buildPersonalBreathProfile(qualifying, now);
 }
 
-/** Classify a breath phase against the user's calibrated profile, returning distance margin. */
+/** Classify a breath phase against the user's calibrated profile, returning distance margin & winner distance. */
 export function classifyWithProfileConfidence(
   features: { centroidHz?: number; highLowRatioDb?: number; snrDb: number },
   profile: PersonalBreathProfile,
-): { phase: 'inhale' | 'exhale'; margin: number } {
+): { phase: 'inhale' | 'exhale'; margin: number; winnerDist: number } {
   const c = features.centroidHz ?? (profile.inhaleCentroidHz + profile.exhaleCentroidHz) / 2;
   const h = features.highLowRatioDb ?? (profile.inhaleHighLowDb + profile.exhaleHighLowDb) / 2;
   const s = features.snrDb;
@@ -207,6 +210,7 @@ export function classifyWithProfileConfidence(
   return {
     phase: dIn <= dOut ? 'inhale' : 'exhale',
     margin: Math.abs(dOut - dIn),
+    winnerDist: Math.min(dIn, dOut),
   };
 }
 
@@ -272,9 +276,11 @@ export function createBreathDetector(
     spectral?: BreathSpectralFeatures,
   ): 'inhaling' | 'exhaling' {
     const c =
-      acc.centroidWeight > 0 ? acc.centroidWeightedSum / acc.centroidWeight : spectral?.centroidHz;
+      acc.recentCentroidHz ??
+      (acc.centroidWeight > 0 ? acc.centroidWeightedSum / acc.centroidWeight : spectral?.centroidHz);
     const h =
-      acc.highLowWeight > 0 ? acc.highLowWeightedSum / acc.highLowWeight : spectral?.highLowRatioDb;
+      acc.recentHighLowDb ??
+      (acc.highLowWeight > 0 ? acc.highLowWeightedSum / acc.highLowWeight : spectral?.highLowRatioDb);
 
     if (
       profile &&
@@ -285,7 +291,7 @@ export function createBreathDetector(
         { centroidHz: c, highLowRatioDb: h, snrDb: acc.peakSnrDb },
         profile,
       );
-      if (match.margin >= PROFILE_OVERRIDE_MARGIN) {
+      if (match.margin >= PROFILE_OVERRIDE_MARGIN && match.winnerDist <= PROFILE_OVERRIDE_MAX_DIST) {
         return match.phase === 'inhale' ? 'inhaling' : 'exhaling';
       }
     }
@@ -308,10 +314,18 @@ export function createBreathDetector(
     if (spectral?.centroidHz !== undefined && Number.isFinite(spectral.centroidHz)) {
       acc.centroidWeightedSum += spectral.centroidHz * w;
       acc.centroidWeight += w;
+      acc.recentCentroidHz =
+        acc.recentCentroidHz === undefined
+          ? spectral.centroidHz
+          : acc.recentCentroidHz + 0.35 * (spectral.centroidHz - acc.recentCentroidHz);
     }
     if (spectral?.highLowRatioDb !== undefined && Number.isFinite(spectral.highLowRatioDb)) {
       acc.highLowWeightedSum += spectral.highLowRatioDb * w;
       acc.highLowWeight += w;
+      acc.recentHighLowDb =
+        acc.recentHighLowDb === undefined
+          ? spectral.highLowRatioDb
+          : acc.recentHighLowDb + 0.35 * (spectral.highLowRatioDb - acc.recentHighLowDb);
     }
   }
 
@@ -379,7 +393,7 @@ export function createBreathDetector(
         { centroidHz: meanCentroidHz, highLowRatioDb: meanHighLowDb, snrDb: acc.peakSnrDb },
         profile,
       );
-      if (match.margin >= PROFILE_OVERRIDE_MARGIN) {
+      if (match.margin >= PROFILE_OVERRIDE_MARGIN && match.winnerDist <= PROFILE_OVERRIDE_MAX_DIST) {
         phase = match.phase;
       } else {
         phase = lastPhase === 'inhale' ? 'exhale' : 'inhale';

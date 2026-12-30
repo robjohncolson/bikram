@@ -296,9 +296,12 @@
 }
 
 .ns-page[data-immersed='true'] .ns-top,
-.ns-page[data-immersed='true'] .ns-readout,
 .ns-page[data-immersed='true'] .ns-controls {
   opacity: 0;
+}
+
+.ns-page[data-immersed='true'] .ns-readout {
+  opacity: 0.45;
 }
 
 .ns-page[data-immersed='true'] .ns-top:hover,

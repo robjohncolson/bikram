@@ -604,7 +604,8 @@ export function NadiShodhana() {
   const liveHeartPreview =
     prefs.paceMode === 'heart' ? getHeartPhaseSec(prefs.countSec, prefs.countSec) : null;
 
-  const breathSync: 'neutral' | 'aligned' | 'counter' =
+  const PHASE_GRACE_SEC = 0.65;
+  const rawBreathSync: 'neutral' | 'aligned' | 'counter' =
     running && sensors.micActive
       ? snap.phase === 'hold'
         ? sensors.breathLiveState === 'quiet'
@@ -620,6 +621,13 @@ export function NadiShodhana() {
             : 'counter'
           : 'neutral'
       : 'neutral';
+
+  const breathSync: 'neutral' | 'aligned' | 'counter' =
+    rawBreathSync === 'counter' &&
+    snap.phase !== 'hold' &&
+    stepRun.stepElapsedSec < PHASE_GRACE_SEC
+      ? 'neutral'
+      : rawBreathSync;
 
   const warmthActive = running && sensors.micActive;
   const warmthPhaseKey = `${snap.round}-${snap.stepIndex}`;

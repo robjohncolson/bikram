@@ -252,7 +252,45 @@ export function CandleFlame({
         ctx.quadraticCurveTo(cx - 2, baseY - 1, cx + forces.draftX * 1.6, baseY - 8);
         ctx.stroke();
       } else {
-        // Bare flame mode: tiny dark-faded wick directly beneath the flame
+        // Bare flame mode: only the active-side luminous nostril flow arc (inactive side stays pitch black)
+        if (p.plannedPhase !== 'rest') {
+          const arcR = p.size * 0.42;
+          const drawBareNostrilArc = (side: 'left' | 'right') => {
+            if (p.activeNostril !== side && p.activeNostril !== 'both') return;
+            const isLeft = side === 'left';
+            const color = isLeft ? '130, 186, 236' : '240, 146, 86';
+            const startA = isLeft ? Math.PI * 0.68 : Math.PI * 0.32;
+            const span = Math.PI * 0.64;
+            const amt =
+              p.plannedPhase === 'inhale'
+                ? easedProg
+                : p.plannedPhase === 'exhale'
+                  ? 1 - easedProg
+                  : 1;
+            const swept = Math.max(0.05, span * amt);
+
+            ctx.lineCap = 'round';
+            // Soft outer halo stroke
+            ctx.strokeStyle = `rgba(${color}, ${(0.09 + amt * 0.08).toFixed(3)})`;
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            if (isLeft) ctx.arc(cx, flameCenterY, arcR, startA, startA + swept, false);
+            else ctx.arc(cx, flameCenterY, arcR, startA, startA - swept, true);
+            ctx.stroke();
+
+            // Delicate luminous inner arc
+            ctx.strokeStyle = `rgba(${color}, ${(0.38 + amt * 0.34).toFixed(3)})`;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            if (isLeft) ctx.arc(cx, flameCenterY, arcR, startA, startA + swept, false);
+            else ctx.arc(cx, flameCenterY, arcR, startA, startA - swept, true);
+            ctx.stroke();
+          };
+          drawBareNostrilArc('left');
+          drawBareNostrilArc('right');
+        }
+
+        // Tiny dark-faded wick directly beneath the flame
         ctx.strokeStyle = 'rgba(42, 26, 18, 0.85)';
         ctx.lineWidth = 2.2;
         ctx.beginPath();

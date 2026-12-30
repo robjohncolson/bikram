@@ -102,11 +102,12 @@ export interface SparkleStepOutput {
 }
 
 export const SPARKLE_PALETTE_SIZE = 7;
-export const SPARKLE_MAX_PARTICLES = 150;
+export const SPARKLE_MAX_PARTICLES = 160;
+export const SPARKLE_BLOOM_AGE = 0.45;
 export const SPARKLE_MIN_LIFE = 1.6;
 export const SPARKLE_MAX_LIFE = 24.0;
 export const SPARKLE_COUNTER_DECAY_RATE = 2.2;
-export const SPARKLE_COUNTER_LIFE_SHRINK = 2.8;
+export const SPARKLE_COUNTER_LIFE_SHRINK = 2.6;
 
 const INHALE_COLOR_POOL = [0, 3, 4, 5, 1, 0, 3] as const;
 const EXHALE_COLOR_POOL = [1, 2, 6, 0, 5, 1, 2] as const;
@@ -157,7 +158,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     if (isAlignedBreath) {
       life = Math.min(
         SPARKLE_MAX_LIFE,
-        p.life + (0.55 + warmth * 0.6 + clampedIntensity * 0.25) * safeDt,
+        p.life + (0.65 + warmth * 0.65 + clampedIntensity * 0.25) * safeDt,
       );
     } else if (isHoldAligned) {
       life = Math.min(SPARKLE_MAX_LIFE, p.life + 0.35 * safeDt);
@@ -167,18 +168,22 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
       life = Math.min(p.life, Math.max(p.age, p.life - 4.5 * safeDt));
     }
 
-    const holdPauseAge = life * 0.35;
     let age: number;
-    if (isHoldAligned) {
-      age = p.age < holdPauseAge ? Math.min(holdPauseAge, p.age + safeDt) : p.age;
-    } else if (isCounter) {
+    if (isCounter) {
       age = p.age + safeDt * SPARKLE_COUNTER_DECAY_RATE;
     } else if (!active) {
       age = p.age + safeDt * 1.8;
-    } else if (isAlignedBreath) {
-      age = p.age + safeDt;
+    } else if (isAlignedBreath || isHoldAligned) {
+      if (p.age < SPARKLE_BLOOM_AGE) {
+        age = Math.min(SPARKLE_BLOOM_AGE, p.age + safeDt);
+      } else if (p.age > SPARKLE_BLOOM_AGE) {
+        age = Math.max(SPARKLE_BLOOM_AGE, p.age - safeDt * 1.8);
+      } else {
+        age = p.age;
+      }
     } else {
-      age = p.age + safeDt * 0.7;
+      // Neutral breath turnarounds / nostril switches preserve stars indefinitely
+      age = p.age < SPARKLE_BLOOM_AGE ? Math.min(SPARKLE_BLOOM_AGE, p.age + safeDt) : p.age;
     }
 
     if (age >= life) continue;

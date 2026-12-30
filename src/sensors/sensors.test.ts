@@ -314,6 +314,27 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     d.push(10.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.45 });
     expect(d.push(10.4, -80).triggered?.phase).toBe('inhale');
   });
+
+  it('respects normal inhale/exhale alternation when a single-nostril breath is slightly ambiguous', () => {
+    const profile = buildPersonalBreathProfile([
+      { phase: 'inhale', centroidHz: 1850, highLowRatioDb: 4.5, snrDb: 14.0, durationSec: 3.0 },
+      { phase: 'exhale', centroidHz: 950, highLowRatioDb: -3.5, snrDb: 28.0, durationSec: 3.0 },
+    ])!;
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 1, profile });
+    d.push(0, -80);
+    d.push(1, -80);
+
+    // Clear inhale
+    d.push(2.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.4 });
+    d.push(4.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.4 });
+    expect(d.push(4.4, -80).triggered?.phase).toBe('inhale');
+
+    // Ambiguous mid-spectrum single-nostril exhale (closer to neither prototype decisively)
+    // should alternate cleanly to exhale rather than getting stuck on inhale
+    d.push(5.0, -62, { centroidHz: 1480, highLowRatioDb: 1.0, flatness: 0.4 });
+    d.push(7.0, -62, { centroidHz: 1480, highLowRatioDb: 1.0, flatness: 0.4 });
+    expect(d.push(7.4, -80).triggered?.phase).toBe('exhale');
+  });
 });
 
 describe('isLikelyBluetoothMic', () => {
