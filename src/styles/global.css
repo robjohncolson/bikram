@@ -56,6 +56,23 @@
   --prana-grey-wash: #8a8a8a;
   --prana-dust-dark: #fffaf0;
   --prana-dust-solar: #1a132c;
+  --prana-c0-mid: #ffeec6;
+  --prana-c0-outer: #ffd696;
+  --prana-c1-mid: #ffce76;
+  --prana-c1-outer: #e8983a;
+  --prana-c2-mid: #fcbaa8;
+  --prana-c2-outer: #e0746c;
+  --prana-c3-mid: #a4ceff;
+  --prana-c3-outer: #6698eb;
+  --prana-c4-mid: #9eece0;
+  --prana-c4-outer: #58c0b8;
+  --prana-c5-mid: #ccb2fc;
+  --prana-c5-outer: #9474e2;
+  --prana-c6-mid: #f89c62;
+  --prana-c6-outer: #d86030;
+  --prana-solar-inner: #402680;
+  --prana-solar-outer: #1a0e3e;
+  --prana-solar-thread: #2a1a5c;
 
   /* type */
   --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;

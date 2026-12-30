@@ -262,6 +262,7 @@ export function StudioStage({
           : 'neutral';
 
   const warmthPhaseKey = `${snapshot.poseIdx}-${seg.index}-${seg.breathIndex}-${seg.phase}`;
+  const pranaPhaseKey = isPulse ? `${snapshot.poseIdx}-${seg.index}-pulse` : warmthPhaseKey;
   const warmthRef = useRef(createBreathWarmthState());
   const [breathWarmth, setBreathWarmth] = useState(0);
   useEffect(() => {
@@ -301,7 +302,7 @@ export function StudioStage({
         intensity={breathDraft}
         warmth={breathWarmth}
         iridescence={starIridescence}
-        phaseKey={warmthPhaseKey}
+        phaseKey={pranaPhaseKey}
         paused={paused}
         size={Math.round(stage * 1.2)}
       />

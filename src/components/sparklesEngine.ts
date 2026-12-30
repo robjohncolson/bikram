@@ -1,4 +1,5 @@
 export type SparklePhase = 'inhale' | 'exhale' | 'hold' | 'pulse' | 'rest';
+export type SparkleKind = 'inhale' | 'exhale' | 'hold' | 'pulse';
 export type SparkleSync = 'neutral' | 'aligned' | 'counter';
 
 export interface PhaseVerdictState {
@@ -265,7 +266,7 @@ export function deterministicPranaSeat(
     height: number;
     size: number;
     wanderBounds: 'ring' | 'viewport';
-    kind: 'inhale' | 'exhale';
+    kind: SparkleKind;
   },
 ): PranaSeat {
   const seed = fnv1a32(seatKey);
@@ -291,7 +292,7 @@ export function deterministicPranaSeat(
     const halfSpanY = Math.max(40, (maxY - minY) / 2);
 
     // Subtle left/right weighting by breath polarity while spanning the full sky
-    const sideBias = opts.kind === 'inhale' ? -0.1 : 0.1;
+    const sideBias = opts.kind === 'inhale' ? -0.1 : opts.kind === 'exhale' ? 0.1 : 0;
     let x = cx;
     let y = cy;
     let found = false;
@@ -378,7 +379,7 @@ export interface SparkleParticle {
   wanderRate: number;
   colorIdx: number;
   nurtured: number;
-  kind: 'inhale' | 'exhale';
+  kind: SparkleKind;
   warmth: number;
   /** Deterministic constellation anchor (defaults to x/y for legacy particles). */
   seatX?: number;
@@ -474,7 +475,7 @@ export interface SparkleStepInput {
   seatSeq?: number;
   dustSeq?: number;
   lastAlignedPhaseKey?: string;
-  lastAlignedKind?: 'inhale' | 'exhale';
+  lastAlignedKind?: SparkleKind;
   random?: () => number;
 }
 
@@ -487,7 +488,7 @@ export interface SparkleStepOutput {
   seatSeq: number;
   dustSeq: number;
   lastAlignedPhaseKey: string;
-  lastAlignedKind: 'inhale' | 'exhale';
+  lastAlignedKind: SparkleKind;
   motionFactor: number;
 }
 
@@ -503,11 +504,12 @@ export const SPARKLE_DISSOLVE_DURATION_SEC = 0.42;
 export const SPARKLE_DUST_FADE_IN_SEC = 0.5;
 export const SPARKLE_DUST_FADE_OUT_MS = 1000;
 
-const MAX_DISSOLVES = 16;
 const MAX_FLIGHTS = 8;
 
 const INHALE_COLOR_POOL = [0, 3, 4, 5, 1, 0, 3] as const;
 const EXHALE_COLOR_POOL = [1, 2, 6, 0, 5, 1, 2] as const;
+const HOLD_COLOR_POOL = [5, 0, 3, 1, 5, 4, 0] as const;
+const PULSE_COLOR_POOL = [6, 1, 2, 0, 6, 1, 2] as const;
 
 export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   const {
@@ -541,7 +543,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   let seatSeq = input.seatSeq ?? 0;
   let dustSeq = input.dustSeq ?? 0;
   let lastAlignedPhaseKey = input.lastAlignedPhaseKey ?? '';
-  let lastAlignedKind: 'inhale' | 'exhale' = input.lastAlignedKind ?? 'inhale';
+  let lastAlignedKind: SparkleKind = input.lastAlignedKind ?? 'inhale';
   const prevDust = input.dust ?? [];
   const prevFlights = input.flights ?? [];
   const prevDissolves = input.dissolves ?? [];
@@ -563,7 +565,6 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   }
 
   const safeDt = Math.max(0, Math.min(0.1, dt));
-  const scaledDt = safeDt * motionFactor;
   const clampedIntensity = Math.max(0, Math.min(1, intensity));
   const warmth = Math.max(0, Math.min(1, input.warmth ?? 0));
   const isRest = plannedPhase === 'rest';
@@ -572,12 +573,13 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     breathSync === 'aligned' &&
     (plannedPhase === 'inhale' || plannedPhase === 'exhale');
   const isHoldAligned = active && plannedPhase === 'hold' && breathSync === 'aligned';
+  const isPulseAligned = active && plannedPhase === 'pulse' && breathSync === 'aligned';
   const isCounter = active && !isRest && breathSync === 'counter';
   const isQuietOut = !active || isRest;
 
   const nextDissolves: SparkleDissolve[] = [];
   for (const dis of prevDissolves) {
-    const elapsedSec = dis.elapsedSec + scaledDt;
+    const elapsedSec = dis.elapsedSec + safeDt;
     if (elapsedSec < dis.durationSec) {
       nextDissolves.push({ ...dis, elapsedSec });
     }
@@ -586,7 +588,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   const next: SparkleParticle[] = [];
   for (const p of input.particles) {
     let life = p.life;
-    if (isAlignedBreath) {
+    if (isAlignedBreath || isPulseAligned) {
       life = Math.min(
         SPARKLE_MAX_LIFE,
         p.life + (0.65 + warmth * 0.65 + clampedIntensity * 0.25) * safeDt,
@@ -604,7 +606,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
       age = p.age + safeDt * SPARKLE_COUNTER_DECAY_RATE;
     } else if (isQuietOut) {
       age = p.age + safeDt * 1.8;
-    } else if (isAlignedBreath || isHoldAligned) {
+    } else if (isAlignedBreath || isHoldAligned || isPulseAligned) {
       if (p.age < SPARKLE_BLOOM_AGE) {
         age = Math.min(SPARKLE_BLOOM_AGE, p.age + safeDt);
       } else if (p.age > SPARKLE_BLOOM_AGE) {
@@ -618,8 +620,8 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     }
 
     if (age >= life) {
-      // OG 420 ms pixel-fragment dissolve on counter expiry or quiet rest/finish clear
-      if ((isCounter || isQuietOut) && nextDissolves.length < MAX_DISSOLVES) {
+      // OG 420 ms pixel-fragment dissolve on every counter expiry or quiet rest/finish clear
+      if (isCounter || isQuietOut) {
         const seedKey = p.seatKey ?? `${Math.round(p.x)}:${Math.round(p.y)}`;
         nextDissolves.push({
           x: p.seatX ?? p.x,
@@ -636,9 +638,9 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     let particleWarmth = p.warmth ?? 0;
     let nurtured = p.nurtured ?? 0;
     let greyWash = p.greyWash ?? 0;
-    const morphAge = Math.min(1.2, (p.morphAge ?? 0.82) + scaledDt);
+    const morphAge = Math.min(1.2, (p.morphAge ?? 0.82) + safeDt);
 
-    if (isAlignedBreath || isHoldAligned) {
+    if (isAlignedBreath || isHoldAligned || isPulseAligned) {
       particleWarmth += (warmth - particleWarmth) * Math.min(1, safeDt * 0.8);
       nurtured = Math.min(1, nurtured + safeDt * (0.09 + warmth * 0.08));
       greyWash = Math.max(0, greyWash - safeDt * 2.2);
@@ -668,10 +670,10 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     });
   }
 
-  // Step existing 760 ms 8-pixel arrival flights scaled by motionFactor
+  // Step existing 760 ms 8-pixel arrival flights on the unified wall clock
   const nextFlights: SparkleFlight[] = [];
   for (const fl of prevFlights) {
-    const elapsedSec = fl.elapsedSec + scaledDt;
+    const elapsedSec = fl.elapsedSec + safeDt;
     if (elapsedSec < fl.durationSec) {
       nextFlights.push({ ...fl, elapsedSec });
     }
@@ -679,12 +681,22 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
 
   const phaseKey = input.phaseKey ?? '';
 
-  // Keep rest/finish strictly quiet: never launch a flight or seat a new star
-  if (isQuietOut) {
-    lastAlignedPhaseKey = '';
-  } else if (phaseKey !== '' && lastAlignedPhaseKey !== '' && phaseKey !== lastAlignedPhaseKey) {
+  // Seat the just-finished aligned phase BEFORE rest/finish clears lastAlignedPhaseKey
+  // so the final inhale/hold/exhale/pulse still earns its flight and mark.
+  if (
+    lastAlignedPhaseKey !== '' &&
+    (isQuietOut || (phaseKey !== '' && phaseKey !== lastAlignedPhaseKey))
+  ) {
     const finishedKind = lastAlignedKind;
-    const pool = finishedKind === 'inhale' ? INHALE_COLOR_POOL : EXHALE_COLOR_POOL;
+    const pool =
+      finishedKind === 'inhale'
+        ? INHALE_COLOR_POOL
+        : finishedKind === 'exhale'
+          ? EXHALE_COLOR_POOL
+          : finishedKind === 'hold'
+            ? HOLD_COLOR_POOL
+            : PULSE_COLOR_POOL;
+    const blessed = finishedKind === 'hold' || kumbhakaBlessed;
     const seatKey = `flight:${lastAlignedPhaseKey}:${seatSeq}`;
     const seed = fnv1a32(seatKey);
     const colorIdx = pool[Math.floor(seededUnit(seed, 5) * pool.length) % pool.length];
@@ -707,7 +719,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         elapsedSec: 0,
         durationSec: SPARKLE_FLIGHT_DURATION_SEC,
         colorIdx,
-        kumbhaka: kumbhakaBlessed,
+        kumbhaka: blessed,
         seed,
       });
     }
@@ -734,16 +746,20 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         seatKey,
         morphAge: 0,
         greyWash: 0,
-        kumbhakaBlessed,
+        kumbhakaBlessed: blessed,
       });
     }
     seatSeq += 1;
     lastAlignedPhaseKey = '';
   }
 
-  if (!isQuietOut && phaseKey !== '' && (isAlignedBreath || isHoldAligned)) {
+  if (
+    !isQuietOut &&
+    phaseKey !== '' &&
+    (isAlignedBreath || isHoldAligned || isPulseAligned)
+  ) {
     lastAlignedPhaseKey = phaseKey;
-    lastAlignedKind = plannedPhase === 'exhale' ? 'exhale' : 'inhale';
+    lastAlignedKind = plannedPhase;
   } else if (isQuietOut || isCounter) {
     lastAlignedPhaseKey = '';
   }
@@ -814,10 +830,10 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         height: h,
         size,
         wanderBounds,
-        kind: 'inhale',
+        kind: 'hold',
       });
       const colorIdx =
-        INHALE_COLOR_POOL[Math.floor(random() * INHALE_COLOR_POOL.length) % INHALE_COLOR_POOL.length];
+        HOLD_COLOR_POOL[Math.floor(random() * HOLD_COLOR_POOL.length) % HOLD_COLOR_POOL.length];
       const life = Math.min(SPARKLE_MAX_LIFE, 3.0 + random() * 1.2 + warmth * 2.5);
 
       next.push({
@@ -835,7 +851,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         wanderRate: 0,
         colorIdx,
         nurtured: 0,
-        kind: 'inhale',
+        kind: 'hold',
         warmth,
         seatX: seat.x,
         seatY: seat.y,
@@ -857,11 +873,11 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   const nextDust: SparkleDust[] = [];
   let livingDustCount = 0;
   for (const d of prevDust) {
-    const age = d.age + scaledDt;
+    const age = d.age + safeDt;
     let dyingAge = d.dyingAge;
     if (dyingAge !== null) {
-      dyingAge += scaledDt;
-      if (dyingAge * 1000 >= d.fadeOutMs) continue;
+      dyingAge += safeDt;
+      if (dyingAge * 1000 >= d.fadeOutMs - 1e-6) continue;
       nextDust.push({ ...d, age, dyingAge });
     } else if (livingDustCount >= dustTarget) {
       nextDust.push({ ...d, age, dyingAge: 0 });

@@ -22,164 +22,249 @@ import {
   stepSparkles,
 } from './sparklesEngine';
 
-function spawnInitial(input: {
-  plannedPhase: 'inhale' | 'exhale';
-  intensity: number;
-  warmth?: number;
-}) {
-  let state = { particles: [] as ReturnType<typeof stepSparkles>['particles'], spawnCarry: 0 };
-  for (let i = 0; i < 10; i++) {
-    state = stepSparkles({
-      ...state,
-      dt: 0.1,
-      size: 300,
-      active: true,
-      plannedPhase: input.plannedPhase,
-      breathSync: 'aligned',
-      intensity: input.intensity,
-      warmth: input.warmth,
-      random: () => 0.5,
+function completePhase(
+  state: ReturnType<typeof stepSparkles>,
+  opts: {
+    phaseKey: string;
+    plannedPhase: 'inhale' | 'exhale' | 'hold' | 'pulse';
+    nextPhaseKey: string;
+    nextPlannedPhase: 'inhale' | 'exhale' | 'hold' | 'pulse' | 'rest';
+    nextActive?: boolean;
+    intensity?: number;
+    warmth?: number;
+    width?: number;
+    height?: number;
+    wanderBounds?: 'ring' | 'viewport';
+  },
+) {
+  const aligned = stepSparkles({
+    ...state,
+    dt: 0.1,
+    size: 340,
+    width: opts.width ?? 800,
+    height: opts.height ?? 600,
+    wanderBounds: opts.wanderBounds ?? 'viewport',
+    active: true,
+    plannedPhase: opts.plannedPhase,
+    breathSync: 'aligned',
+    intensity: opts.intensity ?? 0.6,
+    warmth: opts.warmth,
+    phaseKey: opts.phaseKey,
+    random: () => 0.5,
+  });
+  return stepSparkles({
+    ...aligned,
+    dt: 0.1,
+    size: 340,
+    width: opts.width ?? 800,
+    height: opts.height ?? 600,
+    wanderBounds: opts.wanderBounds ?? 'viewport',
+    active: opts.nextActive ?? true,
+    plannedPhase: opts.nextPlannedPhase,
+    breathSync: 'neutral',
+    intensity: 0,
+    warmth: opts.warmth,
+    phaseKey: opts.nextPhaseKey,
+    random: () => 0.5,
+  });
+}
+
+function emptyStep() {
+  return stepSparkles({
+    particles: [],
+    spawnCarry: 0,
+    dt: 0,
+    size: 340,
+    width: 800,
+    height: 600,
+    wanderBounds: 'viewport',
+    active: false,
+    plannedPhase: 'rest',
+    breathSync: 'neutral',
+    intensity: 0,
+    random: () => 0.5,
+  });
+}
+
+function seedSeated(count: number, plannedPhase: 'inhale' | 'exhale' = 'exhale', warmth = 0) {
+  let state = emptyStep();
+  for (let i = 0; i < count; i++) {
+    state = completePhase(state, {
+      phaseKey: `seed-${i}`,
+      plannedPhase,
+      nextPhaseKey: `seed-${i + 1}`,
+      nextPlannedPhase: plannedPhase,
+      warmth,
     });
   }
   return state;
 }
 
 describe('sparklesEngine', () => {
-  it('spawns sparkles when aligned during inhale and exhale', () => {
-    const out = spawnInitial({ plannedPhase: 'exhale', intensity: 0.5 });
-    expect(out.particles.length).toBeGreaterThan(0);
-    expect(out.particles.every((p) => p.kind === 'exhale')).toBe(true);
+  it('seats one pinned star per completed aligned phase on the production phaseKey path', () => {
+    const out = completePhase(emptyStep(), {
+      phaseKey: '1-0',
+      plannedPhase: 'exhale',
+      nextPhaseKey: '1-1',
+      nextPlannedPhase: 'inhale',
+    });
+    expect(out.particles.length).toBe(1);
+    expect(out.particles[0].kind).toBe('exhale');
+    expect(out.particles[0].vx).toBe(0);
+    expect(out.particles[0].vy).toBe(0);
+    expect(out.flights.length).toBe(1);
+    expect(out.flights[0].durationSec).toBe(SPARKLE_FLIGHT_DURATION_SEC);
   });
 
   it('lengthens living particle lifetime during aligned breathing and holds gently during neutral turnarounds', () => {
-    const initial = spawnInitial({ plannedPhase: 'inhale', intensity: 0.6, warmth: 0.4 });
-    expect(initial.particles.length).toBeGreaterThan(0);
+    const initial = seedSeated(1, 'inhale', 0.4);
+    expect(initial.particles.length).toBe(1);
     const startLife = initial.particles[0].life;
 
     const alignedStep = stepSparkles({
-      particles: [initial.particles[0]],
-      spawnCarry: 0,
+      ...initial,
       dt: 0.1,
-      size: 300,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
       active: true,
       plannedPhase: 'inhale',
       breathSync: 'aligned',
       intensity: 0.6,
       warmth: 0.4,
+      phaseKey: '1-0',
       random: () => 0.5,
     });
     expect(alignedStep.particles[0].life).toBeGreaterThan(startLife);
 
     // Sustained aligned breathing caps lifetime at SPARKLE_MAX_LIFE
-    let longLived = [alignedStep.particles[0]];
+    let longLived = alignedStep;
     for (let i = 0; i < 180; i++) {
-      const out = stepSparkles({
-        particles: longLived,
-        spawnCarry: 0,
+      longLived = stepSparkles({
+        ...longLived,
         dt: 0.1,
-        size: 300,
+        size: 340,
+        width: 800,
+        height: 600,
+        wanderBounds: 'viewport',
         active: true,
         plannedPhase: 'inhale',
         breathSync: 'aligned',
         intensity: 1,
         warmth: 1,
+        phaseKey: '1-0',
         random: () => 0.5,
       });
-      longLived = out.particles.slice(0, 1);
     }
-    expect(longLived[0].life).toBe(SPARKLE_MAX_LIFE);
+    expect(longLived.particles[0].life).toBe(SPARKLE_MAX_LIFE);
 
     // Neutral turnaround preserves life & persists indefinitely across 12+ seconds
-    let neutralState = [longLived[0]];
+    let neutralState = { ...longLived, particles: [longLived.particles[0]] };
     for (let i = 0; i < 120; i++) {
-      const out = stepSparkles({
-        particles: neutralState,
-        spawnCarry: 0,
+      neutralState = stepSparkles({
+        ...neutralState,
         dt: 0.1,
-        size: 300,
+        size: 340,
+        width: 800,
+        height: 600,
+        wanderBounds: 'viewport',
         active: true,
         plannedPhase: 'exhale',
         breathSync: 'neutral',
         intensity: 0.6,
         warmth: 0.4,
+        phaseKey: '1-0',
         random: () => 0.5,
       });
-      neutralState = out.particles;
     }
-    expect(neutralState.length).toBe(1);
-    expect(neutralState[0].life).toBe(SPARKLE_MAX_LIFE);
-    expect(neutralState[0].age).toBe(SPARKLE_BLOOM_AGE);
+    expect(neutralState.particles.length).toBe(1);
+    expect(neutralState.particles[0].life).toBe(SPARKLE_MAX_LIFE);
+    expect(neutralState.particles[0].age).toBe(SPARKLE_BLOOM_AGE);
 
     // Brief counter damage ages the star, and returning to aligned heals it back toward bloom
     const damaged = stepSparkles({
-      particles: neutralState,
-      spawnCarry: 0,
+      ...neutralState,
       dt: 0.1,
-      size: 300,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
       active: true,
       plannedPhase: 'exhale',
       breathSync: 'counter',
       intensity: 0.6,
       warmth: 0.4,
+      phaseKey: '1-0',
       random: () => 0.5,
-    }).particles;
-    expect(damaged[0].age).toBeGreaterThan(SPARKLE_BLOOM_AGE);
+    });
+    expect(damaged.particles[0].age).toBeGreaterThan(SPARKLE_BLOOM_AGE);
     const healed = stepSparkles({
-      particles: damaged,
-      spawnCarry: 0,
+      ...damaged,
       dt: 0.1,
-      size: 300,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
       active: true,
       plannedPhase: 'exhale',
       breathSync: 'aligned',
       intensity: 0.6,
       warmth: 0.4,
+      phaseKey: '1-0',
       random: () => 0.5,
-    }).particles;
-    expect(healed[0].age).toBeLessThan(damaged[0].age);
-    expect(healed[0].age).toBeGreaterThanOrEqual(SPARKLE_BLOOM_AGE);
+    });
+    expect(healed.particles[0].age).toBeLessThan(damaged.particles[0].age);
+    expect(healed.particles[0].age).toBeGreaterThanOrEqual(SPARKLE_BLOOM_AGE);
   });
 
   it('shortens particle lifetime and ages faster when counter-breathing, without wiping on a single tick', () => {
-    const initial = spawnInitial({ plannedPhase: 'inhale', intensity: 0.8 });
-    expect(initial.particles.length).toBeGreaterThan(0);
-
-    // Advance slightly past bloom age so neutral delta is clearly smaller than counter delta
+    const initial = seedSeated(2, 'inhale');
     const bloomed = stepSparkles({
+      ...initial,
       particles: initial.particles.map((p) => ({ ...p, age: Math.max(p.age, SPARKLE_BLOOM_AGE) })),
-      spawnCarry: initial.spawnCarry,
       dt: 0,
-      size: 300,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
       active: true,
       plannedPhase: 'inhale',
       breathSync: 'neutral',
       intensity: 0.8,
+      phaseKey: 'seed-2',
       random: () => 0.5,
     });
     const baseAge = bloomed.particles[0].age;
     const baseLife = bloomed.particles[0].life;
 
     const neutralStep = stepSparkles({
-      particles: bloomed.particles,
-      spawnCarry: bloomed.spawnCarry,
+      ...bloomed,
       dt: 0.08,
-      size: 300,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
       active: true,
       plannedPhase: 'inhale',
       breathSync: 'neutral',
       intensity: 0.8,
+      phaseKey: 'seed-2',
       random: () => 0.5,
     });
 
     const counterStep = stepSparkles({
-      particles: bloomed.particles,
-      spawnCarry: bloomed.spawnCarry,
+      ...bloomed,
       dt: 0.08,
-      size: 300,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
       active: true,
       plannedPhase: 'inhale',
       breathSync: 'counter',
       intensity: 0.8,
+      phaseKey: 'seed-2',
       random: () => 0.5,
     });
 
@@ -198,130 +283,176 @@ describe('sparklesEngine', () => {
     );
 
     // Brief 1.5s counter dip does not wipe out nurtured stars (life >= 6s)
-    let nurtured = [{ ...bloomed.particles[0], life: 6.0, age: SPARKLE_BLOOM_AGE }];
+    let nurtured = { ...bloomed, particles: [{ ...bloomed.particles[0], life: 6.0, age: SPARKLE_BLOOM_AGE }] };
     for (let i = 0; i < 15; i++) {
       nurtured = stepSparkles({
-        particles: nurtured,
-        spawnCarry: 0,
+        ...nurtured,
         dt: 0.1,
-        size: 300,
+        size: 340,
+        width: 800,
+        height: 600,
+        wanderBounds: 'viewport',
         active: true,
         plannedPhase: 'exhale',
         breathSync: 'counter',
         intensity: 0.5,
+        phaseKey: 'seed-2',
         random: () => 0.5,
-      }).particles;
+      });
     }
-    expect(nurtured.length).toBe(1);
+    expect(nurtured.particles.length).toBe(1);
 
-    // Sustained counter breathing extinguishes freshly spawned particles cleanly
+    // Sustained counter breathing extinguishes seated stars cleanly
     let state = counterStep;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 60; i++) {
       state = stepSparkles({
-        particles: state.particles,
-        spawnCarry: state.spawnCarry,
+        ...state,
         dt: 0.08,
-        size: 300,
+        size: 340,
+        width: 800,
+        height: 600,
+        wanderBounds: 'viewport',
         active: true,
         plannedPhase: 'inhale',
         breathSync: 'counter',
         intensity: 0.8,
+        phaseKey: 'seed-2',
         random: () => 0.5,
       });
     }
     expect(state.particles.length).toBe(0);
   });
 
-  it('builds higher density and longer initial lifetimes at higher warmth, capped at SPARKLE_MAX_PARTICLES', () => {
-    const runWithWarmth = (warmth: number) => {
-      let particles = [] as ReturnType<typeof stepSparkles>['particles'];
-      let carry = 0;
-      for (let i = 0; i < 60; i++) {
-        const out = stepSparkles({
-          particles,
-          spawnCarry: carry,
-          dt: 0.1,
-          size: 300,
-          active: true,
-          plannedPhase: 'inhale',
-          breathSync: 'aligned',
-          intensity: 0.7,
-          warmth,
-          random: () => 0.25,
-        });
-        particles = out.particles;
-        carry = out.spawnCarry;
-      }
-      return particles;
-    };
-
-    const cool = runWithWarmth(0);
-    const warm = runWithWarmth(1);
-    expect(cool.length).toBeLessThan(warm.length);
-    expect(warm.length).toBeLessThanOrEqual(SPARKLE_MAX_PARTICLES);
-    expect(warm[warm.length - 1].life).toBeGreaterThan(cool[cool.length - 1].life);
+  it('builds longer initial lifetimes and stores clamped warmth on phase-completion stars', () => {
+    const cool = completePhase(emptyStep(), {
+      phaseKey: 'p-0',
+      plannedPhase: 'inhale',
+      nextPhaseKey: 'p-1',
+      nextPlannedPhase: 'exhale',
+      warmth: 0,
+    });
+    const warm = completePhase(emptyStep(), {
+      phaseKey: 'p-0',
+      plannedPhase: 'inhale',
+      nextPhaseKey: 'p-1',
+      nextPlannedPhase: 'exhale',
+      warmth: 0.7,
+    });
+    expect(warm.particles[0].life).toBeGreaterThan(cool.particles[0].life);
+    expect(warm.particles[0].warmth).toBeCloseTo(0.7, 5);
   });
 
-  it('keeps sparkles alive and pinned in place during an aligned hold, and tops up sparsely from empty', () => {
-    const initial = spawnInitial({ plannedPhase: 'inhale', intensity: 0.6 });
-    expect(initial.particles.length).toBeGreaterThan(0);
-    const startCount = initial.particles.length;
+  it('keeps sparkles alive, pinned in place, and gives holds their own blessed kind mark', () => {
+    const initial = seedSeated(2, 'inhale');
     const startX = initial.particles[0].x;
     const startY = initial.particles[0].y;
 
-    // Run 4 full seconds of holding still — no particles die off and none drift
+    // 4 seconds of holding still keeps stars alive, pinned, and marks lastAlignedKind as 'hold'
     let state = initial;
     for (let i = 0; i < 40; i++) {
       state = stepSparkles({
-        particles: state.particles,
-        spawnCarry: state.spawnCarry,
+        ...state,
         dt: 0.1,
-        size: 300,
+        size: 340,
+        width: 800,
+        height: 600,
+        wanderBounds: 'viewport',
         active: true,
         plannedPhase: 'hold',
         breathSync: 'aligned',
         intensity: 0,
+        phaseKey: 'hold-1',
         random: () => 0.5,
       });
     }
-    expect(state.particles.length).toBeGreaterThanOrEqual(startCount);
+    expect(state.particles.length).toBe(2);
     expect(state.particles[0].vx).toBe(0);
     expect(state.particles[0].vy).toBe(0);
     expect(state.particles[0].x).toBe(startX);
     expect(state.particles[0].y).toBe(startY);
+    expect(state.lastAlignedKind).toBe('hold');
 
-    // Starting hold from empty tops up sparsely up to 12 in legacy mode
-    let emptyHold = { particles: [] as ReturnType<typeof stepSparkles>['particles'], spawnCarry: 0 };
-    for (let i = 0; i < 40; i++) {
-      emptyHold = stepSparkles({
-        ...emptyHold,
+    // Completing the aligned hold seats a 'hold' star (never rewritten to 'inhale') with kumbhakaBlessed = true
+    const afterHold = stepSparkles({
+      ...state,
+      dt: 0.1,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
+      active: true,
+      plannedPhase: 'exhale',
+      breathSync: 'neutral',
+      intensity: 0,
+      phaseKey: 'exhale-1',
+      random: () => 0.5,
+    });
+    expect(afterHold.particles.length).toBe(3);
+    const holdStar = afterHold.particles[afterHold.particles.length - 1];
+    expect(holdStar.kind).toBe('hold');
+    expect(holdStar.kumbhakaBlessed).toBe(true);
+    expect(afterHold.flights[afterHold.flights.length - 1].kumbhaka).toBe(true);
+  });
+
+  it('seats exactly one pulse star when an aligned Kapalbhati pulse train completes', () => {
+    let state = emptyStep();
+    // Multiple beats sharing the same grouped pulse phaseKey produce dust, 0 mid-train stars
+    for (let i = 0; i < 10; i++) {
+      state = stepSparkles({
+        ...state,
         dt: 0.1,
-        size: 300,
+        size: 340,
+        width: 800,
+        height: 600,
+        wanderBounds: 'viewport',
         active: true,
-        plannedPhase: 'hold',
+        plannedPhase: 'pulse',
         breathSync: 'aligned',
-        intensity: 0,
-        random: () => 0.4,
+        intensity: 0.5,
+        phaseKey: '0-0-pulse',
+        random: () => 0.5,
       });
     }
-    expect(emptyHold.particles.length).toBe(12);
+    expect(state.particles.length).toBe(0);
+    expect(state.dust.length).toBeGreaterThan(10);
+    expect(state.lastAlignedKind).toBe('pulse');
+
+    // Transitioning out seats 1 'pulse' star and launches 1 flight
+    const done = stepSparkles({
+      ...state,
+      dt: 0.1,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
+      active: true,
+      plannedPhase: 'rest',
+      breathSync: 'neutral',
+      intensity: 0,
+      phaseKey: '0-1-rest',
+      random: () => 0.5,
+    });
+    expect(done.particles.length).toBe(1);
+    expect(done.particles[0].kind).toBe('pulse');
+    expect(done.flights.length).toBe(1);
   });
 
   it('extinguishes sparkles during a hold under sustained counter breathing', () => {
-    const initial = spawnInitial({ plannedPhase: 'inhale', intensity: 0.8 });
-    expect(initial.particles.length).toBeGreaterThan(0);
-
+    const initial = seedSeated(2, 'inhale');
     let state = initial;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 60; i++) {
       state = stepSparkles({
-        particles: state.particles,
-        spawnCarry: state.spawnCarry,
+        ...state,
         dt: 0.08,
-        size: 300,
+        size: 340,
+        width: 800,
+        height: 600,
+        wanderBounds: 'viewport',
         active: true,
         plannedPhase: 'hold',
         breathSync: 'counter',
         intensity: 0.8,
+        phaseKey: 'hold-c',
         random: () => 0.5,
       });
     }
@@ -373,50 +504,30 @@ describe('sparklesEngine', () => {
     expect(w).toEqual(createBreathWarmthState());
   });
 
-  it('stores clamped warmth on spawned particles', () => {
-    const out = spawnInitial({ plannedPhase: 'inhale', intensity: 0.5, warmth: 0.7 });
-    expect(out.particles.length).toBeGreaterThan(0);
-    expect(out.particles.every((p) => Math.abs(p.warmth - 0.7) < 1e-6)).toBe(true);
-  });
-
-  it('spawns smaller multi-colored twinkling stars that grow nurtured and stay pinned at deterministic seats', () => {
-    let seed = 0.13;
-    const rng = () => {
-      seed = (seed * 9.7 + 0.37) % 1;
-      return seed;
-    };
-    let state = { particles: [] as ReturnType<typeof stepSparkles>['particles'], spawnCarry: 0 };
-    for (let i = 0; i < 60; i++) {
-      state = stepSparkles({
-        ...state,
-        dt: 0.1,
-        size: 340,
-        width: 800,
-        height: 600,
-        wanderBounds: 'viewport',
-        active: true,
-        plannedPhase: i < 30 ? 'inhale' : 'exhale',
-        breathSync: 'aligned',
-        intensity: 0.7,
+  it('spawns multi-colored deterministic viewport stars that nurture up and dim under counter (plus legacy spray fallback)', () => {
+    let state = emptyStep();
+    for (let i = 0; i < 12; i++) {
+      state = completePhase(state, {
+        phaseKey: `multi-${i}`,
+        plannedPhase: i < 6 ? 'inhale' : 'exhale',
+        nextPhaseKey: `multi-${i + 1}`,
+        nextPlannedPhase: i < 5 ? 'inhale' : 'exhale',
         warmth: 0.8,
-        random: rng,
       });
     }
-    expect(state.particles.length).toBeGreaterThan(10);
+    expect(state.particles.length).toBe(12);
     const colors = new Set(state.particles.map((p) => p.colorIdx));
     expect(colors.size).toBeGreaterThan(1);
     expect(state.particles.every((p) => p.colorIdx >= 0 && p.colorIdx < SPARKLE_PALETTE_SIZE)).toBe(true);
     expect(state.particles.every((p) => p.radius < 2.6)).toBe(true);
     expect(state.particles[0].nurtured).toBeGreaterThan(0.2);
-
-    // Stay inside viewport margins while wandering
     expect(state.particles.every((p) => p.x >= -20 && p.x <= 820 && p.y >= -20 && p.y <= 620)).toBe(true);
 
     // Counter breathing dims nurtured progress
     const beforeNurture = state.particles[0].nurtured;
     const afterCounter = stepSparkles({
+      ...state,
       particles: [state.particles[0]],
-      spawnCarry: 0,
       dt: 0.1,
       size: 340,
       width: 800,
@@ -427,9 +538,28 @@ describe('sparklesEngine', () => {
       breathSync: 'counter',
       intensity: 0.5,
       warmth: 0,
-      random: rng,
+      phaseKey: 'multi-12',
+      random: () => 0.5,
     });
     expect(afterCounter.particles[0].nurtured).toBeLessThan(beforeNurture);
+
+    // Compact legacy fallback check (when phaseKey is omitted)
+    let legacy = { particles: [] as ReturnType<typeof stepSparkles>['particles'], spawnCarry: 0 };
+    for (let i = 0; i < 10; i++) {
+      legacy = stepSparkles({
+        ...legacy,
+        dt: 0.1,
+        size: 300,
+        active: true,
+        plannedPhase: 'inhale',
+        breathSync: 'aligned',
+        intensity: 0.6,
+        warmth: 0.2,
+        random: () => 0.5,
+      });
+    }
+    expect(legacy.particles.length).toBeGreaterThan(0);
+    expect(legacy.particles.length).toBeLessThanOrEqual(SPARKLE_MAX_PARTICLES);
   });
   it('judges each Nadi phase by breath presence and timing (trusting inhale/exhale direction)', () => {
     let s = createPhaseVerdictState();
@@ -846,7 +976,7 @@ describe('sparklesEngine', () => {
     expect(dying.dissolves[0].durationSec).toBe(SPARKLE_DISSOLVE_DURATION_SEC);
     expect(dying.dissolves[0].scale).toBe(3);
 
-    // During hold (motionFactor 0.45), dissolve advances 0.045s per 0.1s tick
+    // During hold (motionFactor 0.45), dissolve still advances on the unified wall clock (0.1s per 0.1s tick)
     const holdTick = stepSparkles({
       ...dying,
       dt: 0.1,
@@ -858,16 +988,17 @@ describe('sparklesEngine', () => {
       random: () => 0.5,
     });
     expect(holdTick.motionFactor).toBeCloseTo(0.45, 5);
-    expect(holdTick.dissolves[0].elapsedSec).toBeCloseTo(0.045, 5);
+    expect(holdTick.dissolves[0].elapsedSec).toBeCloseTo(0.1, 5);
 
-    let cleared = dying;
-    for (let i = 0; i < 6; i++) {
+    // 420 ms dissolve clears in 0.5 s wall time even during hold (motionFactor 0.45)
+    let cleared = holdTick;
+    for (let i = 0; i < 4; i++) {
       cleared = stepSparkles({
         ...cleared,
         dt: 0.1,
         size: 340,
         active: true,
-        plannedPhase: 'exhale',
+        plannedPhase: 'hold',
         breathSync: 'aligned',
         intensity: 0,
         random: () => 0.5,
@@ -876,7 +1007,7 @@ describe('sparklesEngine', () => {
     expect(cleared.dissolves.length).toBe(0);
   });
 
-  it('keeps rest and finish strictly quiet (zero flights, dust fades, leftover stars dissolve) and pins seated stars', () => {
+  it('seats the final aligned phase before rest/finish, then keeps rest strictly quiet on one wall clock', () => {
     // Seed an active aligned exhale phase with dust and an existing star
     const aligned = stepSparkles({
       particles: [],
@@ -895,7 +1026,7 @@ describe('sparklesEngine', () => {
     });
     expect(aligned.lastAlignedKind).toBe('exhale');
 
-    // Entering hold seats an 'exhale' star (uses finished phase's kind, not next plannedPhase)
+    // Entering hold seats an 'exhale' star and records the hold with its own kind
     const intoHold = stepSparkles({
       ...aligned,
       dt: 0.1,
@@ -912,10 +1043,11 @@ describe('sparklesEngine', () => {
     expect(intoHold.flights.length).toBe(1);
     expect(intoHold.particles.length).toBe(1);
     expect(intoHold.particles[0].kind).toBe('exhale');
+    expect(intoHold.lastAlignedKind).toBe('hold');
     const pinX = intoHold.particles[0].x;
     const pinY = intoHold.particles[0].y;
 
-    // Entering rest launches ZERO new flights, seats ZERO new stars, marks dust dying, and preserves pinned coords
+    // Entering rest seats the just-finished 'hold' star before going quiet, and clears lastAlignedPhaseKey
     const intoRest = stepSparkles({
       ...intoHold,
       dt: 0.1,
@@ -930,16 +1062,55 @@ describe('sparklesEngine', () => {
       phaseKey: 'pose-1-rest',
     });
     expect(intoRest.motionFactor).toBe(0.5);
-    expect(intoRest.flights.length).toBe(1); // only the prior flight slowed by 0.5x
-    expect(intoRest.flights[0].elapsedSec).toBeCloseTo(0.05, 5);
-    expect(intoRest.particles.length).toBe(1);
+    expect(intoRest.flights.length).toBe(2); // prior exhale flight (at 0.1s wall time) + final hold flight (at 0s)
+    expect(intoRest.flights[0].elapsedSec).toBeCloseTo(0.1, 5);
+    expect(intoRest.particles.length).toBe(2);
     expect(intoRest.particles[0].x).toBe(pinX);
     expect(intoRest.particles[0].y).toBe(pinY);
+    expect(intoRest.particles[1].kind).toBe('hold');
+    expect(intoRest.particles[1].kumbhakaBlessed).toBe(true);
+    expect(intoRest.lastAlignedPhaseKey).toBe('');
     expect(intoRest.dust.every((d) => d.dyingAge !== null)).toBe(true);
 
+    // Subsequent rest ticks launch ZERO new flights and finish all flights in 0.8s wall time and dust in 1.0s
+    let restTick = intoRest;
+    for (let i = 0; i < 8; i++) {
+      restTick = stepSparkles({
+        ...restTick,
+        dt: 0.1,
+        size: 340,
+        width: 1280,
+        height: 800,
+        wanderBounds: 'viewport',
+        active: true,
+        plannedPhase: 'rest',
+        breathSync: 'neutral',
+        intensity: 0,
+        phaseKey: 'pose-1-rest',
+      });
+    }
+    expect(restTick.flights.length).toBe(0);
+    expect(restTick.dust.length).toBeGreaterThan(0);
+    for (let i = 0; i < 2; i++) {
+      restTick = stepSparkles({
+        ...restTick,
+        dt: 0.1,
+        size: 340,
+        width: 1280,
+        height: 800,
+        wanderBounds: 'viewport',
+        active: true,
+        plannedPhase: 'rest',
+        breathSync: 'neutral',
+        intensity: 0,
+        phaseKey: 'pose-1-rest',
+      });
+    }
+    expect(restTick.dust.length).toBe(0);
+
     // Nadi finish (active: false, plannedPhase: 'rest', paused: false) clears leftover stars and dissolves them cleanly
-    let finish = intoRest;
-    for (let i = 0; i < 40; i++) {
+    let finish = restTick;
+    for (let i = 0; i < 30; i++) {
       finish = stepSparkles({
         ...finish,
         dt: 0.1,
@@ -959,6 +1130,40 @@ describe('sparklesEngine', () => {
     expect(finish.dust.length).toBe(0);
     expect(finish.flights.length).toBe(0);
     expect(finish.dissolves.length).toBe(0);
+
+    // Final aligned phase on direct finish (active: false) also gets its flight & star before clearing
+    const activeBeforeFinish = stepSparkles({
+      particles: [],
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 340,
+      width: 1280,
+      height: 800,
+      wanderBounds: 'viewport',
+      active: true,
+      plannedPhase: 'inhale',
+      breathSync: 'aligned',
+      intensity: 0.5,
+      phaseKey: 'final-inhale',
+      random: () => 0.5,
+    });
+    const finishBoundary = stepSparkles({
+      ...activeBeforeFinish,
+      dt: 0.1,
+      size: 340,
+      width: 1280,
+      height: 800,
+      wanderBounds: 'viewport',
+      active: false,
+      plannedPhase: 'rest',
+      breathSync: 'neutral',
+      intensity: 0,
+      phaseKey: 'done',
+      paused: false,
+    });
+    expect(finishBoundary.flights.length).toBe(1);
+    expect(finishBoundary.particles.length).toBe(1);
+    expect(finishBoundary.particles[0].kind).toBe('inhale');
 
     // Dust placement is FNV-deterministic (identical across two runs with wildly different Math.random)
     const dA = stepSparkles({
@@ -992,6 +1197,28 @@ describe('sparklesEngine', () => {
       random: () => 0.9,
     });
     expect(dA.dust).toEqual(dB.dust);
+  });
+
+  it('emits a dissolve for every star expiring on the same tick with no 16-star cap', () => {
+    const seeded = seedSeated(24, 'inhale');
+    expect(seeded.particles.length).toBe(24);
+    const expiring = stepSparkles({
+      ...seeded,
+      particles: seeded.particles.map((p) => ({ ...p, age: 1.9, life: 1.95 })),
+      dt: 0.1,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
+      active: true,
+      plannedPhase: 'rest',
+      breathSync: 'neutral',
+      intensity: 0,
+      phaseKey: 'rest-all',
+      random: () => 0.5,
+    });
+    expect(expiring.particles.length).toBe(0);
+    expect(expiring.dissolves.length).toBe(24);
   });
 });
 

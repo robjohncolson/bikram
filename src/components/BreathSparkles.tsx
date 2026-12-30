@@ -8,6 +8,7 @@ import type {
   SparkleDissolve,
   SparkleDust,
   SparkleFlight,
+  SparkleKind,
   SparkleParticle,
   SparklePhase,
   SparkleSync,
@@ -34,7 +35,19 @@ interface StarColor {
   outer: readonly [number, number, number];
 }
 
-const STAR_COLORS: readonly StarColor[] = [
+interface PranaTheme {
+  starColors: readonly StarColor[];
+  centerDarkRgb: [number, number, number];
+  centerSolarRgb: [number, number, number];
+  greyWashRgb: [number, number, number];
+  dustDarkRgb: [number, number, number];
+  dustSolarRgb: [number, number, number];
+  solarInnerRgb: [number, number, number];
+  solarOuterRgb: [number, number, number];
+  solarThreadRgb: [number, number, number];
+}
+
+const STAR_COLOR_FALLBACKS: readonly StarColor[] = [
   // 0: Ivory starlight
   { core: [255, 253, 244], mid: [255, 238, 198], outer: [255, 214, 150] },
   // 1: Warm gold
@@ -63,6 +76,28 @@ function parseHexToken(
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(raw);
   if (!m) return [fallback[0], fallback[1], fallback[2]];
   return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+function readPranaTheme(): PranaTheme {
+  const css =
+    typeof window !== 'undefined' && typeof getComputedStyle === 'function'
+      ? getComputedStyle(document.documentElement)
+      : null;
+  return {
+    starColors: STAR_COLOR_FALLBACKS.map((fb, i) => ({
+      core: fb.core,
+      mid: parseHexToken(css, `--prana-c${i}-mid`, fb.mid),
+      outer: parseHexToken(css, `--prana-c${i}-outer`, fb.outer),
+    })),
+    centerDarkRgb: parseHexToken(css, '--prana-center-dark', [247, 240, 226]),
+    centerSolarRgb: parseHexToken(css, '--prana-center-solar', [22, 16, 48]),
+    greyWashRgb: parseHexToken(css, '--prana-grey-wash', [138, 138, 138]),
+    dustDarkRgb: parseHexToken(css, '--prana-dust-dark', [255, 250, 240]),
+    dustSolarRgb: parseHexToken(css, '--prana-dust-solar', [26, 19, 44]),
+    solarInnerRgb: parseHexToken(css, '--prana-solar-inner', [64, 38, 128]),
+    solarOuterRgb: parseHexToken(css, '--prana-solar-outer', [26, 14, 62]),
+    solarThreadRgb: parseHexToken(css, '--prana-solar-thread', [42, 26, 92]),
+  };
 }
 
 function clamp01(v: number): number {
@@ -184,15 +219,21 @@ export function BreathSparkles({
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const css =
-      typeof window !== 'undefined' && typeof getComputedStyle === 'function'
-        ? getComputedStyle(document.documentElement)
+    let theme = readPranaTheme();
+    const colorSchemeQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
         : null;
-    const centerDarkRgb = parseHexToken(css, '--prana-center-dark', [247, 240, 226]);
-    const centerSolarRgb = parseHexToken(css, '--prana-center-solar', [22, 16, 48]);
-    const greyWashRgb = parseHexToken(css, '--prana-grey-wash', [138, 138, 138]);
-    const dustDarkRgb = parseHexToken(css, '--prana-dust-dark', [255, 250, 240]);
-    const dustSolarRgb = parseHexToken(css, '--prana-dust-solar', [26, 19, 44]);
+    const onSchemeChange = () => {
+      theme = readPranaTheme();
+    };
+    if (colorSchemeQuery) {
+      if (typeof colorSchemeQuery.addEventListener === 'function') {
+        colorSchemeQuery.addEventListener('change', onSchemeChange);
+      } else if (typeof colorSchemeQuery.addListener === 'function') {
+        colorSchemeQuery.addListener(onSchemeChange);
+      }
+    }
 
     let particles: SparkleParticle[] = [];
     let spawnCarry = 0;
@@ -202,7 +243,7 @@ export function BreathSparkles({
     let seatSeq = 0;
     let dustSeq = 0;
     let lastAlignedPhaseKey = '';
-    let lastAlignedKind: 'inhale' | 'exhale' = 'inhale';
+    let lastAlignedKind: SparkleKind = 'inhale';
     let animTimeSec = 0;
     let iridBlend = 0;
     let solarBlend = 0;
@@ -248,8 +289,8 @@ export function BreathSparkles({
 
       const darkCoreT = clamp01((solarBlend - 0.45) / 0.55);
       const centerStructure: [number, number, number] = lerpRgb(
-        centerDarkRgb,
-        centerSolarRgb,
+        theme.centerDarkRgb,
+        theme.centerSolarRgb,
         darkCoreT,
       );
 
@@ -264,7 +305,8 @@ export function BreathSparkles({
           const r = baseSize * (p.plannedPhase === 'inhale' ? 0.42 : p.plannedPhase === 'hold' ? 0.38 : 0.34);
           for (let i = 0; i < 12; i++) {
             const a = (i / 12) * Math.PI * 2;
-            const baseCol = STAR_COLORS[i % STAR_COLORS.length].mid;
+            const palette = theme.starColors[i % theme.starColors.length];
+            const baseCol = palette.mid;
             const c = iridBlend > 0.05 ? lerpRgb(baseCol, iridescentRgb(a), iridBlend) : baseCol;
             drawPranaPlusSprite(
               ctx,
@@ -272,7 +314,7 @@ export function BreathSparkles({
               cy + Math.sin(a) * r,
               2,
               c,
-              STAR_COLORS[i % STAR_COLORS.length].core,
+              palette.core,
               centerStructure,
               0.78,
             );
@@ -339,13 +381,13 @@ export function BreathSparkles({
               const lineAlpha =
                 baseAlpha * (1 - dist / CONSTELLATION_MAX_DIST) * Math.min(a.nurtured, b.nurtured);
               if (lineAlpha <= 0.01) continue;
-              const baseMid = STAR_COLORS[(a.colorIdx ?? 0) % STAR_COLORS.length].mid;
+              const baseMid = theme.starColors[(a.colorIdx ?? 0) % theme.starColors.length].mid;
               const ca =
                 iridBlend > 0.02
                   ? lerpRgb(baseMid, iridescentRgb(animTimeSec * 1.1 + a.twinklePhase), iridBlend)
                   : baseMid;
               const finalCol =
-                darkCoreT > 0.05 ? lerpRgb(ca, [42, 26, 92], darkCoreT * 0.55) : ca;
+                darkCoreT > 0.05 ? lerpRgb(ca, theme.solarThreadRgb, darkCoreT * 0.55) : ca;
               ctx.strokeStyle = `rgba(${finalCol[0]}, ${finalCol[1]}, ${finalCol[2]}, ${lineAlpha.toFixed(3)})`;
               ctx.beginPath();
               ctx.moveTo(Math.round(a.x), Math.round(a.y));
@@ -358,7 +400,11 @@ export function BreathSparkles({
 
       // Layer 2: Deterministic 1×1 stationary breath-halo dust (live mic hearing breath)
       const dustSize = dpr >= 1.5 ? 2 : 1;
-      const dustCol: [number, number, number] = lerpRgb(dustDarkRgb, dustSolarRgb, darkCoreT);
+      const dustCol: [number, number, number] = lerpRgb(
+        theme.dustDarkRgb,
+        theme.dustSolarRgb,
+        darkCoreT,
+      );
       for (const d of dust) {
         const wave = 0.5 + 0.5 * Math.sin(animTimeSec * d.freq * Math.PI * 2 + d.phase);
         const fadeIn = Math.min(1, d.age / SPARKLE_DUST_FADE_IN_SEC);
@@ -371,6 +417,7 @@ export function BreathSparkles({
       }
 
       // Layer 3: OG 420 ms pixel-fragment dissolve on expired counter/rest stars
+      const greyWashRgb = theme.greyWashRgb;
       for (const dis of dissolves) {
         const t = clamp01(dis.elapsedSec / dis.durationSec);
         const fade = 1 - t;
@@ -422,7 +469,8 @@ export function BreathSparkles({
 
         const nurtured = m.nurtured ?? 0;
         const greyWash = clamp01(m.greyWash ?? 0);
-        const palette = STAR_COLORS[(m.colorIdx ?? (m.kind === 'inhale' ? 0 : 1)) % STAR_COLORS.length];
+        const palette =
+          theme.starColors[(m.colorIdx ?? (m.kind === 'inhale' ? 0 : 1)) % theme.starColors.length];
 
         const huePhase = animTimeSec * 1.35 + m.twinklePhase * 1.7 + (m.colorIdx ?? 0) * 0.9;
         const blessBoost = m.kumbhakaBlessed ? Math.max(iridBlend, 0.45) : iridBlend;
@@ -439,8 +487,8 @@ export function BreathSparkles({
           innerCol = lerpRgb(innerCol, greyWashRgb, greyWash);
           outerCol = lerpRgb(outerCol, greyWashRgb, greyWash * 0.92);
         } else if (darkCoreT > 0.05) {
-          innerCol = lerpRgb(innerCol, [64, 38, 128], darkCoreT * 0.55);
-          outerCol = lerpRgb(outerCol, [26, 14, 62], darkCoreT * 0.45);
+          innerCol = lerpRgb(innerCol, theme.solarInnerRgb, darkCoreT * 0.55);
+          outerCol = lerpRgb(outerCol, theme.solarOuterRgb, darkCoreT * 0.45);
         }
 
         const spritePx = nurtured >= 0.45 || m.kumbhakaBlessed ? 3 : 2;
@@ -465,11 +513,11 @@ export function BreathSparkles({
         const centerX = fl.startX + (fl.targetX - fl.startX) * eased;
         const centerY = fl.startY + (fl.targetY - fl.startY) * eased;
         const orbitR = (1 - t) * 14;
-        const baseColor = STAR_COLORS[fl.colorIdx % STAR_COLORS.length].core;
+        const baseColor = theme.starColors[fl.colorIdx % theme.starColors.length].core;
         const col = fl.kumbhaka
           ? iridescentRgb(t * Math.PI * 3 + (fl.seed % 6))
           : darkCoreT > 0.45
-            ? lerpRgb(baseColor, [26, 14, 62], darkCoreT * 0.85)
+            ? lerpRgb(baseColor, theme.solarOuterRgb, darkCoreT * 0.85)
             : baseColor;
         const alpha = t > 0.82 ? (1 - t) / 0.18 : 1;
         const rectSz = fl.kumbhaka ? 3 : 2;
@@ -487,7 +535,16 @@ export function BreathSparkles({
     };
 
     raf = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (colorSchemeQuery) {
+        if (typeof colorSchemeQuery.removeEventListener === 'function') {
+          colorSchemeQuery.removeEventListener('change', onSchemeChange);
+        } else if (typeof colorSchemeQuery.removeListener === 'function') {
+          colorSchemeQuery.removeListener(onSchemeChange);
+        }
+      }
+    };
   }, []);
 
   return (
