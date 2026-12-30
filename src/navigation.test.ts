@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { navigationSection, practiceQuery, shouldBlockClassNavigation } from './navigation';
 
 describe('Bikram 26 & 2 navigation', () => {
-  it('groups practice and sequence routes cleanly', () => {
-    expect(navigationSection('/')).toBe('practice');
+  it('groups breath and practice routes cleanly', () => {
+    expect(navigationSection('/')).toBe('breath');
+    expect(navigationSection('/nadi-shodhana')).toBe('breath');
+    expect(navigationSection('/practice')).toBe('practice');
     expect(navigationSection('/bikram')).toBe('practice');
     expect(navigationSection('/pace')).toBe('practice');
-    expect(navigationSection('/sequence')).toBe('sequence');
-    expect(navigationSection('/pose/camel')).toBe('sequence');
-    expect(navigationSection('/nadi-shodhana')).toBe('breath');
+    expect(navigationSection('/sequence')).toBe('practice');
+    expect(navigationSection('/pose/camel')).toBe('practice');
     expect(navigationSection('/missing')).toBeUndefined();
   });
 

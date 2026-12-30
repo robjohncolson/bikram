@@ -343,6 +343,101 @@
   color: var(--cm-soft);
 }
 
+.ns-sensor-prompt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cm-ember) 45%, var(--cm-line));
+  background: color-mix(in srgb, var(--cm-ember) 10%, transparent);
+  color: var(--cm-soft);
+  font-size: 12px;
+  font-weight: 550;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.ns-sensor-prompt:hover,
+.ns-sensor-prompt[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--cm-ember) 20%, transparent);
+  border-color: var(--cm-ember);
+  color: var(--cm-text);
+}
+
+.ns-sensor-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cm-ember);
+  flex-shrink: 0;
+}
+
+.ns-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--cm-track);
+}
+
+.ns-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cm-text);
+}
+
+.ns-panel-close {
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--cm-line);
+  color: var(--cm-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ns-panel-close:hover {
+  background: var(--cm-hover);
+  color: var(--cm-text);
+}
+
+.ns-diag-link {
+  align-self: flex-start;
+  font-size: 12px;
+  color: var(--cm-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ns-diag-link:hover {
+  color: var(--cm-soft);
+}
+
+.ns-complete-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--cm-ember) 40%, var(--cm-line));
+  background: color-mix(in srgb, var(--cm-ember) 10%, transparent);
+  text-align: center;
+}
+
+.ns-complete-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cm-text);
+}
+
+.ns-complete-sub {
+  font-size: 12px;
+  color: var(--cm-soft);
+}
+
 .ns-trace-wrap .ct-svg {
   background: var(--cm-bg);
   border-color: var(--cm-track);

@@ -160,4 +160,19 @@ describe('deckStats', () => {
     expect(clipped[1].endSec).toBe(70);
     expect(clipped[1].recommendedBreaths).toBe(1);
   });
+
+  it('ignores non-sequence nadi-shodhana records when computing 26 & 2 deck stats', () => {
+    const stats = summarizeDeck(
+      [
+        makeHit({ id: 'nadi-1', poseId: 'nadi-shodhana', poseOrder: 0, dateKey: '2026-12-29' }),
+        makeHit({ id: 'p-1', poseId: 'pranayama', poseOrder: 1, dateKey: '2026-12-29' }),
+      ],
+      now,
+    );
+    expect(stats.todayTotalHits).toBe(1);
+    expect(stats.todayUniqueCards).toBe(1);
+    expect(stats.weekTotalHits).toBe(1);
+    expect(stats.frontierOrder).toBe(2);
+    expect(stats.lastHitByPoseId['nadi-shodhana']).toBeUndefined();
+  });
 });

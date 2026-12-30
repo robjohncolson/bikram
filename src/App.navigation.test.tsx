@@ -9,6 +9,7 @@ import { Practice } from './views/Practice';
 const practiceKeys = vi.hoisted(() => [] as (string | null)[]);
 const routePaths = vi.hoisted(() => [] as string[]);
 const homeElements = vi.hoisted(() => [] as unknown[]);
+const practiceElements = vi.hoisted(() => [] as unknown[]);
 
 vi.mock('react-router-dom', async (original) => ({
   ...await original<typeof import('react-router-dom')>(),
@@ -16,27 +17,37 @@ vi.mock('react-router-dom', async (original) => ({
     const routes = Children.toArray(children) as ReactElement<{ path: string; element: ReactElement }>[];
     routePaths.push(...routes.map((route) => route.props.path));
     const rootRoute = routes.find((route) => route.props.path === '/')!;
-    practiceKeys.push(rootRoute.props.element.key);
+    const practiceRoute = routes.find((route) => route.props.path === '/practice');
     homeElements.push(rootRoute.props.element.type);
+    if (practiceRoute) {
+      practiceKeys.push(practiceRoute.props.element.key);
+      practiceElements.push(practiceRoute.props.element.type);
+    }
     return null;
   },
 }));
 
-it('mounts Practice at / and keeps only sequence, pose, and legacy redirects', () => {
+it('mounts Nadi Shodhana at /, Practice at /practice, and keeps Sequence out of top navigation', () => {
   routePaths.length = 0;
   homeElements.length = 0;
-  renderToStaticMarkup(<MemoryRouter initialEntries={['/']}><App /></MemoryRouter>);
-  expect(routePaths).toEqual(expect.arrayContaining(['*', '/', '/sequence', '/pose/:id', '/bikram', '/pace']));
+  practiceElements.length = 0;
+  const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/']}><App /></MemoryRouter>);
+  expect(routePaths).toEqual(
+    expect.arrayContaining(['*', '/', '/practice', '/sequence', '/pose/:id', '/nadi-shodhana', '/bikram', '/pace', '/sensors']),
+  );
   expect(routePaths).not.toContain('/library');
   expect(routePaths).not.toContain('/today');
   expect(routePaths).not.toContain('/train');
-  expect(homeElements.at(-1)).toBe(Practice);
+  expect(practiceElements.at(-1)).toBe(Practice);
+  expect(html).toContain('Nadi Shodhana');
+  expect(html).toContain('Practice');
+  expect(html).not.toContain('>Sequence<');
 });
 
-it('preserves Practice element identity across query-only / changes', () => {
+it('preserves Practice element identity across query-only /practice changes', () => {
   practiceKeys.length = 0;
   for (const query of ['?program=short', '', '?from=4', '?figure=sprite']) {
-    renderToStaticMarkup(<MemoryRouter initialEntries={[`/${query}`]}><App /></MemoryRouter>);
+    renderToStaticMarkup(<MemoryRouter initialEntries={[`/practice${query}`]}><App /></MemoryRouter>);
   }
   expect(new Set(practiceKeys).size).toBe(1);
 });

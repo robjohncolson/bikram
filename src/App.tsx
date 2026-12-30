@@ -1,19 +1,17 @@
 import { Suspense, lazy, useEffect } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { NadiShodhana } from './views/NadiShodhana';
 import { Practice } from './views/Practice';
 import { Timeline } from './views/Timeline';
 import { PoseDetail } from './views/PoseDetail';
 import { NotFound } from './views/NotFound';
 import { SensorsProvider } from './sensors';
-import { navigationSection } from './navigation';
+import { navigationSection, practiceQuery } from './navigation';
 import './App.css';
 
 // Unlisted dev workbench: never linked in main navigation and kept out of landing bundle
 const SensorsWorkbench = lazy(() =>
   import('./views/SensorsWorkbench').then((m) => ({ default: m.SensorsWorkbench })),
-);
-const NadiShodhana = lazy(() =>
-  import('./views/NadiShodhana').then((m) => ({ default: m.NadiShodhana })),
 );
 
 function ScrollToTop() {
@@ -24,9 +22,17 @@ function ScrollToTop() {
   return null;
 }
 
+function HomeRoute() {
+  const { search, hash } = useLocation();
+  if (practiceQuery(search)) {
+    return <Navigate replace to={{ pathname: '/practice', search, hash }} />;
+  }
+  return <NadiShodhana />;
+}
+
 function PracticeRedirect() {
   const { search, hash } = useLocation();
-  return <Navigate replace to={{ pathname: '/', search, hash }} />;
+  return <Navigate replace to={{ pathname: '/practice', search, hash }} />;
 }
 
 export default function App() {
@@ -42,22 +48,20 @@ export default function App() {
             <span className="app-brand-name">Bikram hot yoga</span>
           </NavLink>
           <nav className="app-links" aria-label="Main navigation">
-            <NavLink to="/" end className={section === 'practice' ? 'active' : ''}>
-              Practice
-            </NavLink>
             <NavLink
-              to="/sequence"
-              className={section === 'sequence' ? 'active' : ''}
-              aria-current={section === 'sequence' ? 'page' : undefined}
-            >
-              Sequence
-            </NavLink>
-            <NavLink
-              to="/nadi-shodhana"
+              to="/"
+              end
               className={section === 'breath' ? 'active' : ''}
               aria-current={section === 'breath' ? 'page' : undefined}
             >
               Nadi Shodhana
+            </NavLink>
+            <NavLink
+              to="/practice"
+              className={section === 'practice' ? 'active' : ''}
+              aria-current={section === 'practice' ? 'page' : undefined}
+            >
+              Practice
             </NavLink>
           </nav>
         </div>
@@ -65,17 +69,11 @@ export default function App() {
       <main>
         <Routes>
           <Route path="*" element={<NotFound />} />
-          <Route path="/" element={<Practice />} />
+          <Route path="/" element={<HomeRoute />} />
+          <Route path="/practice" element={<Practice />} />
           <Route path="/sequence" element={<Timeline />} />
           <Route path="/pose/:id" element={<PoseDetail />} />
-          <Route
-            path="/nadi-shodhana"
-            element={
-              <Suspense fallback={<p className="container">Loading Nadi Shodhana…</p>}>
-                <NadiShodhana />
-              </Suspense>
-            }
-          />
+          <Route path="/nadi-shodhana" element={<Navigate replace to="/" />} />
           <Route
             path="/sensors"
             element={

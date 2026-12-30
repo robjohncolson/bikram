@@ -100,3 +100,16 @@ export type {
   NadiCycleConfig,
   NadiSnapshot,
 } from './nadiShodhana';
+export {
+  NADI_DEFAULT_TARGET_ROUNDS,
+  NADI_MIN_TARGET_ROUNDS,
+  NADI_SOFT_CAP_ROUNDS,
+  createNadiProgressionState,
+  completionsNeededToGrow,
+  completedNadiRoundsAt,
+  recordNadiOutcome,
+} from './nadiProgression';
+export type {
+  NadiProgressionState,
+  NadiOutcomeResult,
+} from './nadiProgression';

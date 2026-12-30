@@ -39,8 +39,10 @@ export function summarizeDeck(hits: readonly CardHit[], now: Date = new Date()):
   let todayTotalHits = 0;
   let weekTotalHits = 0;
   let highestOrderHitToday = 0;
+  const sequencePoseIds = new Set(poses.map((p) => p.id));
 
   for (const hit of hits) {
+    if (hit.poseOrder <= 0 || !sequencePoseIds.has(hit.poseId)) continue;
     const prev = lastHitByPoseId[hit.poseId];
     if (!prev || hit.completedAt >= prev.completedAt) {
       lastHitByPoseId[hit.poseId] = hit;

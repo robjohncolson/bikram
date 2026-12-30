@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { nadiSnapshotAt } from '../pacer';
+import {
+  NADI_DEFAULT_TARGET_ROUNDS,
+  NADI_SOFT_CAP_ROUNDS,
+  completedNadiRoundsAt,
+  completionsNeededToGrow,
+  createNadiProgressionState,
+  nadiSnapshotAt,
+  recordNadiOutcome,
+} from '../pacer';
 import { NadiShodhana } from './NadiShodhana';
 
 describe('nadiSnapshotAt', () => {
@@ -26,14 +34,88 @@ describe('nadiSnapshotAt', () => {
   });
 });
 
+describe('nadiProgression', () => {
+  it('defaults to 8 rounds and grows fast below 8, then consolidates 2–3 completions from 8 to 12', () => {
+    const start = createNadiProgressionState();
+    expect(start).toEqual({ targetRounds: NADI_DEFAULT_TARGET_ROUNDS, completionsAtTarget: 0 });
+    expect(completionsNeededToGrow(5)).toBe(1);
+    expect(completionsNeededToGrow(7)).toBe(1);
+    expect(completionsNeededToGrow(8)).toBe(2);
+    expect(completionsNeededToGrow(9)).toBe(2);
+    expect(completionsNeededToGrow(10)).toBe(3);
+    expect(completionsNeededToGrow(11)).toBe(3);
+
+    // 0 completed rounds never penalizes
+    expect(recordNadiOutcome(start, 0, 8)).toMatchObject({
+      next: { targetRounds: 8, completionsAtTarget: 0 },
+      completedTarget: false,
+      steppedUp: false,
+      steppedDown: false,
+    });
+
+    // Early checkout 4/8 -> 5, 1/8 -> 2 (minimum)
+    const early4 = recordNadiOutcome(start, 4, 8);
+    expect(early4).toMatchObject({
+      next: { targetRounds: 5, completionsAtTarget: 0 },
+      completedTarget: false,
+      steppedDown: true,
+    });
+    expect(recordNadiOutcome(start, 1, 8).next.targetRounds).toBe(2);
+
+    // Fast rebuild below 8: +1 per completed session
+    const r6 = recordNadiOutcome(early4.next, 5, 5);
+    expect(r6).toMatchObject({ next: { targetRounds: 6, completionsAtTarget: 0 }, steppedUp: true });
+    const r7 = recordNadiOutcome(r6.next, 6, 6);
+    expect(r7.next.targetRounds).toBe(7);
+    const r8 = recordNadiOutcome(r7.next, 7, 7);
+    expect(r8.next.targetRounds).toBe(8);
+
+    // Slow deepening: 8 -> 9 (2), 9 -> 10 (2), 10 -> 11 (3), 11 -> 12 (3), capped at 12
+    let st = r8.next;
+    st = recordNadiOutcome(st, 8, 8).next;
+    expect(st).toEqual({ targetRounds: 8, completionsAtTarget: 1 });
+    st = recordNadiOutcome(st, 8, 8).next;
+    expect(st).toEqual({ targetRounds: 9, completionsAtTarget: 0 });
+    st = recordNadiOutcome(st, 9, 9).next;
+    expect(st).toEqual({ targetRounds: 9, completionsAtTarget: 1 });
+    st = recordNadiOutcome(st, 9, 9).next;
+    expect(st).toEqual({ targetRounds: 10, completionsAtTarget: 0 });
+    st = recordNadiOutcome(st, 10, 10).next;
+    st = recordNadiOutcome(st, 10, 10).next;
+    expect(st).toEqual({ targetRounds: 10, completionsAtTarget: 2 });
+    st = recordNadiOutcome(st, 10, 10).next;
+    expect(st).toEqual({ targetRounds: 11, completionsAtTarget: 0 });
+    st = recordNadiOutcome(st, 11, 11).next;
+    st = recordNadiOutcome(st, 11, 11).next;
+    st = recordNadiOutcome(st, 11, 11).next;
+    expect(st).toEqual({ targetRounds: NADI_SOFT_CAP_ROUNDS, completionsAtTarget: 0 });
+
+    const capped = recordNadiOutcome(st, 12, 12);
+    expect(capped).toMatchObject({
+      next: { targetRounds: NADI_SOFT_CAP_ROUNDS, completionsAtTarget: 0 },
+      completedTarget: true,
+      steppedUp: false,
+    });
+  });
+
+  it('rounds up completed count only when halfway or more through the closing Exhale Left', () => {
+    expect(completedNadiRoundsAt({ round: 4, stepIndex: 1, stepCount: 4, stepProgress: 0.9 })).toBe(3);
+    expect(completedNadiRoundsAt({ round: 4, stepIndex: 3, stepCount: 4, stepProgress: 0.49 })).toBe(3);
+    expect(completedNadiRoundsAt({ round: 4, stepIndex: 3, stepCount: 4, stepProgress: 0.5 })).toBe(4);
+    expect(completedNadiRoundsAt({ round: 1, stepIndex: 3, stepCount: 4, stepProgress: 0.8 })).toBe(1);
+  });
+});
+
 describe('NadiShodhana view', () => {
-  it('renders cleanly during SSR with procedural candle flame and controls', () => {
+  it('renders cleanly during SSR with procedural candle flame, 8 rounds, missing mic pill, and controls', () => {
     const html = renderToStaticMarkup(
-      <MemoryRouter initialEntries={['/nadi-shodhana']}>
+      <MemoryRouter initialEntries={['/']}>
         <NadiShodhana />
       </MemoryRouter>,
     );
     expect(html).toContain('Nadi Shodhana');
+    expect(html).toContain('8 rounds');
+    expect(html).toContain('Mic off');
     expect(html).toContain('cf-canvas');
     expect(html).toContain('ns-stage-lower');
     expect(html).toContain('breath-sparkles--fullscreen');
@@ -41,6 +123,6 @@ describe('NadiShodhana view', () => {
     expect(html).not.toContain('ns-sync-note');
     expect(html).not.toContain('Breath heard');
     expect(html).toContain('Begin');
-    expect(html).toContain('Settings &amp; sensors');
+    expect(html).toContain('Settings');
   });
 });

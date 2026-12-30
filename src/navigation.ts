@@ -1,7 +1,14 @@
-export function navigationSection(path: string): 'practice' | 'sequence' | 'breath' | undefined {
-  if (path === '/' || path === '/bikram' || path === '/pace') return 'practice';
-  if (path === '/sequence' || path.startsWith('/pose/')) return 'sequence';
-  if (path === '/nadi-shodhana') return 'breath';
+export function navigationSection(path: string): 'breath' | 'practice' | undefined {
+  if (path === '/' || path === '/nadi-shodhana') return 'breath';
+  if (
+    path === '/practice' ||
+    path === '/bikram' ||
+    path === '/pace' ||
+    path === '/sequence' ||
+    path.startsWith('/pose/')
+  ) {
+    return 'practice';
+  }
   return undefined;
 }
 

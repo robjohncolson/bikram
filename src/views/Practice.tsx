@@ -894,7 +894,7 @@ export function Practice() {
   const recentWindowHits = useMemo(() => {
     const keys = new Set(dateKeysForWindow(prefs.coverageWindow));
     return [...cardHits]
-      .filter((h) => keys.has(h.dateKey))
+      .filter((h) => h.poseOrder > 0 && keys.has(h.dateKey))
       .sort((a, b) => b.completedAt - a.completedAt)
       .slice(0, 20);
   }, [cardHits, prefs.coverageWindow]);
@@ -1040,7 +1040,7 @@ export function Practice() {
                 className="pr-from-reset"
                 onClick={() => {
                   setSelection({ kind: 'none', order: null, sets: null });
-                  void navigate('/', { replace: true });
+                  void navigate('/practice', { replace: true });
                 }}
               >
                 Reset
@@ -1077,7 +1077,7 @@ export function Practice() {
                 onClick={() => {
                   if (selection.kind === 'card' && selection.order === pose.order) {
                     setSelection({ kind: 'none', order: null, sets: selection.sets });
-                    if (search) void navigate('/', { replace: true });
+                    if (search) void navigate('/practice', { replace: true });
                   } else {
                     setSelection({ kind: 'card', order: pose.order, sets: selection.sets });
                   }
