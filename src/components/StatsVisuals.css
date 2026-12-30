@@ -1,0 +1,281 @@
+.sv-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.sv-panel[data-tone='stage'] {
+  border-top-color: var(--cm-track);
+}
+
+.sv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sv-bar-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sv-bar-summary {
+  font-size: 12px;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.sv-panel[data-tone='stage'] .sv-bar-summary {
+  color: var(--cm-soft);
+}
+
+.sv-toggle {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-soft);
+  background: var(--bg-raised);
+  white-space: nowrap;
+}
+
+.sv-toggle:hover,
+.sv-toggle[aria-expanded='true'] {
+  border-color: var(--ember);
+  color: var(--text);
+}
+
+.sv-panel[data-tone='stage'] .sv-toggle {
+  border-color: var(--cm-line);
+  color: var(--cm-soft);
+  background: var(--cm-bg);
+}
+
+.sv-panel[data-tone='stage'] .sv-toggle:hover,
+.sv-panel[data-tone='stage'] .sv-toggle[aria-expanded='true'] {
+  border-color: var(--cm-ember);
+  color: var(--cm-text);
+}
+
+.sv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sv-lens-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sv-pills,
+.sv-decade-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sv-pills button,
+.sv-decade-row button {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 12px;
+  color: var(--text-soft);
+  background: var(--bg-raised);
+}
+
+.sv-pills button[aria-pressed='true'],
+.sv-decade-row button[aria-pressed='true'] {
+  border-color: var(--ember);
+  background: var(--ember-soft);
+  color: var(--ember-text);
+  font-weight: 600;
+}
+
+.sv-panel[data-tone='stage'] .sv-pills button,
+.sv-panel[data-tone='stage'] .sv-decade-row button {
+  border-color: var(--cm-line);
+  color: var(--cm-soft);
+  background: var(--cm-bg);
+}
+
+.sv-panel[data-tone='stage'] .sv-pills button[aria-pressed='true'],
+.sv-panel[data-tone='stage'] .sv-decade-row button[aria-pressed='true'] {
+  border-color: var(--cm-ember);
+  background: color-mix(in srgb, var(--cm-ember) 22%, transparent);
+  color: var(--cm-text);
+}
+
+.sv-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.sv-card[data-tone='stage'] {
+  border-color: var(--cm-track);
+  background: var(--cm-bg);
+}
+
+.sv-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.sv-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sv-card-stat {
+  font-size: 12px;
+  color: var(--ember-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.sv-card[data-tone='stage'] .sv-card-title {
+  color: var(--cm-text);
+}
+
+.sv-card[data-tone='stage'] .sv-card-stat {
+  color: var(--cm-ember);
+}
+
+.sv-meaning {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+.sv-sentence,
+.sv-meta {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.sv-card[data-tone='stage'] .sv-meaning {
+  color: var(--cm-soft);
+}
+
+.sv-card[data-tone='stage'] .sv-sentence,
+.sv-card[data-tone='stage'] .sv-meta {
+  color: var(--cm-faint);
+}
+
+.sv-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.sv-svg--compact {
+  width: 92px;
+  height: 28px;
+  flex: none;
+}
+
+.sv-band-2 {
+  fill: color-mix(in srgb, var(--stretches) 8%, transparent);
+}
+
+.sv-band-1 {
+  fill: color-mix(in srgb, var(--stretches) 14%, transparent);
+}
+
+.sv-shade {
+  fill: color-mix(in srgb, var(--ember) 24%, transparent);
+}
+
+.sv-tail {
+  fill: color-mix(in srgb, var(--ember) 34%, transparent);
+}
+
+.sv-curve {
+  fill: none;
+  stroke: var(--stretches);
+  stroke-width: 1.75;
+}
+
+.sv-curve--t {
+  stroke: var(--stretches);
+}
+
+.sv-axis {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.sv-tick {
+  stroke: var(--text-faint);
+  stroke-width: 1;
+}
+
+.sv-tick-label {
+  fill: var(--text-faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sv-pin {
+  stroke: var(--ember);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 2;
+}
+
+.sv-dot {
+  fill: var(--ember);
+}
+
+.sv-scatter-pt {
+  fill: var(--stretches);
+  opacity: 0.72;
+}
+
+.sv-lsrl {
+  stroke: var(--ember);
+  stroke-width: 1.5;
+}
+
+.sv-card[data-tone='stage'] .sv-axis,
+.sv-svg--compact[data-tone='stage'] .sv-axis {
+  stroke: var(--cm-line);
+}
+
+.sv-card[data-tone='stage'] .sv-tick {
+  stroke: var(--cm-faint);
+}
+
+.sv-card[data-tone='stage'] .sv-tick-label {
+  fill: var(--cm-faint);
+}
+
+.sv-card[data-tone='stage'] .sv-pin,
+.sv-svg--compact[data-tone='stage'] .sv-pin,
+.sv-card[data-tone='stage'] .sv-lsrl {
+  stroke: var(--cm-ember);
+}
+
+.sv-card[data-tone='stage'] .sv-dot,
+.sv-svg--compact[data-tone='stage'] .sv-dot {
+  fill: var(--cm-ember);
+}

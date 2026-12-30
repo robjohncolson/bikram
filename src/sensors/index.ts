@@ -72,3 +72,34 @@ export {
   useSensors,
   micProfileKey,
 } from './SensorsContext';
+
+export type {
+  WelchTTestResult,
+  SessionSettlingAnalysis,
+  LinearRegressionResult,
+  MetricKey,
+  DistributionEstimate,
+  MetricDistribution,
+  ScatterPoint,
+  ScatterDataset,
+  RecentComparisonTest,
+} from './statistics';
+
+export {
+  erf,
+  normalCdf,
+  normalPdf,
+  studentTPdf,
+  studentTCdf,
+  studentTTwoSidedP,
+  studentTCritical95,
+  formatPValue,
+  sampleStats,
+  welchTTest,
+  analyzeSessionSettling,
+  computeLinearRegression,
+  AGE_METRIC_REFS,
+  computeMetricDistributions,
+  buildScatterPair,
+  compareRecentVsEarlier,
+} from './statistics';

@@ -803,3 +803,39 @@
   color: var(--text);
   border-color: var(--border-strong);
 }
+
+.pr-deck-row {
+  width: 100%;
+  max-width: 460px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.pr-card-zero-link {
+  min-height: 28px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-raised);
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 550;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.pr-card-zero-link:hover {
+  color: var(--text);
+  border-color: var(--ember);
+}
+
+.pr-sheet-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}

@@ -53,10 +53,11 @@ describe('reflect helpers', () => {
       ...Array.from({ length: 7 }, (_, i) => makeHit(`h-${i}`, 'nadi-shodhana', (i + 1) * 1000)),
       current,
     ];
-    const payload = buildReflectPayload(current, history, 'Nadi Shodhana');
+    const payload = buildReflectPayload(current, history, 'Nadi Shodhana', '40s');
     expect(payload.recent).toHaveLength(5);
     expect(payload.recent.every((r) => r.poseId === 'nadi-shodhana')).toBe(true);
     expect(payload.session.label).toBe('Nadi Shodhana');
+    expect(payload.statsContext?.distributions.length).toBeGreaterThan(0);
   });
 
   it('handles 200 success, 503 unconfigured, and network errors calmly', async () => {

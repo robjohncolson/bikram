@@ -530,6 +530,66 @@
   text-decoration: none;
 }
 
+.ns-panel-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ns-deck-dock {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.ns-deck-chip {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cm-ember);
+  background: color-mix(in srgb, var(--cm-ember) 14%, transparent);
+  color: var(--cm-text);
+}
+
+.ns-deck-pips {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ns-deck-pip {
+  width: 5px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--cm-track);
+  transition: background 0.15s, transform 0.15s;
+}
+
+.ns-deck-pip:hover {
+  background: var(--cm-ember);
+  transform: scaleY(1.25);
+}
+
+.ns-deck-link {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--cm-soft);
+  text-decoration: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cm-line);
+}
+
+.ns-deck-link:hover {
+  color: var(--cm-text);
+  border-color: var(--cm-ember);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ns-top,
   .ns-readout,

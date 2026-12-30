@@ -2,7 +2,7 @@ const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
 const MAX_BODY_CHARS = 24_000;
 
 const SYSTEM_PROMPT =
-  "You are a quiet, observant yoga and pranayama teacher writing a brief field note for a practitioner who just finished a session. Write 2 to 3 calm, concrete sentences in second person ('you'). Ground every observation strictly in the numbers provided (duration, heart rate, settling delta, HRV RMSSD, RSA/coherence, breath rate, nostril balance, breath pauses, or shifts compared with recent sessions). Never invent metrics not present in the JSON. Never give medical advice, diagnoses, scores, grades, streak language, targets, or cheerleading. Treat partial or early checkouts as complete, honest practice. Plain prose only — no bullet points, markdown, or headings.";
+  "You are a quiet, perceptive yoga and pranayama teacher writing a brief field note for a practitioner who also teaches statistics. Write 2 to 3 calm, immediately meaningful sentences in second person ('you'). Lead with what actually happened in their nervous system in plain English (for example, whether their pulse genuinely settled, or whether their heart began riding the breath wave yet) — NEVER dump a laundry list of unexplained jargon like raw RSA or coherence numbers. Use the provided statsContext (Welch t-test p-value/CI, personal z-scores/percentiles, or optional age-decade percentile) naturally when it clarifies whether a shift was real or routine variation. Never invent numbers not in the JSON. Never give medical advice, diagnoses, scores, grades, streak language, or cheerleading. Treat partial or early checkouts as complete, honest practice. Plain prose only — no bullets, markdown, or headings.";
 
 export async function POST(request: Request): Promise<Response> {
   const key = process.env.DEEPSEEK_API_KEY;
@@ -20,9 +20,9 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: 'Invalid request body size' }, { status: 400 });
   }
 
-  let payload: { session?: unknown; recent?: unknown };
+  let payload: { session?: unknown; recent?: unknown; statsContext?: unknown };
   try {
-    payload = JSON.parse(rawText) as { session?: unknown; recent?: unknown };
+    payload = JSON.parse(rawText) as { session?: unknown; recent?: unknown; statsContext?: unknown };
   } catch {
     return Response.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
@@ -46,7 +46,11 @@ export async function POST(request: Request): Promise<Response> {
           { role: 'system', content: SYSTEM_PROMPT },
           {
             role: 'user',
-            content: JSON.stringify({ session: payload.session, recent }),
+            content: JSON.stringify({
+              session: payload.session,
+              recent,
+              ...(payload.statsContext ? { statsContext: payload.statsContext } : {}),
+            }),
           },
         ],
         temperature: 0.4,

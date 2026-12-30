@@ -239,6 +239,7 @@ describe('CardTrace', () => {
     expect(rich).toContain('5 br/min');
     expect(rich).toContain('Nostrils balanced');
     expect(rich).toContain('1 breath pause (12s)');
+    expect(rich).toContain('Stats (z · t · CI)');
   });
 
   it('renders cached reflection prose or an optional Field note button', () => {

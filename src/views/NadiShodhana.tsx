@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BreathCalibration } from '../components/BreathCalibration';
 import { BreathSparkles } from '../components/BreathSparkles';
 import { CandleFlame } from '../components/CandleFlame';
 import { CardTrace } from '../components/CardTrace';
-import { TrendSparklines } from '../components/TrendSparklines';
+import { DrawerSheet } from '../components/DrawerSheet';
+import { useStudioChrome } from '../components/StudioChromeContext';
+import { poses } from '../data';
 import {
   createBreathWarmthState,
   createKumbhakaRadianceState,
@@ -44,7 +45,6 @@ import {
 } from '../sensors';
 import type {
   CalibrationSample,
-  EntropySourceKind,
   PersonalBreathProfile,
 } from '../sensors';
 import {
@@ -59,7 +59,7 @@ import './NadiShodhana.css';
 type NadiAudioMode = 'chimes' | 'swell' | 'silent';
 type NadiPaceMode = 'fixed' | 'heart';
 type NadiTargetMode = 'auto' | 'manual' | 'open';
-type NadiDrawer = 'none' | 'sensors' | 'settings' | 'history';
+type NadiDrawer = 'none' | 'settings';
 
 const STORAGE_KEY = 'bikram-nadi-v1';
 const IMMERSE_DELAY_MS = 3200;
@@ -159,17 +159,10 @@ interface ActiveCalibAccum {
   bandWeight: number;
 }
 
-const ENTROPY_LABEL: Record<EntropySourceKind, string> = {
-  crypto: 'Hardware RNG',
-  mic: 'Mic acoustics',
-  motion: 'Accelerometer',
-  'hr-timing': 'HR timing',
-};
-
 export function NadiShodhana() {
   const sensors = useSensors();
+  const chrome = useStudioChrome();
   const {
-    refreshMics,
     subscribeHrPackets,
     subscribeBreathFrames,
     getHeartPhaseSec,
@@ -323,10 +316,6 @@ export function NadiShodhana() {
       // storage optional
     }
   }, [prefs]);
-
-  useEffect(() => {
-    if (openDrawer !== 'none') void refreshMics();
-  }, [openDrawer, refreshMics]);
 
   useEffect(() => {
     let alive = true;
@@ -827,6 +816,7 @@ export function NadiShodhana() {
       if (trace) {
         void recordCardHit(trace).catch(() => {});
         setSessionTrace(trace);
+        chrome.upsertHit(trace);
         setNadiHits((prev) => {
           const next = [...prev, trace];
           nadiHitsRef.current = next;
@@ -1059,9 +1049,16 @@ export function NadiShodhana() {
     });
     try {
       const label = hit.segments[0]?.label || 'Nadi Shodhana';
-      const { note } = await requestSessionReflection(hit, nadiHitsRef.current, label);
+      const { note } = await requestSessionReflection(
+        hit,
+        nadiHitsRef.current,
+        label,
+        fetch,
+        chrome.ageDecade,
+      );
       const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
       await recordCardHit(updated).catch(() => {});
+      chrome.upsertHit(updated);
       setNadiHits((prev) => {
         const next = prev.map((h) => (h.id === hit.id ? updated : h));
         nadiHitsRef.current = next;
@@ -1075,7 +1072,7 @@ export function NadiShodhana() {
     } finally {
       setReflectingId((prev) => (prev === hit.id ? null : prev));
     }
-  }, []);
+  }, [chrome]);
 
   const twilightOpacity = Math.sin(Math.min(1, kumbhakaRadiance) * Math.PI) * 0.9;
   const invertOpacity = Math.max(0, Math.min(1, (kumbhakaRadiance - 0.16) / 0.84));
@@ -1100,11 +1097,6 @@ export function NadiShodhana() {
     }
     return map;
   }, [nadiHits]);
-
-  const recentNadiHistory = useMemo(
-    () => [...nadiHits].reverse().slice(0, 12),
-    [nadiHits],
-  );
 
   return (
     <div
@@ -1169,21 +1161,12 @@ export function NadiShodhana() {
               <button
                 type="button"
                 className="ns-sensor-prompt"
-                aria-expanded={openDrawer === 'sensors'}
-                onClick={() => setOpenDrawer((d) => (d === 'sensors' ? 'none' : 'sensors'))}
+                onClick={() => chrome.openSheet('sensors')}
               >
                 <span className="ns-sensor-dot" aria-hidden="true" />
                 {missingSensors.join(' · ')}
               </button>
             )}
-            <button
-              type="button"
-              className="ns-toggle"
-              aria-expanded={openDrawer === 'history'}
-              onClick={() => setOpenDrawer((d) => (d === 'history' ? 'none' : 'history'))}
-            >
-              {nadiHits.length > 0 ? `History (${nadiHits.length})` : 'History'}
-            </button>
             <button
               type="button"
               className="ns-toggle"
@@ -1195,144 +1178,14 @@ export function NadiShodhana() {
           </div>
         </header>
 
-        {openDrawer === 'sensors' && (
-          <section className="ns-panel" aria-label="HR and microphone setup">
-            <div className="ns-panel-head">
-              <span className="ns-panel-title">HR &amp; microphone setup</span>
-              <button
-                type="button"
-                className="ns-panel-close"
-                onClick={() => setOpenDrawer('none')}
-              >
-                Done
-              </button>
-            </div>
-            <div className="ns-field">
-              <span className="ns-field-label">Sensors &amp; flame entropy (shared)</span>
-              <div className="ns-pills">
-                <button
-                  type="button"
-                  disabled={!sensors.btSupported || sensors.hrStatus === 'connecting'}
-                  aria-pressed={sensors.hrStatus === 'connected'}
-                  onClick={() =>
-                    sensors.hrStatus === 'connected'
-                      ? sensors.disconnectHr()
-                      : void sensors.connectHr()
-                  }
-                >
-                  {sensors.hrStatus === 'connected'
-                    ? `HR · ${sensors.liveBpm ?? '—'} bpm`
-                    : sensors.hrStatus === 'connecting'
-                      ? 'Connecting…'
-                      : 'Connect HR'}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={sensors.micActive}
-                  onClick={() => void sensors.toggleMic('standard')}
-                >
-                  {sensors.micActive ? 'Breath mic On' : 'Turn mic on'}
-                </button>
-                {sensors.micActive && (
-                  <button type="button" onClick={sensors.flipBreathPolarity}>
-                    Swap In/Out
-                  </button>
-                )}
-                {sensors.lastHrDeviceName && sensors.hrStatus !== 'connected' && sensors.btSupported && (
-                  <button
-                    type="button"
-                    onClick={() => void sensors.reconnectLastHr()}
-                  >
-                    Reconnect {sensors.lastHrDeviceName}
-                  </button>
-                )}
-              </div>
-              {sensors.availableMics.length > 0 && (
-                <select
-                  className="ns-select"
-                  aria-label="Breath microphone"
-                  value={sensors.preferredMicId}
-                  onChange={(e) => void sensors.selectMic(e.target.value)}
-                >
-                  <option value="">Auto (prefer Powerbeats)</option>
-                  {sensors.availableMics
-                    .filter((d) => d.deviceId !== 'communications')
-                    .map((d) => (
-                      <option key={d.deviceId || d.label} value={d.deviceId}>
-                        {d.label}
-                      </option>
-                    ))}
-                </select>
-              )}
-              {sensors.hrStatus === 'connected' && sensors.hrDeviceName && (
-                <p className="ns-note">{sensors.hrDeviceName} connected · tap HR button to disconnect.</p>
-              )}
-              {sensors.hrError && <p className="ns-note">{sensors.hrError}</p>}
-              {sensors.micActive && sensors.micLabel && <p className="ns-note">Mic: {sensors.micLabel}</p>}
-              {sensors.micError && <p className="ns-note">{sensors.micError}</p>}
-              <p className="ns-note">
-                While mic is active, Nadi Shodhana quietly tunes your breath profile after 1 full round.
-              </p>
-              <BreathCalibration tone="stage" />
-              <p className="ns-note">
-                Entropy sources: {sensors.activeEntropySources.map((s) => ENTROPY_LABEL[s]).join(' · ')}
-              </p>
-              <Link to="/sensors" className="ns-diag-link">
-                Advanced sensor diagnostics
-              </Link>
-            </div>
-          </section>
-        )}
-
-        {openDrawer === 'history' && (
-          <section className="ns-panel ns-history-panel" aria-label="Nadi Shodhana session history">
-            <div className="ns-panel-head">
-              <span className="ns-panel-title">Recent Nadi sessions</span>
-              <button
-                type="button"
-                className="ns-panel-close"
-                onClick={() => setOpenDrawer('none')}
-              >
-                Done
-              </button>
-            </div>
-            {nadiHits.length === 0 ? (
-              <p className="ns-note">Completed sessions and field notes will collect here.</p>
-            ) : (
-              <>
-                <TrendSparklines hits={nadiHits.slice(-14)} tone="stage" />
-                <div className="ns-history-list">
-                  {recentNadiHistory.map((h) => (
-                    <div key={h.id} className="ns-trace-wrap ns-trace-full">
-                      <CardTrace
-                        hit={h}
-                        previousHit={previousHitById.get(h.id)}
-                        label={h.segments[0]?.label || 'Nadi Shodhana'}
-                        showDate
-                        onReflect={() => void handleReflectHit(h)}
-                        reflecting={reflectingId === h.id}
-                        reflectError={reflectErrors[h.id] ?? null}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </section>
-        )}
-
-        {openDrawer === 'settings' && (
-          <section className="ns-panel" aria-label="Nadi Shodhana settings">
-            <div className="ns-panel-head">
-              <span className="ns-panel-title">Session &amp; pace</span>
-              <button
-                type="button"
-                className="ns-panel-close"
-                onClick={() => setOpenDrawer('none')}
-              >
-                Done
-              </button>
-            </div>
+        <DrawerSheet
+          open={openDrawer === 'settings'}
+          title="Nadi Shodhana · pace & cues"
+          subtitle="Card 0 · Esc to close"
+          tone="stage"
+          onClose={() => setOpenDrawer('none')}
+        >
+          <div className="ns-panel-inline">
 
             <div className="ns-field">
               <span className="ns-field-label">Session length (rounds)</span>
@@ -1487,8 +1340,8 @@ export function NadiShodhana() {
                 </button>
               </div>
             </div>
-          </section>
-        )}
+          </div>
+        </DrawerSheet>
 
         <main className="ns-stage">
           <div className="ns-flame-box">
@@ -1576,6 +1429,10 @@ export function NadiShodhana() {
                 <CardTrace
                   hit={sessionTrace}
                   previousHit={previousHitById.get(sessionTrace.id)}
+                  allHits={nadiHits}
+                  ageDecade={chrome.ageDecade}
+                  onChangeAgeDecade={chrome.setAgeDecade}
+                  tone="stage"
                   label={`Nadi Shodhana · ${completedSummary?.completedRounds ?? snap.round} round${(completedSummary?.completedRounds ?? snap.round) === 1 ? '' : 's'}`}
                   onReflect={() => void handleReflectHit(sessionTrace)}
                   reflecting={reflectingId === sessionTrace.id}
@@ -1612,6 +1469,25 @@ export function NadiShodhana() {
                 </button>
               )}
             </>
+          )}
+          {!running && !completedSummary && (
+            <nav className="ns-deck-dock" aria-label="Unified practice deck">
+              <span className="ns-deck-chip is-active">Card 0 · Breath</span>
+              <div className="ns-deck-pips" aria-label="Jump to posture 1 to 26">
+                {poses.map((pose) => (
+                  <Link
+                    key={pose.id}
+                    to={`/practice?card=${pose.order}`}
+                    className="ns-deck-pip"
+                    title={`#${pose.order} ${pose.englishName}`}
+                    aria-label={`#${pose.order} ${pose.englishName}`}
+                  />
+                ))}
+              </div>
+              <Link to="/practice" className="ns-deck-link">
+                26 &amp; 2 deck →
+              </Link>
+            </nav>
           )}
         </footer>
       </div>

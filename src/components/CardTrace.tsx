@@ -1,9 +1,14 @@
-import type { CardHit } from '../storage';
+import type { AgeDecade, CardHit } from '../storage';
+import { SessionStatsPanel } from './StatsVisuals';
 import './CardTrace.css';
 
 export interface CardTraceProps {
   hit: CardHit;
   previousHit?: CardHit;
+  allHits?: readonly CardHit[];
+  ageDecade?: AgeDecade;
+  onChangeAgeDecade?: (decade: AgeDecade) => void;
+  tone?: 'surface' | 'stage';
   label?: string;
   showDate?: boolean;
   onReflect?: () => void;
@@ -39,6 +44,10 @@ function formatDuration(sec: number): string {
 export function CardTrace({
   hit,
   previousHit,
+  allHits,
+  ageDecade = 'off',
+  onChangeAgeDecade,
+  tone = 'surface',
   label,
   showDate = false,
   onReflect,
@@ -284,6 +293,16 @@ export function CardTrace({
           {hrPoints && <polyline className="ct-hr-line" points={hrPoints} />}
           {hrSingle && <circle className="ct-hr-dot" cx={hrSingle.x} cy={hrSingle.y} r={3} />}
         </svg>
+      )}
+
+      {(hit.hrSummary || hit.breathSummary || (hit.hrSamples?.length ?? 0) >= 8) && (
+        <SessionStatsPanel
+          hit={hit}
+          allHits={allHits ?? (previousHit ? [previousHit, hit] : [hit])}
+          ageDecade={ageDecade}
+          onChangeAgeDecade={onChangeAgeDecade}
+          tone={tone}
+        />
       )}
 
       {hit.reflection ? (

@@ -1,0 +1,112 @@
+.ds-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  justify-content: flex-end;
+  background: color-mix(in srgb, var(--trataka-bg) 52%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+.ds-panel {
+  width: min(100vw, 480px);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+
+.ds-panel[data-tone='stage'] {
+  background: var(--cm-bg);
+  color: var(--cm-text);
+  border-left-color: var(--cm-track);
+}
+
+.ds-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 14px max(20px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.ds-panel[data-tone='stage'] .ds-head {
+  background: var(--cm-bg);
+  border-bottom-color: var(--cm-track);
+}
+
+.ds-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ds-title {
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.ds-sub {
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+
+.ds-panel[data-tone='stage'] .ds-sub {
+  color: var(--cm-soft);
+}
+
+.ds-close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 22px;
+  line-height: 1;
+  color: var(--text-soft);
+  background: var(--bg-raised);
+}
+
+.ds-close:hover {
+  color: var(--text);
+  border-color: var(--ember);
+}
+
+.ds-panel[data-tone='stage'] .ds-close {
+  border-color: var(--cm-line);
+  color: var(--cm-soft);
+  background: var(--cm-bg-top);
+}
+
+.ds-panel[data-tone='stage'] .ds-close:hover {
+  color: var(--cm-text);
+  border-color: var(--cm-ember);
+}
+
+.ds-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px max(20px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+@media (max-width: 520px) {
+  .ds-panel {
+    width: 100vw;
+    border-left: none;
+  }
+}

@@ -1,0 +1,133 @@
+import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { useSensors } from '../sensors';
+import type { EntropySourceKind } from '../sensors';
+import { BreathCalibration } from './BreathCalibration';
+import { DrawerSheet } from './DrawerSheet';
+import { useStudioChrome } from './StudioChromeContext';
+import './SensorsSheet.css';
+
+const ENTROPY_LABEL: Record<EntropySourceKind, string> = {
+  crypto: 'Hardware RNG',
+  mic: 'Mic acoustics',
+  motion: 'Accelerometer',
+  'hr-timing': 'HR timing',
+};
+
+export function SensorsSheet() {
+  const sensors = useSensors();
+  const chrome = useStudioChrome();
+  const open = chrome.activeSheet === 'sensors';
+
+  useEffect(() => {
+    if (open) void sensors.refreshMics();
+  }, [open, sensors]);
+
+  return (
+    <DrawerSheet
+      open={open}
+      title="Sensors & calibration"
+      subtitle="Shared across Breath (Card 0) and 26 & 2 · Esc to close"
+      onClose={chrome.closeSheet}
+    >
+      <div className="sh-section">
+        <span className="sh-label">Heart rate &amp; breath mic</span>
+        <div className="sh-pills">
+          <button
+            type="button"
+            disabled={!sensors.btSupported || sensors.hrStatus === 'connecting'}
+            aria-pressed={sensors.hrStatus === 'connected'}
+            onClick={() =>
+              sensors.hrStatus === 'connected' ? sensors.disconnectHr() : void sensors.connectHr()
+            }
+          >
+            {sensors.hrStatus === 'connected'
+              ? `HR · ${sensors.liveBpm ?? '—'} bpm`
+              : sensors.hrStatus === 'connecting'
+                ? 'Connecting…'
+                : 'Connect HR'}
+          </button>
+          <button
+            type="button"
+            aria-pressed={sensors.micActive}
+            onClick={() => void sensors.toggleMic('standard')}
+          >
+            {sensors.micActive ? 'Breath mic On' : 'Turn mic on'}
+          </button>
+          {sensors.micActive && (
+            <button type="button" onClick={sensors.flipBreathPolarity}>
+              Swap In/Out
+            </button>
+          )}
+          {sensors.lastHrDeviceName && sensors.hrStatus !== 'connected' && sensors.btSupported && (
+            <button type="button" onClick={() => void sensors.reconnectLastHr()}>
+              Reconnect {sensors.lastHrDeviceName}
+            </button>
+          )}
+        </div>
+        {sensors.hrStatus === 'connected' && sensors.hrDeviceName && (
+          <p className="sh-note">{sensors.hrDeviceName} connected · tap HR button to disconnect.</p>
+        )}
+        {sensors.hrError && <p className="sh-note">{sensors.hrError}</p>}
+        {sensors.micActive && sensors.micLabel && (
+          <p className="sh-note">Active mic: {sensors.micLabel}</p>
+        )}
+        {sensors.micError && <p className="sh-note">{sensors.micError}</p>}
+      </div>
+
+      {sensors.availableMics.length > 0 && (
+        <div className="sh-section">
+          <label className="sh-label" htmlFor="sh-mic-select">
+            Breath microphone
+          </label>
+          <select
+            id="sh-mic-select"
+            className="sh-select"
+            value={sensors.preferredMicId}
+            onChange={(e) => void sensors.selectMic(e.target.value)}
+          >
+            <option value="">Auto (prefer Powerbeats)</option>
+            {sensors.availableMics
+              .filter((d) => d.deviceId !== 'communications')
+              .map((d) => (
+                <option key={d.deviceId || d.label} value={d.deviceId}>
+                  {d.label}
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
+
+      {sensors.micActive && (
+        <div className="sh-section">
+          <span className="sh-label">26 &amp; 2 speaker guard</span>
+          <div className="sh-pills">
+            <button
+              type="button"
+              aria-pressed={chrome.cueGateMic}
+              onClick={() => chrome.setCueGateMic(!chrome.cueGateMic)}
+            >
+              {chrome.cueGateMic ? 'Speaker cue-gate On' : 'Speaker cue-gate Off'}
+            </button>
+          </div>
+          <p className="sh-note">
+            Mutes breath detection briefly while spoken voice cues play through speakers.
+          </p>
+        </div>
+      )}
+
+      <div className="sh-section">
+        <BreathCalibration tone="surface" />
+      </div>
+
+      <div className="sh-section sh-footer">
+        <p className="sh-note">
+          Entropy sources: {sensors.activeEntropySources.map((s) => ENTROPY_LABEL[s]).join(' · ')}
+        </p>
+        <Link to="/sensors" className="sh-link" onClick={chrome.closeSheet}>
+          Advanced sensor diagnostics
+        </Link>
+      </div>
+    </DrawerSheet>
+  );
+}

@@ -27,8 +27,9 @@ import type {
 } from '../pacer';
 import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
-import { BreathCalibration } from '../components/BreathCalibration';
 import { CardTrace } from '../components/CardTrace';
+import { DrawerSheet } from '../components/DrawerSheet';
+import { useStudioChrome } from '../components/StudioChromeContext';
 import { TrendSparklines } from '../components/TrendSparklines';
 import { PoseFigure } from '../components/PoseFigure';
 import { PoseMotion } from '../components/PoseMotion';
@@ -252,8 +253,8 @@ export function Practice() {
   const navigate = useNavigate();
   const dataRouter = useContext(UNSAFE_DataRouterContext);
   const sensors = useSensors();
+  const chrome = useStudioChrome();
   const {
-    refreshMics,
     subscribeHrPackets,
     subscribeBreathFrames,
     setMicMode,
@@ -288,8 +289,19 @@ export function Practice() {
   }, [selectionKey, state]);
 
   useEffect(() => {
-    if (settingsOpen) void refreshMics();
-  }, [settingsOpen, refreshMics]);
+    if (!pickerOpen) return;
+    const onEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        setPickerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [pickerOpen]);
+
+  const cueGateRef = useRef(chrome.cueGateMic);
+  cueGateRef.current = chrome.cueGateMic;
 
   // Load persisted card hits from IndexedDB (client-only; safe during SSR)
   useEffect(() => {
@@ -388,7 +400,7 @@ export function Practice() {
       if (!engine || stateRef.current !== 'active') return;
       const sec = engine.currentSeconds();
       const tl = activeTimelineRef.current;
-      if (prefsRef.current.cueGateMic && isCueWindowAt(tl.events, sec)) return;
+      if ((prefsRef.current.cueGateMic || cueGateRef.current) && isCueWindowAt(tl.events, sec)) return;
       const loc = segmentAtGlobalSec(tl, sec);
       if (!loc) return;
       const idx = loc.pose.index;
@@ -463,7 +475,7 @@ export function Practice() {
           const breathSummary = hadMic
             ? summarizeBreaths(breathEvents ?? [], segments, {
                 micSource: micSourceRef.current,
-                cueGated: prefsRef.current.cueGateMic,
+                cueGated: prefsRef.current.cueGateMic || cueGateRef.current,
               })
             : undefined;
 
@@ -484,6 +496,7 @@ export function Practice() {
             ...(hadMic ? { breathEvents: breathEvents ?? [], breathSummary } : {}),
           };
           void recordCardHit(hit).catch(() => {});
+          chrome.upsertHit(hit);
           setCardHits((prev) => [...prev, hit]);
           setRunLoggedCount(loggedPoseIdxRef.current.size);
           showLoggedToast(`Logged #${tPose.pose.order} ${shortPoseName(tPose.pose)}`);
@@ -766,7 +779,7 @@ export function Practice() {
           const breathSummary = hadMic
             ? summarizeBreaths(breathEvents ?? [], clippedSegments, {
                 micSource: micSourceRef.current,
-                cueGated: prefsRef.current.cueGateMic,
+                cueGated: prefsRef.current.cueGateMic || cueGateRef.current,
               })
             : undefined;
 
@@ -789,6 +802,7 @@ export function Practice() {
             ...(hadMic ? { breathEvents: breathEvents ?? [], breathSummary } : {}),
           };
           void recordCardHit(partialHit).catch(() => {});
+          chrome.upsertHit(partialHit);
           setCardHits((prev) => [...prev, partialHit]);
           setExpandedHitIds(new Set([partialHit.id]));
         }
@@ -920,9 +934,16 @@ export function Practice() {
       return next;
     });
     try {
-      const { note } = await requestSessionReflection(hit, cardHitsRef.current, label);
+      const { note } = await requestSessionReflection(
+        hit,
+        cardHitsRef.current,
+        label,
+        fetch,
+        chrome.ageDecade,
+      );
       const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
       await recordCardHit(updated).catch(() => {});
+      chrome.upsertHit(updated);
       setCardHits((prev) => prev.map((h) => (h.id === hit.id ? updated : h)));
     } catch (err) {
       const message =
@@ -931,7 +952,7 @@ export function Practice() {
     } finally {
       setReflectingId((prev) => (prev === hit.id ? null : prev));
     }
-  }, []);
+  }, [chrome]);
 
   useEffect(() => {
     if (!inSession) return;
@@ -1096,7 +1117,11 @@ export function Practice() {
           )}
         </div>
 
-        <div className="pr-stamp-strip" role="group" aria-label={stampSummary}>
+        <div className="pr-deck-row">
+          <Link to="/" className="pr-card-zero-link" title="Card 0 · Nadi Shodhana">
+            Card 0 · Breath
+          </Link>
+          <div className="pr-stamp-strip" role="group" aria-label={stampSummary}>
           {poses.map((pose) => {
             const count = windowCounts[pose.id] ?? 0;
             const hitTier = count === 0 ? '0' : count === 1 ? '1' : count === 2 ? '2' : '3+';
@@ -1134,6 +1159,7 @@ export function Practice() {
               </button>
             );
           })}
+          </div>
         </div>
 
         <div className="pr-actions">
@@ -1241,8 +1267,13 @@ export function Practice() {
           </section>
         )}
 
-        {settingsOpen && (
-          <section className="pr-popover" aria-label="Audio and pace preferences">
+        <DrawerSheet
+          open={settingsOpen}
+          title="26 & 2 · Audio & pace"
+          subtitle="Esc to close"
+          onClose={() => setSettingsOpen(false)}
+        >
+          <div className="pr-sheet-stack">
             <div className="pr-field">
               <div className="pr-field-head">
                 <span>Sets per card</span>
@@ -1442,85 +1473,28 @@ export function Practice() {
 
             <div className="pr-field pr-field-divider">
               <div className="pr-field-head">
-                <span>Observatory sensors</span>
+                <span>Observatory &amp; sensors</span>
                 <span className="pr-field-val">Shared across app</span>
               </div>
               <div className="pr-pills">
                 <button
                   type="button"
-                  disabled={!sensors.btSupported || sensors.hrStatus === 'connecting'}
-                  aria-pressed={sensors.hrStatus === 'connected'}
-                  onClick={() =>
-                    sensors.hrStatus === 'connected'
-                      ? sensors.disconnectHr()
-                      : void sensors.connectHr()
-                  }
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    chrome.openSheet('sensors');
+                  }}
                 >
-                  {sensors.hrStatus === 'connected'
-                    ? `HR · ${sensors.liveBpm ?? '—'} bpm`
-                    : sensors.hrStatus === 'connecting'
-                      ? 'Connecting…'
-                      : 'Connect HR'}
+                  Open Sensors &amp; calibration
                 </button>
                 <button
                   type="button"
-                  aria-pressed={sensors.micActive}
-                  onClick={() => void sensors.toggleMic(micModeRef.current)}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    chrome.openSheet('stats');
+                  }}
                 >
-                  {sensors.micActive ? 'Breath mic On' : 'Breath mic Off'}
+                  Open Observatory &amp; log
                 </button>
-                {sensors.lastHrDeviceName && sensors.hrStatus !== 'connected' && sensors.btSupported && (
-                  <button
-                    type="button"
-                    onClick={() => void sensors.reconnectLastHr()}
-                  >
-                    Reconnect {sensors.lastHrDeviceName}
-                  </button>
-                )}
-              </div>
-              {sensors.hrStatus === 'connected' && sensors.hrDeviceName && (
-                <p className="pr-transfer-msg">{sensors.hrDeviceName} · tap HR button to disconnect.</p>
-              )}
-              {sensors.hrError && <p className="pr-transfer-msg">{sensors.hrError}</p>}
-              {sensors.availableMics.length > 0 && (
-                <select
-                  className="pr-mic-select"
-                  aria-label="Breath microphone"
-                  value={sensors.preferredMicId}
-                  onChange={(e) => void sensors.selectMic(e.target.value)}
-                >
-                  <option value="">Auto (prefer Powerbeats)</option>
-                  {sensors.availableMics
-                    .filter((d) => d.deviceId !== 'communications')
-                    .map((d) => (
-                      <option key={d.deviceId || d.label} value={d.deviceId}>
-                        {d.label}
-                      </option>
-                    ))}
-                </select>
-              )}
-              {sensors.micActive && (
-                <>
-                  <p className="pr-transfer-msg">Mic: {sensors.micLabel || 'Active input'}</p>
-                  <div className="pr-pills">
-                    <button
-                      type="button"
-                      aria-pressed={prefs.cueGateMic}
-                      onClick={() => setPrefs((p) => ({ ...p, cueGateMic: !p.cueGateMic }))}
-                    >
-                      {prefs.cueGateMic ? 'Speaker cue-gate On' : 'Speaker cue-gate Off'}
-                    </button>
-                  </div>
-                </>
-              )}
-              {sensors.micError && <p className="pr-transfer-msg">{sensors.micError}</p>}
-              <BreathCalibration tone="surface" />
-            </div>
-
-            <div className="pr-field pr-field-divider">
-              <div className="pr-field-head">
-                <span>Card log backup</span>
-                <span className="pr-field-val">{cardHits.length} total saved</span>
               </div>
               <div className="pr-pills">
                 <button type="button" onClick={() => void handleExport()}>
@@ -1538,12 +1512,9 @@ export function Practice() {
                 onChange={(e) => void handleImportFile(e.target.files?.[0])}
               />
               {transferMsg && <p className="pr-transfer-msg">{transferMsg}</p>}
-              <Link to="/sensors" className="pr-diag-link">
-                Sensor diagnostics
-              </Link>
             </div>
-          </section>
-        )}
+          </div>
+        </DrawerSheet>
       </div>
 
       {hasCards && (
@@ -1604,6 +1575,9 @@ export function Practice() {
                       <CardTrace
                         hit={hit}
                         previousHit={previousHitById.get(hit.id)}
+                        allHits={cardHits}
+                        ageDecade={chrome.ageDecade}
+                        onChangeAgeDecade={chrome.setAgeDecade}
                         label={label}
                         showDate={prefs.coverageWindow === '7d'}
                         onReflect={() => void handleReflectHit(hit, label)}

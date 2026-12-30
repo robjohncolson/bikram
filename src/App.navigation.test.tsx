@@ -27,7 +27,7 @@ vi.mock('react-router-dom', async (original) => ({
   },
 }));
 
-it('mounts Nadi Shodhana at /, Practice at /practice, and keeps Sequence out of top navigation', () => {
+it('renders unified Option A header (Sensors + Stats), mounts Nadi at /, Practice at /practice, and keeps Sequence out of top nav', () => {
   routePaths.length = 0;
   homeElements.length = 0;
   practiceElements.length = 0;
@@ -39,8 +39,9 @@ it('mounts Nadi Shodhana at /, Practice at /practice, and keeps Sequence out of 
   expect(routePaths).not.toContain('/today');
   expect(routePaths).not.toContain('/train');
   expect(practiceElements.at(-1)).toBe(Practice);
-  expect(html).toContain('Nadi Shodhana');
-  expect(html).toContain('Practice');
+  expect(html).toContain('26 &amp; 2');
+  expect(html).toContain('Sensors');
+  expect(html).toContain('Stats');
   expect(html).not.toContain('>Sequence<');
 });
 

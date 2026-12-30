@@ -38,26 +38,41 @@
 
 .app-links {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
 }
 
-.app-links a {
-  padding: 7px 14px;
+.app-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 13px;
   border-radius: 999px;
-  font-size: 14.5px;
+  border: 1px solid var(--border-strong);
+  font-size: 13.5px;
   font-weight: 550;
   color: var(--text-soft);
-  transition: color 0.15s, background 0.15s;
+  background: var(--bg-raised);
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
 }
 
-.app-links a:hover {
+.app-tool-btn:hover,
+.app-tool-btn[aria-expanded='true'] {
   color: var(--text);
-  background: var(--bg-sunken);
+  border-color: var(--ember);
+  background: var(--ember-soft);
 }
 
-.app-links a.active {
-  color: var(--ember-text);
-  background: var(--ember-soft);
+.app-tool-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.app-tool-btn[data-live='true'] .app-tool-dot {
+  background: var(--ember);
 }
 
 @media (max-width: 560px) {
@@ -66,8 +81,8 @@
 
 @media (max-width: 420px) {
   .app-nav-inner {
-    gap: 4px;
-    padding-inline: 8px;
+    gap: 6px;
+    padding-inline: 10px;
   }
 
   .app-brand-mark {
@@ -75,12 +90,12 @@
   }
 
   .app-links {
-    gap: 0;
+    gap: 4px;
   }
 
-  .app-links a {
+  .app-tool-btn {
     padding-inline: 10px;
-    font-size: 13.5px;
+    font-size: 12.5px;
   }
 }
 
