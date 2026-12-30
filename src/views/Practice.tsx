@@ -265,6 +265,7 @@ export function Practice() {
   const [prefs, setPrefs] = useState<PracticePrefs>(restorePrefs);
   const [state, setState] = useState<PracticeState>('threshold');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [cardRailOpen, setCardRailOpen] = useState(false);
   const [cardHits, setCardHits] = useState<CardHit[]>([]);
   const [lastCheckoutRunId, setLastCheckoutRunId] = useState<string | null>(null);
   const [expandedHitIds, setExpandedHitIds] = useState<Set<string>>(() => new Set());
@@ -289,16 +290,17 @@ export function Practice() {
   }, [selectionKey, state]);
 
   useEffect(() => {
-    if (!pickerOpen) return;
+    if (!pickerOpen && !cardRailOpen) return;
     const onEsc = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         ev.preventDefault();
         setPickerOpen(false);
+        setCardRailOpen(false);
       }
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [pickerOpen]);
+  }, [pickerOpen, cardRailOpen]);
 
   const cueGateRef = useRef(cueGateMic);
   cueGateRef.current = cueGateMic;
@@ -696,7 +698,7 @@ export function Practice() {
       }
       setState('active');
     },
-    [rotation, clearToastTimer, getHeartPhaseSec],
+    [rotation, clearToastTimer, getHeartPhaseSec, closeSheet],
   );
 
   const startFromCard = useCallback(
@@ -1010,23 +1012,11 @@ export function Practice() {
 
   const stampSummary = `${windowUniqueCards} of ${poses.length} cards touched ${prefs.coverageWindow === '7d' ? 'in 7 days' : 'today'}, ${windowTotalHits} total hits`;
 
-  const sensorLineParts: string[] = [];
-  if (sensors.hrStatus === 'connected') {
-    sensorLineParts.push(sensors.liveBpm !== null ? `${sensors.liveBpm} bpm` : 'HR connected');
-  }
-  if (sensors.micActive) {
-    sensorLineParts.push(
-      sensors.breathLiveState === 'calibrating' ? 'Mic calibrating' : 'Mic listening',
-    );
-  }
-  const canReconnectHr =
-    sensors.hadHrConnection &&
-    (sensors.hrStatus === 'disconnected' || sensors.hrStatus === 'error');
-
   const liveHeartPreview =
     prefs.paceMode === 'heart' ? getHeartPhaseSec(prefs.heartBeatsPerPhase, 6) : null;
 
   const hasCards = recentWindowHits.length > 0;
+  const showCardRail = hasCards && cardRailOpen;
 
   const toggleExpandedHit = useCallback((id: string) => {
     setExpandedHitIds((prev) => {
@@ -1039,7 +1029,7 @@ export function Practice() {
 
   return (
     <div className="page pr-page">
-      <div className="pr-layout" data-has-cards={hasCards ? 'true' : undefined}>
+      <div className="pr-layout" data-has-cards={showCardRail ? 'true' : undefined}>
       <div className="pr-threshold">
         <div className="pr-disc" aria-hidden="true">
           <div className="pr-disc-ring" data-breath={restingBreath.phase} />
@@ -1066,33 +1056,21 @@ export function Practice() {
             <button
               type="button"
               className="pr-meta pr-meta-btn"
+              aria-expanded={showCardRail}
               onClick={() => {
-                cardRailRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-                if (expandedHitIds.size === 0 && recentWindowHits[0]) {
-                  setExpandedHitIds(new Set([recentWindowHits[0].id]));
-                }
+                setCardRailOpen((open) => {
+                  const next = !open;
+                  if (next && expandedHitIds.size === 0 && recentWindowHits[0]) {
+                    setExpandedHitIds(new Set([recentWindowHits[0].id]));
+                  }
+                  return next;
+                });
               }}
             >
-              {`${prefs.coverageWindow === '7d' ? '7 days' : 'Today'} · ${windowTotalHits} hit${windowTotalHits === 1 ? '' : 's'} across ${windowUniqueCards} card${windowUniqueCards === 1 ? '' : 's'}`}
+              {`${prefs.coverageWindow === '7d' ? '7 days' : 'Today'} · ${windowTotalHits} hit${windowTotalHits === 1 ? '' : 's'} across ${windowUniqueCards} card${windowUniqueCards === 1 ? '' : 's'} ${showCardRail ? '▾' : '▸'}`}
             </button>
           ) : (
             <p className="pr-meta">{`Starts at #1 · ${shortPoseName(poses[0])}`}</p>
-          )}
-          {(sensorLineParts.length > 0 || canReconnectHr) && (
-            <div className="pr-reconnect-row">
-              {sensorLineParts.length > 0 && (
-                <p className="pr-sensor-line">{sensorLineParts.join(' · ')}</p>
-              )}
-              {canReconnectHr && (
-                <button
-                  type="button"
-                  className="pr-reconnect-btn"
-                  onClick={() => void sensors.connectHr()}
-                >
-                  Reconnect HR
-                </button>
-              )}
-            </div>
           )}
           {selectionBannerText && (
             <div className="pr-from-banner">
@@ -1506,14 +1484,24 @@ export function Practice() {
         </DrawerSheet>
       </div>
 
-      {hasCards && (
+      {showCardRail && (
         <aside ref={cardRailRef} className="pr-card-rail" aria-label="Completed pose cards">
           <div className="pr-rail-head">
             <span className="pr-rail-title">
               {prefs.coverageWindow === '7d' ? 'Last 7 days' : 'Today'}
             </span>
-            <span className="pr-rail-count">
-              {recentWindowHits.length} card{recentWindowHits.length === 1 ? '' : 's'}
+            <span className="pr-rail-head-right">
+              <span className="pr-rail-count">
+                {recentWindowHits.length} card{recentWindowHits.length === 1 ? '' : 's'}
+              </span>
+              <button
+                type="button"
+                className="pr-rail-close"
+                aria-label="Hide cards"
+                onClick={() => setCardRailOpen(false)}
+              >
+                ×
+              </button>
             </span>
           </div>
           <TrendSparklines hits={poseTrendHits} tone="surface" />

@@ -119,7 +119,7 @@ describe('nadiProgression', () => {
 });
 
 describe('NadiShodhana view', () => {
-  it('renders cleanly during SSR with procedural candle flame, 8 rounds, missing mic pill, and controls', () => {
+  it('renders cleanly during SSR with procedural candle flame, 8 rounds, calm deck dock, and controls', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
         <NadiShodhana />
@@ -127,7 +127,7 @@ describe('NadiShodhana view', () => {
     );
     expect(html).toContain('Nadi Shodhana');
     expect(html).toContain('8 rounds');
-    expect(html).toContain('Mic off');
+    expect(html).not.toContain('Mic off');
     expect(html).toContain('cf-canvas');
     expect(html).toContain('ns-stage-lower');
     expect(html).toContain('breath-sparkles--fullscreen');
@@ -136,5 +136,6 @@ describe('NadiShodhana view', () => {
     expect(html).not.toContain('Breath heard');
     expect(html).toContain('Begin');
     expect(html).toContain('Settings');
+    expect(html).toContain('26 &amp; 2 deck');
   });
 });

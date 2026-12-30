@@ -5,7 +5,6 @@ import { CandleFlame } from '../components/CandleFlame';
 import { CardTrace } from '../components/CardTrace';
 import { DrawerSheet } from '../components/DrawerSheet';
 import { useStudioChrome } from '../components/StudioChromeContext';
-import { poses } from '../data';
 import {
   createBreathWarmthState,
   createKumbhakaRadianceState,
@@ -1023,14 +1022,6 @@ export function NadiShodhana() {
     setBreathWarmth((prev) => (Math.abs(next.warmth - prev) > 0.001 ? next.warmth : prev));
   }, [warmthActive, warmthPhaseKey, breathSync]);
 
-  const canReconnectHr =
-    sensors.hadHrConnection &&
-    (sensors.hrStatus === 'disconnected' || sensors.hrStatus === 'error');
-
-  const missingSensors: string[] = [];
-  if (!sensors.micActive) missingSensors.push('Mic off');
-  if (sensors.btSupported && sensors.hrStatus !== 'connected') missingSensors.push('HR off');
-
   const roundPillText =
     running || (elapsedSec > 0 && !completedSummary)
       ? `Round ${snap.round}${sessionTargetRounds ? ` / ${sessionTargetRounds}` : ''}`
@@ -1137,28 +1128,6 @@ export function NadiShodhana() {
             )}
             {prefs.paceMode === 'heart' && heartPaceNote && running && (
               <span className="ns-pace-pill">{heartPaceNote}</span>
-            )}
-            {sensors.hrStatus === 'connected' && sensors.liveBpm !== null && (
-              <span className="ns-bpm-pill">{sensors.liveBpm} bpm</span>
-            )}
-            {canReconnectHr && (
-              <button
-                type="button"
-                className="ns-reconnect-btn"
-                onClick={() => void sensors.connectHr()}
-              >
-                Reconnect HR
-              </button>
-            )}
-            {missingSensors.length > 0 && (
-              <button
-                type="button"
-                className="ns-sensor-prompt"
-                onClick={() => openSheet('sensors')}
-              >
-                <span className="ns-sensor-dot" aria-hidden="true" />
-                {missingSensors.join(' · ')}
-              </button>
             )}
             <button
               type="button"
@@ -1464,17 +1433,6 @@ export function NadiShodhana() {
           {!running && !completedSummary && (
             <nav className="ns-deck-dock" aria-label="Unified practice deck">
               <span className="ns-deck-chip is-active">Card 0 · Breath</span>
-              <div className="ns-deck-pips" aria-label="Jump to posture 1 to 26">
-                {poses.map((pose) => (
-                  <Link
-                    key={pose.id}
-                    to={`/practice?card=${pose.order}`}
-                    className="ns-deck-pip"
-                    title={`#${pose.order} ${pose.englishName}`}
-                    aria-label={`#${pose.order} ${pose.englishName}`}
-                  />
-                ))}
-              </div>
               <Link to="/practice" className="ns-deck-link">
                 26 &amp; 2 deck →
               </Link>

@@ -47,18 +47,14 @@ function StudioHeader() {
   const hrConnected = sensors.hrStatus === 'connected';
   const anyLive = sensors.micActive || hrConnected;
 
-  const sensorLabel = hrConnected && sensors.liveBpm !== null
-    ? `${sensors.liveBpm} bpm${sensors.micActive ? ' · Mic' : ''}`
-    : sensors.micActive
-      ? 'Mic on'
-      : 'Sensors';
+  const sensorLabel =
+    hrConnected && sensors.liveBpm !== null ? `${sensors.liveBpm} bpm` : 'Sensors';
 
   return (
     <header className="app-nav">
       <div className="container app-nav-inner">
         <NavLink to="/" className="app-brand">
           <span className="app-brand-mark">26 &amp; 2</span>
-          <span className="app-brand-name">Breath &amp; hot yoga</span>
         </NavLink>
         <nav className="app-links" aria-label="Studio tools">
           <button
@@ -81,7 +77,7 @@ function StudioHeader() {
               chrome.activeSheet === 'stats' ? chrome.closeSheet() : chrome.openSheet('stats')
             }
           >
-            {chrome.allHits.length > 0 ? `Stats (${chrome.allHits.length})` : 'Stats'}
+            Log
           </button>
         </nav>
       </div>

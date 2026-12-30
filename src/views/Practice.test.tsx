@@ -36,6 +36,7 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).not.toContain('Remedial');
     expect(html).not.toContain('Flagged');
     expect(html).not.toContain('Qigong');
+    expect(html).not.toContain('pr-card-rail');
   });
 
   it('shows selection banner for ?from=N, ?card=N, ?ladder=N, and ?program=short', () => {
@@ -86,7 +87,7 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('Next posture');
     expect(html).toContain('Check out');
     expect(html).toContain('Sensors');
-    expect(html).toContain('Stats');
+    expect(html).toContain('Log');
     expect(html).toContain('cm-master-clock');
     expect(html).not.toContain('Flagged');
     expect(html).not.toContain('Tap stage to mark difficult');

@@ -41,7 +41,7 @@ it('renders unified Option A header (Sensors + Stats), mounts Nadi at /, Practic
   expect(practiceElements.at(-1)).toBe(Practice);
   expect(html).toContain('26 &amp; 2');
   expect(html).toContain('Sensors');
-  expect(html).toContain('Stats');
+  expect(html).toContain('Log');
   expect(html).not.toContain('>Sequence<');
 });
 

@@ -39,40 +39,37 @@
 .app-links {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
 }
 
 .app-tool-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-height: 36px;
-  padding: 6px 13px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
+  padding: 4px 2px;
   font-size: 13.5px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--text-soft);
-  background: var(--bg-raised);
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  transition: color 0.15s;
 }
 
 .app-tool-btn:hover,
 .app-tool-btn[aria-expanded='true'] {
   color: var(--text);
-  border-color: var(--ember);
-  background: var(--ember-soft);
 }
 
 .app-tool-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--border-strong);
+  background: transparent;
+  border: 1px solid var(--border-strong);
 }
 
 .app-tool-btn[data-live='true'] .app-tool-dot {
   background: var(--ember);
+  border-color: var(--ember);
 }
 
 @media (max-width: 560px) {
@@ -81,8 +78,8 @@
 
 @media (max-width: 420px) {
   .app-nav-inner {
-    gap: 6px;
-    padding-inline: 10px;
+    gap: 8px;
+    padding-inline: 12px;
   }
 
   .app-brand-mark {
@@ -90,12 +87,11 @@
   }
 
   .app-links {
-    gap: 4px;
+    gap: 12px;
   }
 
   .app-tool-btn {
-    padding-inline: 10px;
-    font-size: 12.5px;
+    font-size: 13px;
   }
 }
 

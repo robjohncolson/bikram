@@ -358,7 +358,7 @@ export function StudioStage({
             className="cm-tool-btn"
             onClick={() => chrome.openSheet('stats')}
           >
-            Stats
+            Log
           </button>
           <button
             type="button"
