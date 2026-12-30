@@ -50,6 +50,13 @@
   --solar-ink-soft: rgb(26 19 44 / 0.72);
   --solar-ink-line: rgb(26 19 44 / 0.28);
 
+  /* Crisp OG pixel-plus prana marks (readable on both dark rooms and inverted solarized pearl). */
+  --prana-center-dark: #f7f0e2;
+  --prana-center-solar: #161030;
+  --prana-grey-wash: #8a8a8a;
+  --prana-dust-dark: #fffaf0;
+  --prana-dust-solar: #1a132c;
+
   /* type */
   --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
   --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;

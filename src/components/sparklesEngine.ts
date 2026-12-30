@@ -472,7 +472,9 @@ export interface SparkleStepInput {
   flights?: SparkleFlight[];
   dissolves?: SparkleDissolve[];
   seatSeq?: number;
+  dustSeq?: number;
   lastAlignedPhaseKey?: string;
+  lastAlignedKind?: 'inhale' | 'exhale';
   random?: () => number;
 }
 
@@ -483,7 +485,9 @@ export interface SparkleStepOutput {
   flights: SparkleFlight[];
   dissolves: SparkleDissolve[];
   seatSeq: number;
+  dustSeq: number;
   lastAlignedPhaseKey: string;
+  lastAlignedKind: 'inhale' | 'exhale';
   motionFactor: number;
 }
 
@@ -526,16 +530,18 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
 
   const motionFactor = paused
     ? 0
-    : !active
-      ? 0.25
+    : plannedPhase === 'rest' || !active
+      ? 0.5
       : plannedPhase === 'hold'
         ? 0.45
-        : plannedPhase === 'rest' || breathSync === 'neutral'
-          ? 0.3
+        : breathSync === 'neutral'
+          ? 0.35
           : 1.0;
 
   let seatSeq = input.seatSeq ?? 0;
+  let dustSeq = input.dustSeq ?? 0;
   let lastAlignedPhaseKey = input.lastAlignedPhaseKey ?? '';
+  let lastAlignedKind: 'inhale' | 'exhale' = input.lastAlignedKind ?? 'inhale';
   const prevDust = input.dust ?? [];
   const prevFlights = input.flights ?? [];
   const prevDissolves = input.dissolves ?? [];
@@ -549,38 +555,29 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
       flights: prevFlights,
       dissolves: prevDissolves,
       seatSeq,
+      dustSeq,
       lastAlignedPhaseKey,
+      lastAlignedKind,
       motionFactor: 0,
     };
   }
 
   const safeDt = Math.max(0, Math.min(0.1, dt));
+  const scaledDt = safeDt * motionFactor;
   const clampedIntensity = Math.max(0, Math.min(1, intensity));
   const warmth = Math.max(0, Math.min(1, input.warmth ?? 0));
+  const isRest = plannedPhase === 'rest';
   const isAlignedBreath =
     active &&
     breathSync === 'aligned' &&
     (plannedPhase === 'inhale' || plannedPhase === 'exhale');
   const isHoldAligned = active && plannedPhase === 'hold' && breathSync === 'aligned';
-  const isCounter = active && breathSync === 'counter';
-
-  const velDamp = isHoldAligned
-    ? Math.pow(0.18, safeDt)
-    : isCounter
-      ? Math.pow(0.35, safeDt)
-      : wanderBounds === 'viewport'
-        ? Math.pow(isAlignedBreath ? 0.82 : 0.76, safeDt)
-        : Math.pow(isAlignedBreath ? 0.72 : 0.55, safeDt);
-
-  const outerBound = size * 0.47;
-  const innerBound = size * 0.14;
-  const containAccel = size * 0.06 * safeDt;
-  const viewportMargin = 24;
-  const maxSpeed = size * 0.14;
+  const isCounter = active && !isRest && breathSync === 'counter';
+  const isQuietOut = !active || isRest;
 
   const nextDissolves: SparkleDissolve[] = [];
   for (const dis of prevDissolves) {
-    const elapsedSec = dis.elapsedSec + safeDt;
+    const elapsedSec = dis.elapsedSec + scaledDt;
     if (elapsedSec < dis.durationSec) {
       nextDissolves.push({ ...dis, elapsedSec });
     }
@@ -598,14 +595,14 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
       life = Math.min(SPARKLE_MAX_LIFE, p.life + 0.35 * safeDt);
     } else if (isCounter) {
       life = Math.max(SPARKLE_MIN_LIFE, p.life - SPARKLE_COUNTER_LIFE_SHRINK * safeDt);
-    } else if (!active) {
+    } else if (isQuietOut) {
       life = Math.min(p.life, Math.max(p.age, p.life - 4.5 * safeDt));
     }
 
     let age: number;
     if (isCounter) {
       age = p.age + safeDt * SPARKLE_COUNTER_DECAY_RATE;
-    } else if (!active) {
+    } else if (isQuietOut) {
       age = p.age + safeDt * 1.8;
     } else if (isAlignedBreath || isHoldAligned) {
       if (p.age < SPARKLE_BLOOM_AGE) {
@@ -621,12 +618,12 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     }
 
     if (age >= life) {
-      // OG 420 ms pixel-fragment dissolve when a star breaks off under counter breathing
-      if (isCounter && nextDissolves.length < MAX_DISSOLVES) {
+      // OG 420 ms pixel-fragment dissolve on counter expiry or quiet rest/finish clear
+      if ((isCounter || isQuietOut) && nextDissolves.length < MAX_DISSOLVES) {
         const seedKey = p.seatKey ?? `${Math.round(p.x)}:${Math.round(p.y)}`;
         nextDissolves.push({
-          x: p.x,
-          y: p.y,
+          x: p.seatX ?? p.x,
+          y: p.seatY ?? p.y,
           elapsedSec: 0,
           durationSec: SPARKLE_DISSOLVE_DURATION_SEC,
           seed: fnv1a32(seedKey),
@@ -639,7 +636,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     let particleWarmth = p.warmth ?? 0;
     let nurtured = p.nurtured ?? 0;
     let greyWash = p.greyWash ?? 0;
-    const morphAge = Math.min(1.2, (p.morphAge ?? 0.82) + safeDt);
+    const morphAge = Math.min(1.2, (p.morphAge ?? 0.82) + scaledDt);
 
     if (isAlignedBreath || isHoldAligned) {
       particleWarmth += (warmth - particleWarmth) * Math.min(1, safeDt * 0.8);
@@ -651,119 +648,43 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
       greyWash = Math.min(1, greyWash + safeDt * 1.6);
     }
 
-    const wanderAngle = (p.wanderAngle ?? 0) + (p.wanderRate ?? 0) * safeDt;
-    let vx = p.vx * velDamp;
-    let vy = p.vy * velDamp;
-
-    // Gentle deterministic seat poise (less chaotic drift; freezes serenely on hold)
-    const seatX = p.seatX;
-    const seatY = p.seatY;
-    const hasSeat = seatX !== undefined && seatY !== undefined;
-
-    if (wanderBounds === 'viewport') {
-      if (!isHoldAligned) {
-        if (hasSeat) {
-          const springK = isAlignedBreath ? 0.85 : 0.45;
-          vx += (seatX - p.x) * springK * safeDt;
-          vy += (seatY - p.y) * springK * safeDt;
-          const poise = size * 0.012 * safeDt;
-          vx += Math.cos(wanderAngle) * poise;
-          vy += Math.sin(wanderAngle) * poise;
-        } else {
-          const wanderAccel = size * 0.045 * safeDt;
-          vx += Math.cos(wanderAngle) * wanderAccel;
-          vy += Math.sin(wanderAngle) * wanderAccel;
-        }
-      }
-      const x = p.x + vx * safeDt;
-      const y = p.y + vy * safeDt;
-      const marginPush = size * 0.09 * safeDt;
-      if (x < viewportMargin) vx += marginPush;
-      else if (x > w - viewportMargin) vx -= marginPush;
-      if (y < viewportMargin) vy += marginPush;
-      else if (y > h - viewportMargin) vy -= marginPush;
-
-      const speed = Math.hypot(vx, vy);
-      if (speed > maxSpeed) {
-        const scale = maxSpeed / speed;
-        vx *= scale;
-        vy *= scale;
-      }
-
-      next.push({
-        ...p,
-        x,
-        y,
-        vx,
-        vy,
-        age,
-        life,
-        wanderAngle,
-        nurtured,
-        warmth: particleWarmth,
-        morphAge,
-        greyWash,
-      });
-    } else {
-      if (!isHoldAligned) {
-        if (hasSeat) {
-          const springK = 0.7;
-          vx += (seatX - p.x) * springK * safeDt;
-          vy += (seatY - p.y) * springK * safeDt;
-        } else {
-          const ringCurl = size * 0.02 * safeDt;
-          vx += Math.cos(wanderAngle) * ringCurl;
-          vy += Math.sin(wanderAngle) * ringCurl;
-        }
-      }
-      const x = p.x + vx * safeDt;
-      const y = p.y + vy * safeDt;
-      const dx = x - cx;
-      const dy = y - cy;
-      const dist = Math.hypot(dx, dy);
-      if (dist > 0) {
-        if (dist > outerBound) {
-          vx -= (dx / dist) * containAccel;
-          vy -= (dy / dist) * containAccel;
-        } else if (dist < innerBound) {
-          vx += (dx / dist) * containAccel;
-          vy += (dy / dist) * containAccel;
-        }
-      }
-
-      next.push({
-        ...p,
-        x,
-        y,
-        vx,
-        vy,
-        age,
-        life,
-        wanderAngle,
-        nurtured,
-        warmth: particleWarmth,
-        morphAge,
-        greyWash,
-      });
-    }
+    // Strict OG seat stillness: once seated, stars stay pinned (vx = 0, vy = 0) and only twinkle in place
+    const pinnedX = p.seatX ?? p.x;
+    const pinnedY = p.seatY ?? p.y;
+    next.push({
+      ...p,
+      x: pinnedX,
+      y: pinnedY,
+      seatX: pinnedX,
+      seatY: pinnedY,
+      vx: 0,
+      vy: 0,
+      age,
+      life,
+      nurtured,
+      warmth: particleWarmth,
+      morphAge,
+      greyWash,
+    });
   }
 
-  // Step existing 760 ms 8-pixel arrival flights
+  // Step existing 760 ms 8-pixel arrival flights scaled by motionFactor
   const nextFlights: SparkleFlight[] = [];
   for (const fl of prevFlights) {
-    const elapsedSec = fl.elapsedSec + safeDt;
+    const elapsedSec = fl.elapsedSec + scaledDt;
     if (elapsedSec < fl.durationSec) {
       nextFlights.push({ ...fl, elapsedSec });
     }
   }
 
-  const activeCap = Math.round(36 + warmth * (SPARKLE_MAX_PARTICLES - 36));
   const phaseKey = input.phaseKey ?? '';
 
-  // Trigger a deterministic OG 760 ms 8-pixel flight & morphed seat on aligned phase completion
-  if (phaseKey !== '' && lastAlignedPhaseKey !== '' && phaseKey !== lastAlignedPhaseKey) {
-    const kind: 'inhale' | 'exhale' = plannedPhase === 'exhale' ? 'inhale' : 'exhale';
-    const pool = kind === 'inhale' ? INHALE_COLOR_POOL : EXHALE_COLOR_POOL;
+  // Keep rest/finish strictly quiet: never launch a flight or seat a new star
+  if (isQuietOut) {
+    lastAlignedPhaseKey = '';
+  } else if (phaseKey !== '' && lastAlignedPhaseKey !== '' && phaseKey !== lastAlignedPhaseKey) {
+    const finishedKind = lastAlignedKind;
+    const pool = finishedKind === 'inhale' ? INHALE_COLOR_POOL : EXHALE_COLOR_POOL;
     const seatKey = `flight:${lastAlignedPhaseKey}:${seatSeq}`;
     const seed = fnv1a32(seatKey);
     const colorIdx = pool[Math.floor(seededUnit(seed, 5) * pool.length) % pool.length];
@@ -772,7 +693,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
       height: h,
       size,
       wanderBounds,
-      kind,
+      kind: finishedKind,
     });
     const launchAngle = seededUnit(seed, 6) * Math.PI * 2;
     const launchR = size * 0.14;
@@ -803,10 +724,10 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         twinkleSpeed: seat.twinkleFreq * Math.PI * 2,
         twinkleDepth: 0.48,
         wanderAngle: seat.twinklePhase,
-        wanderRate: (seededUnit(seed, 7) - 0.5) * 1.4,
+        wanderRate: 0,
         colorIdx,
         nurtured: 0.28 + warmth * 0.25,
-        kind,
+        kind: finishedKind,
         warmth,
         seatX: seat.x,
         seatY: seat.y,
@@ -820,16 +741,21 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     lastAlignedPhaseKey = '';
   }
 
-  if (phaseKey !== '' && (isAlignedBreath || isHoldAligned)) {
+  if (!isQuietOut && phaseKey !== '' && (isAlignedBreath || isHoldAligned)) {
     lastAlignedPhaseKey = phaseKey;
-  } else if (!active || isCounter) {
+    lastAlignedKind = plannedPhase === 'exhale' ? 'exhale' : 'inhale';
+  } else if (isQuietOut || isCounter) {
     lastAlignedPhaseKey = '';
   }
 
+  // Strictly one job per mark: when phaseKey is present, ONLY phase-completion flights seat new stars
+  // (no competing 6–22/sec spray). Legacy callers omitting phaseKey get a sparse, pinned fallback.
   let spawnCarry = input.spawnCarry;
-
-  if (isAlignedBreath) {
-    const spawnRate = 6 + clampedIntensity * 4 + warmth * 12;
+  if (phaseKey !== '') {
+    spawnCarry = 0;
+  } else if (isAlignedBreath) {
+    const activeCap = Math.min(SPARKLE_MAX_PARTICLES, Math.round(12 + warmth * 20));
+    const spawnRate = 1.2 + clampedIntensity * 0.8 + warmth * 1.2;
     spawnCarry += spawnRate * safeDt;
     const count = Math.floor(spawnCarry);
     spawnCarry -= count;
@@ -839,7 +765,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
       const kind: 'inhale' | 'exhale' = isInhale ? 'inhale' : 'exhale';
       const pool = isInhale ? INHALE_COLOR_POOL : EXHALE_COLOR_POOL;
       const colorIdx = pool[Math.floor(random() * pool.length) % pool.length];
-      const seatKey = `prana:${phaseKey || 'live'}:${seatSeq}`;
+      const seatKey = `prana:legacy:${seatSeq}`;
       seatSeq += 1;
       const seat = deterministicPranaSeat(seatKey, {
         width: w,
@@ -848,51 +774,40 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         wanderBounds,
         kind,
       });
-      const angle = random() * Math.PI * 2;
-      const dist = isInhale
-        ? size * (0.4 + random() * 0.07)
-        : size * (0.22 + random() * 0.1);
-      const speed = size * (0.024 + random() * 0.024);
-      const dir = isInhale ? -1 : 1;
-      const tangent = (random() - 0.5) * size * 0.015;
-      const life = Math.min(SPARKLE_MAX_LIFE, 2.8 + random() * 1.2 + warmth * 3.2);
-
-      // In ring mode spawn near the breath ring; in viewport mode start right at the deterministic seat
-      const startX = wanderBounds === 'viewport' ? seat.x : cx + Math.cos(angle) * dist;
-      const startY = wanderBounds === 'viewport' ? seat.y : cy + Math.sin(angle) * dist;
+      const life = Math.min(SPARKLE_MAX_LIFE, 3.2 + random() * 1.2 + warmth * 3.2);
 
       next.push({
-        x: startX,
-        y: startY,
-        vx: Math.cos(angle) * speed * dir - Math.sin(angle) * tangent,
-        vy: Math.sin(angle) * speed * dir + Math.cos(angle) * tangent - size * 0.012,
+        x: seat.x,
+        y: seat.y,
+        vx: 0,
+        vy: 0,
         age: 0,
         life,
         radius: 0.85 + random() * 1.05 + clampedIntensity * 0.25 + warmth * 0.25,
         twinklePhase: seat.twinklePhase,
         twinkleSpeed: seat.twinkleFreq * Math.PI * 2,
         twinkleDepth: 0.45 + random() * 0.37,
-        wanderAngle: random() * Math.PI * 2,
-        wanderRate: (random() - 0.5) * 2.0,
+        wanderAngle: seat.twinklePhase,
+        wanderRate: 0,
         colorIdx,
         nurtured: 0,
         kind,
         warmth,
-        seatX: wanderBounds === 'viewport' ? seat.x : undefined,
-        seatY: wanderBounds === 'viewport' ? seat.y : undefined,
+        seatX: seat.x,
+        seatY: seat.y,
         seatKey,
         morphAge: 0.82,
         greyWash: 0,
         kumbhakaBlessed,
       });
     }
-  } else if (isHoldAligned && next.length < 24) {
-    spawnCarry += 10 * safeDt;
+  } else if (isHoldAligned && next.length < 12) {
+    spawnCarry += 4 * safeDt;
     const count = Math.floor(spawnCarry);
     spawnCarry -= count;
 
-    for (let i = 0; i < count && next.length < 24; i++) {
-      const seatKey = `hold:${phaseKey || 'hold'}:${seatSeq}`;
+    for (let i = 0; i < count && next.length < 12; i++) {
+      const seatKey = `hold:legacy:${seatSeq}`;
       seatSeq += 1;
       const seat = deterministicPranaSeat(seatKey, {
         width: w,
@@ -901,32 +816,29 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         wanderBounds,
         kind: 'inhale',
       });
-      const angle = random() * Math.PI * 2;
       const colorIdx =
         INHALE_COLOR_POOL[Math.floor(random() * INHALE_COLOR_POOL.length) % INHALE_COLOR_POOL.length];
-      const dist = size * (0.33 + random() * 0.11);
-      const drift = (random() - 0.5) * size * 0.01;
       const life = Math.min(SPARKLE_MAX_LIFE, 3.0 + random() * 1.2 + warmth * 2.5);
 
       next.push({
-        x: wanderBounds === 'viewport' ? seat.x : cx + Math.cos(angle) * dist,
-        y: wanderBounds === 'viewport' ? seat.y : cy + Math.sin(angle) * dist,
-        vx: Math.cos(angle) * drift,
-        vy: Math.sin(angle) * drift,
+        x: seat.x,
+        y: seat.y,
+        vx: 0,
+        vy: 0,
         age: 0,
         life,
         radius: 0.85 + random() * 0.95 + warmth * 0.22,
         twinklePhase: seat.twinklePhase,
         twinkleSpeed: seat.twinkleFreq * Math.PI * 2,
         twinkleDepth: 0.45 + random() * 0.37,
-        wanderAngle: random() * Math.PI * 2,
-        wanderRate: (random() - 0.5) * 1.4,
+        wanderAngle: seat.twinklePhase,
+        wanderRate: 0,
         colorIdx,
         nurtured: 0,
         kind: 'inhale',
         warmth,
-        seatX: wanderBounds === 'viewport' ? seat.x : undefined,
-        seatY: wanderBounds === 'viewport' ? seat.y : undefined,
+        seatX: seat.x,
+        seatY: seat.y,
         seatKey,
         morphAge: 0.82,
         greyWash: 0,
@@ -937,22 +849,21 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     spawnCarry = 0;
   }
 
-  // Step OG 1×1 stationary breath-channel dust sparkles (live mic liveness)
+  // Step deterministic 1×1 breath-halo dust (live mic hearing breath inside the center ring)
   const dustTarget =
-    active && (breathSync === 'aligned' || plannedPhase === 'pulse') && plannedPhase !== 'hold'
+    active && !isRest && (breathSync === 'aligned' || plannedPhase === 'pulse') && plannedPhase !== 'hold'
       ? Math.round(10 + clampedIntensity * 26)
       : 0;
   const nextDust: SparkleDust[] = [];
   let livingDustCount = 0;
   for (const d of prevDust) {
-    const age = d.age + safeDt;
+    const age = d.age + scaledDt;
     let dyingAge = d.dyingAge;
     if (dyingAge !== null) {
-      dyingAge += safeDt;
+      dyingAge += scaledDt;
       if (dyingAge * 1000 >= d.fadeOutMs) continue;
       nextDust.push({ ...d, age, dyingAge });
     } else if (livingDustCount >= dustTarget) {
-      // Excess dust fades smoothly over 1000 ms
       nextDust.push({ ...d, age, dyingAge: 0 });
     } else {
       livingDustCount += 1;
@@ -960,13 +871,17 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     }
   }
   while (livingDustCount < dustTarget) {
-    const angle = random() * Math.PI * 2;
-    const rad = size * (0.28 + random() * 0.19);
+    const dSeed = fnv1a32(`dust:${phaseKey || 'live'}:${dustSeq}`);
+    dustSeq += 1;
+    const angle = seededUnit(dSeed, 0) * Math.PI * 2;
+    const rad = size * (0.28 + seededUnit(dSeed, 1) * 0.19);
+    const freq = 1.5 + seededUnit(dSeed, 2) * 2.5;
+    const phase = seededUnit(dSeed, 3) * Math.PI * 2;
     nextDust.push({
       x: cx + Math.cos(angle) * rad,
       y: cy + Math.sin(angle) * rad,
-      freq: 1.5 + random() * 2.5,
-      phase: random() * Math.PI * 2,
+      freq,
+      phase,
       age: 0,
       dyingAge: null,
       fadeOutMs: SPARKLE_DUST_FADE_OUT_MS,
@@ -981,7 +896,9 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     flights: nextFlights,
     dissolves: nextDissolves,
     seatSeq,
+    dustSeq,
     lastAlignedPhaseKey,
+    lastAlignedKind,
     motionFactor,
   };
 }

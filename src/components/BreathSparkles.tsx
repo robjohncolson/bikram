@@ -51,9 +51,19 @@ const STAR_COLORS: readonly StarColor[] = [
   { core: [255, 236, 214], mid: [248, 156, 98], outer: [216, 96, 48] },
 ];
 
-const GREY_WASH_RGB: readonly [number, number, number] = [138, 138, 138]; // #8A8A8A OG grey wash
 const CONSTELLATION_MAX_STARS = 45;
 const CONSTELLATION_MAX_DIST = 96;
+
+function parseHexToken(
+  css: CSSStyleDeclaration | null,
+  name: string,
+  fallback: readonly [number, number, number],
+): [number, number, number] {
+  const raw = css?.getPropertyValue(name).trim() ?? '';
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(raw);
+  if (!m) return [fallback[0], fallback[1], fallback[2]];
+  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -174,13 +184,25 @@ export function BreathSparkles({
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+    const css =
+      typeof window !== 'undefined' && typeof getComputedStyle === 'function'
+        ? getComputedStyle(document.documentElement)
+        : null;
+    const centerDarkRgb = parseHexToken(css, '--prana-center-dark', [247, 240, 226]);
+    const centerSolarRgb = parseHexToken(css, '--prana-center-solar', [22, 16, 48]);
+    const greyWashRgb = parseHexToken(css, '--prana-grey-wash', [138, 138, 138]);
+    const dustDarkRgb = parseHexToken(css, '--prana-dust-dark', [255, 250, 240]);
+    const dustSolarRgb = parseHexToken(css, '--prana-dust-solar', [26, 19, 44]);
+
     let particles: SparkleParticle[] = [];
     let spawnCarry = 0;
     let dust: SparkleDust[] = [];
     let flights: SparkleFlight[] = [];
     let dissolves: SparkleDissolve[] = [];
     let seatSeq = 0;
+    let dustSeq = 0;
     let lastAlignedPhaseKey = '';
+    let lastAlignedKind: 'inhale' | 'exhale' = 'inhale';
     let animTimeSec = 0;
     let iridBlend = 0;
     let solarBlend = 0;
@@ -226,8 +248,8 @@ export function BreathSparkles({
 
       const darkCoreT = clamp01((solarBlend - 0.45) / 0.55);
       const centerStructure: [number, number, number] = lerpRgb(
-        [10, 8, 16],
-        [18, 13, 44],
+        centerDarkRgb,
+        centerSolarRgb,
         darkCoreT,
       );
 
@@ -281,7 +303,9 @@ export function BreathSparkles({
         flights,
         dissolves,
         seatSeq,
+        dustSeq,
         lastAlignedPhaseKey,
+        lastAlignedKind,
       });
       particles = stepped.particles;
       spawnCarry = stepped.spawnCarry;
@@ -289,7 +313,9 @@ export function BreathSparkles({
       flights = stepped.flights;
       dissolves = stepped.dissolves;
       seatSeq = stepped.seatSeq;
+      dustSeq = stepped.dustSeq;
       lastAlignedPhaseKey = stepped.lastAlignedPhaseKey;
+      lastAlignedKind = stepped.lastAlignedKind;
       animTimeSec += dt * stepped.motionFactor;
 
       // Layer 1: Crisp 1 px constellation hairlines linking nearby nurtured prana pluses
@@ -330,9 +356,9 @@ export function BreathSparkles({
         }
       }
 
-      // Layer 2: OG 1×1 stationary breath-channel dust sparkles (live mic channel liveness)
+      // Layer 2: Deterministic 1×1 stationary breath-halo dust (live mic hearing breath)
       const dustSize = dpr >= 1.5 ? 2 : 1;
-      const dustCol: [number, number, number] = lerpRgb([255, 252, 240], [26, 14, 62], darkCoreT);
+      const dustCol: [number, number, number] = lerpRgb(dustDarkRgb, dustSolarRgb, darkCoreT);
       for (const d of dust) {
         const wave = 0.5 + 0.5 * Math.sin(animTimeSec * d.freq * Math.PI * 2 + d.phase);
         const fadeIn = Math.min(1, d.age / SPARKLE_DUST_FADE_IN_SEC);
@@ -344,7 +370,7 @@ export function BreathSparkles({
         ctx.fillRect(Math.round(d.x), Math.round(d.y), dustSize, dustSize);
       }
 
-      // Layer 3: OG 420 ms pixel-fragment dissolve on expired counter stars
+      // Layer 3: OG 420 ms pixel-fragment dissolve on expired counter/rest stars
       for (const dis of dissolves) {
         const t = clamp01(dis.elapsedSec / dis.durationSec);
         const fade = 1 - t;
@@ -354,12 +380,12 @@ export function BreathSparkles({
           dis.x,
           dis.y,
           dis.scale,
-          GREY_WASH_RGB,
-          GREY_WASH_RGB,
+          greyWashRgb,
+          greyWashRgb,
           centerStructure,
           fade * 0.72,
         );
-        ctx.fillStyle = `rgba(${GREY_WASH_RGB[0]}, ${GREY_WASH_RGB[1]}, ${GREY_WASH_RGB[2]}, ${(fade * 0.9).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${greyWashRgb[0]}, ${greyWashRgb[1]}, ${greyWashRgb[2]}, ${(fade * 0.9).toFixed(3)})`;
         for (let i = 0; i < 10; i++) {
           const angle = seededUnit(dis.seed, i * 3) * Math.PI * 2 + t * (seededUnit(dis.seed, i * 3 + 1) - 0.5) * 2.4;
           const speed = 14 + seededUnit(dis.seed, i * 3 + 2) * 28;
@@ -394,7 +420,6 @@ export function BreathSparkles({
         const alpha = Math.min(0.95, fadeIn * fadeOut * twinkle);
         if (alpha <= 0.02) continue;
 
-        const w = m.warmth ?? 0;
         const nurtured = m.nurtured ?? 0;
         const greyWash = clamp01(m.greyWash ?? 0);
         const palette = STAR_COLORS[(m.colorIdx ?? (m.kind === 'inhale' ? 0 : 1)) % STAR_COLORS.length];
@@ -403,34 +428,19 @@ export function BreathSparkles({
         const blessBoost = m.kumbhakaBlessed ? Math.max(iridBlend, 0.45) : iridBlend;
         let innerCol =
           blessBoost > 0.02
-            ? lerpRgb(palette.mid, iridescentRgb(huePhase + 0.7), blessBoost)
-            : ([...palette.mid] as [number, number, number]);
+            ? lerpRgb(palette.outer, iridescentRgb(huePhase + 0.7), blessBoost)
+            : ([...palette.outer] as [number, number, number]);
         let outerCol =
           blessBoost > 0.02
-            ? lerpRgb(palette.core, iridescentRgb(huePhase), blessBoost)
-            : ([...palette.core] as [number, number, number]);
+            ? lerpRgb(palette.mid, iridescentRgb(huePhase), blessBoost)
+            : ([...palette.mid] as [number, number, number]);
 
         if (greyWash > 0.02) {
-          innerCol = lerpRgb(innerCol, GREY_WASH_RGB, greyWash);
-          outerCol = lerpRgb(outerCol, GREY_WASH_RGB, greyWash * 0.92);
+          innerCol = lerpRgb(innerCol, greyWashRgb, greyWash);
+          outerCol = lerpRgb(outerCol, greyWashRgb, greyWash * 0.92);
         } else if (darkCoreT > 0.05) {
           innerCol = lerpRgb(innerCol, [64, 38, 128], darkCoreT * 0.55);
           outerCol = lerpRgb(outerCol, [26, 14, 62], darkCoreT * 0.45);
-        }
-
-        // Tight subtle warmth aura behind matured stars (never blurs the crisp pixel cross)
-        if (nurtured >= 0.3 && greyWash < 0.5) {
-          const glowR = Math.max(4, (nurtured >= 0.45 ? 10 : 7) + w * 4 + glint * 3);
-          const grad = ctx.createRadialGradient(m.x, m.y, 1, m.x, m.y, glowR);
-          grad.addColorStop(
-            0,
-            `rgba(${innerCol[0]}, ${innerCol[1]}, ${innerCol[2]}, ${(alpha * 0.24 * (1 - greyWash)).toFixed(3)})`,
-          );
-          grad.addColorStop(1, `rgba(${innerCol[0]}, ${innerCol[1]}, ${innerCol[2]}, 0)`);
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(m.x, m.y, glowR, 0, Math.PI * 2);
-          ctx.fill();
         }
 
         const spritePx = nurtured >= 0.45 || m.kumbhakaBlessed ? 3 : 2;

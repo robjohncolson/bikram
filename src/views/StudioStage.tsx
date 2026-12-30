@@ -194,7 +194,7 @@ export function StudioStage({
   const isRestSegment = seg.kind === 'rest' || seg.kind === 'situp';
   const isActivelyBreathing =
     breathLiveState === 'inhaling' || breathLiveState === 'exhaling';
-  const sparklesActive = !paused && !isClosing && breathLiveState !== null;
+  const sparklesActive = !paused && !isClosing && !isRestSegment && breathLiveState !== null;
   const verdictPhaseKey = `${snapshot.poseIdx}-${seg.index}-${seg.breathIndex}-${seg.phase}`;
   const verdictRef = useRef(createPhaseVerdictState());
   const lastClockRef = useRef<number | null>(null);
@@ -296,7 +296,7 @@ export function StudioStage({
       <BreathSparkles
         fullscreen
         active={sparklesActive}
-        plannedPhase={isRestSegment ? 'rest' : seg.phase}
+        plannedPhase={isRestSegment || isClosing ? 'rest' : seg.phase}
         breathSync={sparklesSync}
         intensity={breathDraft}
         warmth={breathWarmth}
