@@ -3,7 +3,13 @@ import { BreathCalibration } from '../components/BreathCalibration';
 import { BreathSparkles } from '../components/BreathSparkles';
 import { CandleFlame } from '../components/CandleFlame';
 import { CardTrace } from '../components/CardTrace';
-import { createBreathWarmthState, stepBreathWarmth } from '../components/sparklesEngine';
+import {
+  createBreathWarmthState,
+  createPhaseVerdictState,
+  stepBreathWarmth,
+  stepPhaseVerdict,
+} from '../components/sparklesEngine';
+import type { SparkleSync } from '../components/sparklesEngine';
 import { buildNadiSteps, createWakeLock } from '../pacer';
 import type { NadiNostril, NadiPhase, NadiStep, WakeLock } from '../pacer';
 import {
@@ -128,6 +134,10 @@ export function NadiShodhana() {
   micSourceRef.current = sensors.micSource;
   const micActiveRef = useRef(sensors.micActive);
   micActiveRef.current = sensors.micActive;
+  const breathLiveStateRef = useRef(sensors.breathLiveState);
+  breathLiveStateRef.current = sensors.breathLiveState;
+  const verdictRef = useRef(createPhaseVerdictState());
+  const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
   const breathProfileRef = useRef(sensors.breathProfile);
   breathProfileRef.current = sensors.breathProfile;
 
@@ -464,6 +474,18 @@ export function NadiShodhana() {
 
       const curStep = list[stepIndex];
       const stepKey = `${round}-${stepIndex}`;
+      if (curStep) {
+        const nextVerdict = stepPhaseVerdict(verdictRef.current, {
+          active: micActiveRef.current,
+          phaseKey: stepKey,
+          plannedPhase: curStep.phase,
+          stepElapsedSec,
+          dt,
+          liveState: breathLiveStateRef.current,
+        });
+        verdictRef.current = nextVerdict;
+        setPhaseVerdict((prev) => (prev === nextVerdict.verdict ? prev : nextVerdict.verdict));
+      }
       if (curStep && stepKey !== lastStepKeyRef.current) {
         lastStepKeyRef.current = stepKey;
         playTransitionCue(curStep.phase, curStep.nostril, stepDurationSec);
@@ -473,7 +495,11 @@ export function NadiShodhana() {
     };
 
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      verdictRef.current = createPhaseVerdictState();
+      setPhaseVerdict('neutral');
+    };
   }, [running, playTransitionCue, latchStepDuration, flushCalibSample]);
 
   const buildSessionTrace = useCallback((durationSec: number) => {
@@ -567,6 +593,8 @@ export function NadiShodhana() {
     lastStepKeyRef.current = '';
     sessionHrRef.current = [];
     sessionBreathRef.current = [];
+    verdictRef.current = createPhaseVerdictState();
+    setPhaseVerdict('neutral');
     setSessionTrace(null);
     setHeartPaceNote(null);
     const fresh: StepRunState = {
@@ -626,30 +654,18 @@ export function NadiShodhana() {
   const liveHeartPreview =
     prefs.paceMode === 'heart' ? getHeartPhaseSec(prefs.countSec, prefs.countSec) : null;
 
-  const PHASE_GRACE_SEC = 0.65;
-  const rawBreathSync: 'neutral' | 'aligned' | 'counter' =
-    running && sensors.micActive
-      ? snap.phase === 'hold'
-        ? sensors.breathLiveState === 'quiet'
-          ? 'aligned'
-          : sensors.breathLiveState === 'inhaling' || sensors.breathLiveState === 'exhaling'
-            ? 'counter'
-            : 'neutral'
-        : (sensors.breathLiveState === 'inhaling' || sensors.breathLiveState === 'exhaling') &&
-            (snap.phase === 'inhale' || snap.phase === 'exhale')
-          ? (sensors.breathLiveState === 'inhaling' && snap.phase === 'inhale') ||
-            (sensors.breathLiveState === 'exhaling' && snap.phase === 'exhale')
-            ? 'aligned'
-            : 'counter'
-          : 'neutral'
-      : 'neutral';
+  const breathSync: SparkleSync = running && sensors.micActive ? phaseVerdict : 'neutral';
+  const isActivelyBreathing =
+    sensors.breathLiveState === 'inhaling' || sensors.breathLiveState === 'exhaling';
+  const sparklesSync: SparkleSync =
+    snap.phase === 'hold' ? breathSync : isActivelyBreathing ? breathSync : 'neutral';
 
-  const breathSync: 'neutral' | 'aligned' | 'counter' =
-    rawBreathSync === 'counter' &&
-    snap.phase !== 'hold' &&
-    stepRun.stepElapsedSec < PHASE_GRACE_SEC
-      ? 'neutral'
-      : rawBreathSync;
+  useEffect(() => {
+    if (!running || !sensors.micActive) {
+      verdictRef.current = createPhaseVerdictState();
+      setPhaseVerdict('neutral');
+    }
+  }, [running, sensors.micActive]);
 
   const warmthActive = running && sensors.micActive;
   const warmthPhaseKey = `${snap.round}-${snap.stepIndex}`;
@@ -679,7 +695,7 @@ export function NadiShodhana() {
         fullscreen
         active={running && sensors.micActive}
         plannedPhase={running ? snap.phase : 'rest'}
-        breathSync={breathSync}
+        breathSync={sparklesSync}
         intensity={sensors.breathDraft}
         warmth={breathWarmth}
         size={380}

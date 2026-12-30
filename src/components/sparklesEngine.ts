@@ -1,6 +1,103 @@
 export type SparklePhase = 'inhale' | 'exhale' | 'hold' | 'pulse' | 'rest';
 export type SparkleSync = 'neutral' | 'aligned' | 'counter';
 
+export interface PhaseVerdictState {
+  phaseKey: string;
+  alignedSec: number;
+  counterSec: number;
+  verdict: SparkleSync;
+}
+
+export interface PhaseVerdictInput {
+  active: boolean;
+  phaseKey: string;
+  plannedPhase: 'inhale' | 'exhale' | 'hold' | 'rest';
+  stepElapsedSec: number;
+  dt: number;
+  liveState: 'calibrating' | 'quiet' | 'inhaling' | 'exhaling' | 'pulse' | null;
+  graceSec?: number;
+}
+
+const VERDICT_MIN_EVIDENCE_SEC = 0.25;
+const VERDICT_COUNTER_MARGIN_SEC = 0.15;
+
+export function createPhaseVerdictState(): PhaseVerdictState {
+  return {
+    phaseKey: '',
+    alignedSec: 0,
+    counterSec: 0,
+    verdict: 'neutral',
+  };
+}
+
+/**
+ * Accumulates time spent aligned vs. reversed within a single breathing phase
+ * and emits whichever verdict holds the majority of evidence (with a small
+ * hysteresis margin so brief mid-phase acoustic glitches cannot kill stars).
+ */
+export function stepPhaseVerdict(
+  state: PhaseVerdictState,
+  input: PhaseVerdictInput,
+): PhaseVerdictState {
+  if (
+    !input.active ||
+    input.plannedPhase === 'rest' ||
+    input.liveState === null ||
+    input.liveState === 'calibrating'
+  ) {
+    return createPhaseVerdictState();
+  }
+
+  const samePhase = input.phaseKey === state.phaseKey;
+  let alignedSec = samePhase ? state.alignedSec : 0;
+  let counterSec = samePhase ? state.counterSec : 0;
+  const prevVerdict: SparkleSync = samePhase ? state.verdict : 'neutral';
+
+  const safeDt = Math.max(0, Math.min(0.25, input.dt));
+
+  if (input.plannedPhase === 'hold') {
+    const grace = input.graceSec ?? 0.35;
+    if (input.liveState === 'quiet') {
+      alignedSec += safeDt;
+    } else if (
+      (input.liveState === 'inhaling' || input.liveState === 'exhaling') &&
+      input.stepElapsedSec >= grace
+    ) {
+      counterSec += safeDt;
+    }
+  } else {
+    const grace = input.graceSec ?? 0.65;
+    const isAligned =
+      (input.liveState === 'inhaling' && input.plannedPhase === 'inhale') ||
+      (input.liveState === 'exhaling' && input.plannedPhase === 'exhale');
+    const isBreathing = input.liveState === 'inhaling' || input.liveState === 'exhaling';
+
+    if (isAligned) {
+      alignedSec += safeDt;
+    } else if (isBreathing && input.stepElapsedSec >= grace) {
+      counterSec += safeDt;
+    }
+  }
+
+  let verdict: SparkleSync;
+  if (alignedSec + counterSec < VERDICT_MIN_EVIDENCE_SEC) {
+    verdict = 'neutral';
+  } else if (counterSec > alignedSec + VERDICT_COUNTER_MARGIN_SEC) {
+    verdict = 'counter';
+  } else if (alignedSec >= counterSec) {
+    verdict = 'aligned';
+  } else {
+    verdict = prevVerdict;
+  }
+
+  return {
+    phaseKey: input.phaseKey,
+    alignedSec,
+    counterSec,
+    verdict,
+  };
+}
+
 export interface SparkleParticle {
   x: number;
   y: number;
