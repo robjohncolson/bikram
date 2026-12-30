@@ -142,7 +142,7 @@ describe('Practice serene threshold & StudioStage', () => {
     );
 
     expect(html).toContain('data-sync="aligned"');
-    expect(html).toContain('breath-sparkles');
+    expect(html).toContain('breath-sparkles--fullscreen');
     expect(html).toContain('4.0s · 6♥');
     expect(html).not.toContain('cm-sync-wash');
     expect(html).not.toContain('cm-hr-pulse');

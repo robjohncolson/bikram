@@ -4,6 +4,43 @@
   background: var(--trataka-bg);
   color: var(--cm-text);
   overflow: hidden;
+  transition: color 0.8s ease;
+}
+
+.ns-solar-twilight,
+.ns-solar-invert {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  will-change: opacity;
+}
+
+.ns-solar-twilight {
+  background: radial-gradient(
+    80% 75% at 50% 48%,
+    color-mix(in srgb, var(--solar-mid) 95%, transparent) 0%,
+    var(--trataka-bg) 100%
+  );
+}
+
+.ns-solar-invert {
+  background: radial-gradient(
+    85% 80% at 50% 48%,
+    var(--solar-pearl) 0%,
+    var(--solar-pearl-edge) 100%
+  );
+}
+
+.ns-page[data-solar-bright='true'] {
+  --cm-text: var(--solar-ink);
+  --cm-soft: var(--solar-ink-soft);
+  --cm-faint: var(--solar-ink-soft);
+  --cm-line: var(--solar-ink-line);
+  --cm-track: color-mix(in srgb, var(--solar-ink) 16%, transparent);
+  --cm-hover: color-mix(in srgb, var(--solar-ink) 8%, transparent);
+  --cm-bg-top: var(--solar-pearl);
+  --cm-bg: var(--solar-pearl-edge);
 }
 
 .ns-shell {

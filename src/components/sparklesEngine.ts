@@ -116,6 +116,89 @@ export function stepPhaseVerdict(
   };
 }
 
+export interface KumbhakaRadianceState {
+  phaseKey: string;
+  inHold: boolean;
+  hadBreathNoise: boolean;
+  holdElapsedSec: number;
+  stillHoldsCompleted: number;
+  radiance: number;
+}
+
+export interface KumbhakaRadianceInput {
+  active: boolean;
+  phaseKey: string;
+  plannedPhase: SparklePhase;
+  stepElapsedSec: number;
+  liveState: 'calibrating' | 'quiet' | 'inhaling' | 'exhaling' | 'pulse' | null;
+  graceSec?: number;
+}
+
+export function createKumbhakaRadianceState(): KumbhakaRadianceState {
+  return {
+    phaseKey: '',
+    inHold: false,
+    hadBreathNoise: false,
+    holdElapsedSec: 0,
+    stillHoldsCompleted: 0,
+    radiance: 0,
+  };
+}
+
+/**
+ * Tracks consecutive silent Kumbhaka holds (no breath noise past grace).
+ * Builds `radiance` progressively in [0, 1] across 6 silent holds, adding a
+ * gentle +0.06 live shimmer while currently holding silently.
+ */
+export function stepKumbhakaRadiance(
+  state: KumbhakaRadianceState,
+  input: KumbhakaRadianceInput,
+): KumbhakaRadianceState {
+  if (!input.active) {
+    return createKumbhakaRadianceState();
+  }
+
+  let { stillHoldsCompleted, inHold, hadBreathNoise, holdElapsedSec } = state;
+  const isNewPhase = input.phaseKey !== state.phaseKey;
+  const grace = input.graceSec ?? 0.35;
+
+  if (isNewPhase && inHold) {
+    if (!hadBreathNoise && holdElapsedSec >= 0.8) {
+      stillHoldsCompleted = Math.min(8, stillHoldsCompleted + 1);
+    } else if (hadBreathNoise) {
+      stillHoldsCompleted = Math.max(0, stillHoldsCompleted - 1);
+    }
+  }
+
+  if (input.plannedPhase === 'hold') {
+    const prevElapsed = !isNewPhase && inHold ? holdElapsedSec : 0;
+    const prevNoise = !isNewPhase && inHold ? hadBreathNoise : false;
+    holdElapsedSec = Math.max(prevElapsed, input.stepElapsedSec);
+    hadBreathNoise =
+      prevNoise ||
+      (input.stepElapsedSec >= grace &&
+        (input.liveState === 'inhaling' || input.liveState === 'exhaling'));
+    inHold = true;
+  } else {
+    inHold = false;
+    hadBreathNoise = false;
+    holdElapsedSec = 0;
+  }
+
+  const baseRadiance = Math.min(1, stillHoldsCompleted / 6);
+  const liveBonus = inHold && !hadBreathNoise && holdElapsedSec >= grace ? 0.06 : 0;
+  const radiance = Math.min(1, baseRadiance + liveBonus);
+
+  return {
+    phaseKey: input.phaseKey,
+    inHold,
+    hadBreathNoise,
+    holdElapsedSec,
+    stillHoldsCompleted,
+    radiance,
+  };
+}
+
 export interface SparkleParticle {
   x: number;
   y: number;

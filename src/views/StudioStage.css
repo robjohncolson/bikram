@@ -20,6 +20,8 @@
 }
 
 .cm-top {
+  position: relative;
+  z-index: 3;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: start;
@@ -99,6 +101,8 @@
 }
 
 .cm-mid {
+  position: relative;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -551,7 +555,7 @@
 .cm-mid,
 .cm-bottom {
   position: relative;
-  z-index: 1;
+  z-index: 3;
 }
 
 .cm-hr-pulse {

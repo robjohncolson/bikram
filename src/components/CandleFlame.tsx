@@ -11,6 +11,7 @@ export interface CandleFlameProps {
   liveBpm: number | null;
   breathDraft: number;
   warmth?: number;
+  solarize?: number;
   bareFlame?: boolean;
   paused?: boolean;
   size?: number;
@@ -18,6 +19,23 @@ export interface CandleFlameProps {
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * clamp01(t);
+}
+
+function mixRgba(
+  c0: readonly [number, number, number],
+  c1: readonly [number, number, number],
+  t: number,
+  alpha: number,
+): string {
+  const k = clamp01(t);
+  const r = Math.round(lerp(c0[0], c1[0], k));
+  const g = Math.round(lerp(c0[1], c1[1], k));
+  const b = Math.round(lerp(c0[2], c1[2], k));
+  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
 }
 
 function easeInOut(t: number): number {
@@ -86,6 +104,7 @@ export function CandleFlame({
   liveBpm,
   breathDraft,
   warmth = 0,
+  solarize = 0,
   bareFlame = false,
   paused = false,
   size = 320,
@@ -99,6 +118,7 @@ export function CandleFlame({
     liveBpm,
     breathDraft,
     warmth,
+    solarize,
     bareFlame,
     paused,
     size,
@@ -111,6 +131,7 @@ export function CandleFlame({
     liveBpm,
     breathDraft,
     warmth,
+    solarize,
     bareFlame,
     paused,
     size,
@@ -134,6 +155,7 @@ export function CandleFlame({
     let syncBlend = 0; // -1 counter (cool blue) .. 0 neutral .. +1 aligned (warm ember)
     let breathSwell = 0.5;
     let warmthBlend = 0;
+    let solarBlend = 0;
 
     const render = (now: number) => {
       const dt = Math.max(0.004, Math.min(0.08, (now - lastTime) / 1000));
@@ -160,11 +182,15 @@ export function CandleFlame({
       const baseY = p.size * 0.68;
       const flameCenterY = p.size * 0.5;
 
-      // Smoothly blend breath-sync hue state
+      // Smoothly blend breath-sync hue state & progressive Sabattier solarization
       const targetSync = p.breathSync === 'aligned' ? 1 : p.breathSync === 'counter' ? -1 : 0;
       syncBlend += (targetSync - syncBlend) * Math.min(1, dt * 4.5);
       const targetWarmth = p.paused ? 0 : clamp01(p.warmth ?? 0);
       warmthBlend += (targetWarmth - warmthBlend) * Math.min(1, dt * 1.6);
+      const targetSolar = clamp01(p.solarize ?? 0);
+      if (prefersReduced) solarBlend = targetSolar;
+      else solarBlend += (targetSolar - solarBlend) * Math.min(1, dt * 0.9);
+      const s = solarBlend;
 
       // Smoothly swell aura with planned inhale/exhale/hold
       const easedProg = easeInOut(p.phaseProgress);
@@ -220,13 +246,18 @@ export function CandleFlame({
         0.22 + breathSwell * 0.14 + k * 0.14 + beatFlash * 0.08 + warmthBlend * 0.09,
       );
 
-      // Outer soft amber-ember aura
+      // Outer soft amber-ember aura -> opalescent cyan-violet pearl aura
       const halo = ctx.createRadialGradient(glowX, glowY, p.size * 0.015, glowX, glowY, haloRadius);
-      halo.addColorStop(0, `rgba(255, 198, 108, ${alphaBase.toFixed(3)})`);
-      halo.addColorStop(0.28, `rgba(238, 138, 56, ${(alphaBase * 0.58).toFixed(3)})`);
+      halo.addColorStop(0, mixRgba([255, 198, 108], [164, 214, 255], s, alphaBase));
+      halo.addColorStop(0.28, mixRgba([238, 138, 56], [148, 118, 232], s, alphaBase * 0.58));
       halo.addColorStop(
         0.62,
-        `rgba(182, 72, 24, ${(alphaBase * (p.bareFlame ? 0.2 : 0.28)).toFixed(3)})`,
+        mixRgba(
+          [182, 72, 24],
+          [204, 152, 240],
+          s,
+          alphaBase * (p.bareFlame ? 0.2 : 0.28),
+        ),
       );
       halo.addColorStop(1, p.bareFlame ? 'rgba(0, 0, 0, 0)' : 'rgba(120, 48, 18, 0)');
       ctx.fillStyle = halo;
@@ -236,7 +267,7 @@ export function CandleFlame({
 
       // Inner tight hot bloom hugging the luminous upper-middle belly
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalCompositeOperation = s > 0.5 ? 'source-over' : 'lighter';
       const innerBloomR = Math.max(
         2,
         flameH * (0.58 + breathSwell * 0.1 + forces.flicker * 0.12 + beatFlash * 0.06),
@@ -253,8 +284,8 @@ export function CandleFlame({
         glowY,
         innerBloomR,
       );
-      innerBloom.addColorStop(0, `rgba(255, 220, 140, ${innerBloomAlpha.toFixed(3)})`);
-      innerBloom.addColorStop(0.45, `rgba(245, 138, 48, ${(innerBloomAlpha * 0.45).toFixed(3)})`);
+      innerBloom.addColorStop(0, mixRgba([255, 220, 140], [186, 236, 255], s, innerBloomAlpha));
+      innerBloom.addColorStop(0.45, mixRgba([245, 138, 48], [134, 88, 224], s, innerBloomAlpha * 0.45));
       innerBloom.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = innerBloom;
       ctx.beginPath();
@@ -356,7 +387,10 @@ export function CandleFlame({
           const drawBareNostrilArc = (side: 'left' | 'right') => {
             if (p.activeNostril !== side && p.activeNostril !== 'both') return;
             const isLeft = side === 'left';
-            const color = isLeft ? '130, 186, 236' : '240, 146, 86';
+            const arcRgb: readonly [number, number, number] = isLeft
+              ? [Math.round(lerp(130, 56, s)), Math.round(lerp(186, 92, s)), Math.round(lerp(236, 178, s))]
+              : [Math.round(lerp(240, 152, s)), Math.round(lerp(146, 58, s)), Math.round(lerp(86, 108, s))];
+            const color = `${arcRgb[0]}, ${arcRgb[1]}, ${arcRgb[2]}`;
             const startA = isLeft ? Math.PI * 0.68 : Math.PI * 0.32;
             const span = Math.PI * 0.64;
             const amt =
@@ -405,7 +439,7 @@ export function CandleFlame({
       const wickTipX = cx + forces.draftX * 1.6;
       const wickTipY = baseY - 8;
 
-      // Layer A — Soft crimson-vermilion outer thermal corona
+      // Layer A — Soft crimson-vermilion corona -> electric magenta-indigo Mackie rim
       const coronaH = flameH * 1.07;
       const coronaGrad = ctx.createRadialGradient(
         cx + leanX * 0.32,
@@ -415,14 +449,14 @@ export function CandleFlame({
         flameBaseY - coronaH * 0.46,
         Math.max(2, coronaH * 0.66),
       );
-      coronaGrad.addColorStop(0, 'rgba(255, 118, 32, 0.52)');
-      coronaGrad.addColorStop(0.55, 'rgba(212, 54, 12, 0.22)');
-      coronaGrad.addColorStop(1, 'rgba(150, 24, 6, 0)');
+      coronaGrad.addColorStop(0, mixRgba([255, 118, 32], [218, 76, 214], s, 0.52 + s * 0.16));
+      coronaGrad.addColorStop(0.55, mixRgba([212, 54, 12], [72, 42, 168], s, 0.22 + s * 0.24));
+      coronaGrad.addColorStop(1, mixRgba([150, 24, 6], [42, 18, 92], s, 0));
       ctx.fillStyle = coronaGrad;
       traceFlamePath(ctx, cx, flameBaseY + 1, flameW, flameH, leanX, tipX, ripple, 1.18, 1.07);
       ctx.fill();
 
-      // Layer B — Luminous golden-amber incandescent mantle (brightest in upper-middle third)
+      // Layer B — Golden-amber mantle -> inverted sapphire-cyan / liquid silver-violet
       const mantleGrad = ctx.createRadialGradient(
         cx + leanX * 0.38,
         baseY - 10 - flameH * 0.5,
@@ -431,15 +465,15 @@ export function CandleFlame({
         baseY - 10 - flameH * 0.44,
         Math.max(2, flameH * 0.68),
       );
-      mantleGrad.addColorStop(0, 'rgba(255, 250, 224, 0.98)');
-      mantleGrad.addColorStop(0.32, 'rgba(255, 204, 88, 0.95)');
-      mantleGrad.addColorStop(0.68, 'rgba(242, 124, 34, 0.84)');
-      mantleGrad.addColorStop(1, 'rgba(208, 66, 14, 0.12)');
+      mantleGrad.addColorStop(0, mixRgba([255, 250, 224], [198, 228, 255], s, 0.98));
+      mantleGrad.addColorStop(0.32, mixRgba([255, 204, 88], [76, 158, 248], s, 0.95));
+      mantleGrad.addColorStop(0.68, mixRgba([242, 124, 34], [62, 68, 198], s, 0.84 + s * 0.08));
+      mantleGrad.addColorStop(1, mixRgba([208, 66, 14], [168, 68, 196], s, 0.12 + s * 0.16));
       ctx.fillStyle = mantleGrad;
       traceFlamePath(ctx, cx, flameBaseY, flameW, flameH, leanX, tipX, ripple, 1, 1);
       ctx.fill();
 
-      // Layer C — Translucent sapphire-cyan oxygen cup cradling the lower cheeks
+      // Layer C — Sapphire-cyan oxygen cup -> inverted molten coral-gold rim
       ctx.save();
       traceFlamePath(ctx, cx, flameBaseY, flameW, flameH, leanX, tipX, ripple, 1.01, 1.0);
       ctx.clip();
@@ -451,9 +485,9 @@ export function CandleFlame({
         baseY - 4 - flameH * 0.11,
         Math.max(2, flameW * 1.18),
       );
-      cupGrad.addColorStop(0, 'rgba(68, 148, 255, 0.78)');
-      cupGrad.addColorStop(0.55, 'rgba(116, 198, 255, 0.34)');
-      cupGrad.addColorStop(1, 'rgba(70, 120, 220, 0)');
+      cupGrad.addColorStop(0, mixRgba([68, 148, 255], [255, 166, 78], s, 0.78));
+      cupGrad.addColorStop(0.55, mixRgba([116, 198, 255], [244, 114, 128], s, 0.34 + s * 0.18));
+      cupGrad.addColorStop(1, mixRgba([70, 120, 220], [220, 96, 62], s, 0));
       ctx.fillStyle = cupGrad;
       ctx.beginPath();
       ctx.moveTo(cx - flameW * 1.25, baseY - 2);
@@ -463,7 +497,7 @@ export function CandleFlame({
       ctx.fill();
       ctx.restore();
 
-      // Layer D — Dark inner combustion hollow (unburnt wax vapor zone)
+      // Layer D — Dark inner combustion hollow -> inverted pearlescent ivory hollow
       const hollowH = flameH * 0.26;
       const hollowW = flameW * 0.38;
       const hollowGrad = ctx.createRadialGradient(
@@ -474,9 +508,9 @@ export function CandleFlame({
         baseY - 6 - hollowH * 0.42,
         Math.max(2, hollowH * 0.74),
       );
-      hollowGrad.addColorStop(0, 'rgba(16, 8, 9, 0.76)');
-      hollowGrad.addColorStop(0.62, 'rgba(24, 12, 8, 0.42)');
-      hollowGrad.addColorStop(1, 'rgba(24, 12, 8, 0)');
+      hollowGrad.addColorStop(0, mixRgba([16, 8, 9], [242, 238, 252], s, 0.76 + s * 0.14));
+      hollowGrad.addColorStop(0.62, mixRgba([24, 12, 8], [220, 214, 240], s, 0.42));
+      hollowGrad.addColorStop(1, mixRgba([24, 12, 8], [220, 214, 240], s, 0));
       ctx.fillStyle = hollowGrad;
       traceFlamePath(
         ctx,
@@ -492,11 +526,11 @@ export function CandleFlame({
       );
       ctx.fill();
 
-      // Layer E — Charred curved wick + faint warm rim highlight + pulsing ember tip
+      // Layer E — Charred curved wick -> pale silver-lavender wick + electric cyan-indigo tip
       const wickBaseY = p.bareFlame ? baseY + 6 : baseY + p.size * 0.03 + 3;
       const wickCtrlX = p.bareFlame ? cx - 1.5 : cx - 2;
       ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(36, 22, 16, 0.92)';
+      ctx.strokeStyle = mixRgba([36, 22, 16], [198, 192, 224], s, 0.92);
       ctx.lineWidth = p.bareFlame ? 2.2 : 2.6;
       ctx.beginPath();
       ctx.moveTo(cx, wickBaseY);
@@ -504,26 +538,26 @@ export function CandleFlame({
       ctx.stroke();
 
       // Subtle warm rim highlight along the top edge of the wick
-      ctx.strokeStyle = `rgba(255, 162, 78, ${(0.22 + forces.flicker * 0.18).toFixed(3)})`;
+      ctx.strokeStyle = mixRgba([255, 162, 78], [108, 224, 255], s, 0.22 + forces.flicker * 0.18);
       ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.moveTo(cx + 0.5, wickBaseY - 1);
       ctx.quadraticCurveTo(wickCtrlX + 0.7, baseY - 1.8, wickTipX + 0.3, wickTipY - 0.5);
       ctx.stroke();
 
-      // Glowing orange-red ember + pinpoint white-gold hot speck
-      const emberAlpha = 0.78 + forces.flicker * 0.22;
-      ctx.fillStyle = `rgba(255, 118, 38, ${Math.min(0.98, emberAlpha).toFixed(3)})`;
+      // Glowing ember -> electric cyan-indigo tip
+      const emberAlpha = Math.min(0.98, 0.78 + forces.flicker * 0.22);
+      ctx.fillStyle = mixRgba([255, 118, 38], [62, 198, 255], s, emberAlpha);
       ctx.beginPath();
       ctx.arc(wickTipX, wickTipY, 2.3, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = `rgba(255, 234, 174, ${(0.64 + forces.flicker * 0.28).toFixed(3)})`;
+      ctx.fillStyle = mixRgba([255, 234, 174], [24, 16, 68], s, 0.64 + forces.flicker * 0.28);
       ctx.beginPath();
       ctx.arc(wickTipX + 0.2, wickTipY - 0.3, 1.0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Layer F — Incandescent white-hot Trataka focal core ('lighter' blend)
+      // Layer F — Trataka focal core: incandescent ivory-white -> velvet obsidian-indigo negative core
       const coreBaseY = baseY - 8 - flameH * 0.2;
       const coreTopY = baseY - 8 - flameH * 0.8;
       const coreH = Math.max(4, coreBaseY - coreTopY);
@@ -532,36 +566,71 @@ export function CandleFlame({
       const coreTipX = cx + coreLeanX + forces.tipCurl * p.size * 0.036 + ripple * p.size * 0.004;
       const coreAlpha = 0.78 + forces.shimmer * 0.18;
 
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const coreGrad = ctx.createRadialGradient(
-        cx + coreLeanX * 0.55,
-        coreBaseY - coreH * 0.48,
-        1,
-        cx + coreLeanX * 0.6,
-        coreBaseY - coreH * 0.48,
-        Math.max(2, coreH * 0.68),
-      );
-      coreGrad.addColorStop(0, `rgba(255, 255, 248, ${coreAlpha.toFixed(3)})`);
-      coreGrad.addColorStop(0.5, `rgba(255, 236, 168, ${(coreAlpha * 0.65).toFixed(3)})`);
-      coreGrad.addColorStop(1, 'rgba(255, 224, 128, 0)');
-      ctx.fillStyle = coreGrad;
-      traceFlamePath(
-        ctx,
-        cx + leanX * 0.18,
-        coreBaseY,
-        coreW,
-        coreH,
-        coreLeanX * 0.7,
-        coreTipX,
-        ripple * 0.6,
-        1,
-        1,
-      );
-      ctx.fill();
-      ctx.restore();
+      const whiteCoreAlpha = coreAlpha * clamp01(1 - s / 0.65);
+      if (whiteCoreAlpha > 0.01) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const coreGrad = ctx.createRadialGradient(
+          cx + coreLeanX * 0.55,
+          coreBaseY - coreH * 0.48,
+          1,
+          cx + coreLeanX * 0.6,
+          coreBaseY - coreH * 0.48,
+          Math.max(2, coreH * 0.68),
+        );
+        coreGrad.addColorStop(0, `rgba(255, 255, 248, ${whiteCoreAlpha.toFixed(3)})`);
+        coreGrad.addColorStop(0.5, `rgba(255, 236, 168, ${(whiteCoreAlpha * 0.65).toFixed(3)})`);
+        coreGrad.addColorStop(1, 'rgba(255, 224, 128, 0)');
+        ctx.fillStyle = coreGrad;
+        traceFlamePath(
+          ctx,
+          cx + leanX * 0.18,
+          coreBaseY,
+          coreW,
+          coreH,
+          coreLeanX * 0.7,
+          coreTipX,
+          ripple * 0.6,
+          1,
+          1,
+        );
+        ctx.fill();
+        ctx.restore();
+      }
 
-      // Layer G — Subtle rising tip heat-wisp during active flicker / breath draft
+      const negCoreAlpha = coreAlpha * clamp01((s - 0.35) / 0.65);
+      if (negCoreAlpha > 0.01) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-over';
+        const negGrad = ctx.createRadialGradient(
+          cx + coreLeanX * 0.55,
+          coreBaseY - coreH * 0.48,
+          1,
+          cx + coreLeanX * 0.6,
+          coreBaseY - coreH * 0.48,
+          Math.max(2, coreH * 0.68),
+        );
+        negGrad.addColorStop(0, `rgba(14, 10, 42, ${negCoreAlpha.toFixed(3)})`);
+        negGrad.addColorStop(0.52, `rgba(34, 24, 88, ${(negCoreAlpha * 0.72).toFixed(3)})`);
+        negGrad.addColorStop(1, 'rgba(58, 42, 138, 0)');
+        ctx.fillStyle = negGrad;
+        traceFlamePath(
+          ctx,
+          cx + leanX * 0.18,
+          coreBaseY,
+          coreW,
+          coreH,
+          coreLeanX * 0.7,
+          coreTipX,
+          ripple * 0.6,
+          1,
+          1,
+        );
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Layer G — Rising tip heat-wisp -> ultraviolet-cyan shimmer wisp
       const wispEnergy = isStatic
         ? 0
         : clamp01((forces.flicker - 0.35) * 1.1 + p.breathDraft * 0.55 + Math.abs(forces.tipCurl) * 0.45);
@@ -570,12 +639,12 @@ export function CandleFlame({
         const wispCurl = forces.tipCurl * 10 + Math.sin(timeSec * 8.2) * 3 * wispEnergy;
         const wispTopY = tipY - wispH;
         const wispGrad = ctx.createLinearGradient(tipX, tipY + 2, tipX + wispCurl, wispTopY);
-        wispGrad.addColorStop(0, `rgba(255, 194, 92, ${(0.34 * wispEnergy).toFixed(3)})`);
-        wispGrad.addColorStop(0.55, `rgba(240, 118, 36, ${(0.18 * wispEnergy).toFixed(3)})`);
-        wispGrad.addColorStop(1, 'rgba(220, 80, 20, 0)');
+        wispGrad.addColorStop(0, mixRgba([255, 194, 92], [118, 224, 255], s, 0.34 * wispEnergy));
+        wispGrad.addColorStop(0.55, mixRgba([240, 118, 36], [164, 92, 242], s, 0.18 * wispEnergy));
+        wispGrad.addColorStop(1, mixRgba([220, 80, 20], [112, 62, 210], s, 0));
 
         ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalCompositeOperation = s > 0.5 ? 'source-over' : 'lighter';
         ctx.strokeStyle = wispGrad;
         ctx.lineWidth = Math.max(1.2, flameW * 0.18 * wispEnergy);
         ctx.lineCap = 'round';

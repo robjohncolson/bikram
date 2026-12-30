@@ -4,7 +4,13 @@ import { useLocation } from 'react-router-dom';
 import type { PoseMotion as Motion } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
 import { BreathSparkles } from '../components/BreathSparkles';
-import { createBreathWarmthState, stepBreathWarmth } from '../components/sparklesEngine';
+import {
+  createBreathWarmthState,
+  createPhaseVerdictState,
+  stepBreathWarmth,
+  stepPhaseVerdict,
+} from '../components/sparklesEngine';
+import type { SparkleSync } from '../components/sparklesEngine';
 import { PoseMotion } from '../components/PoseMotion';
 import { holdUntilLoaded } from '../components/rigFallback';
 import type { ClassSnapshot } from '../pacer';
@@ -186,28 +192,88 @@ export function StudioStage({
       : { phase: seg.phase, seconds: seg.barSec };
 
   const isRestSegment = seg.kind === 'rest' || seg.kind === 'situp';
-  const breathSync: 'neutral' | 'aligned' | 'counter' =
-    !isClosing &&
-    !isRestSegment &&
-    !paused &&
-    (breathLiveState === 'inhaling' || breathLiveState === 'exhaling') &&
-    (seg.phase === 'inhale' || seg.phase === 'exhale')
-      ? 'aligned'
-      : 'neutral';
+  const isActivelyBreathing =
+    breathLiveState === 'inhaling' || breathLiveState === 'exhaling';
+  const sparklesActive = !paused && !isClosing && breathLiveState !== null;
+  const verdictPhaseKey = `${snapshot.poseIdx}-${seg.index}-${seg.breathIndex}-${seg.phase}`;
+  const verdictRef = useRef(createPhaseVerdictState());
+  const lastClockRef = useRef<number | null>(null);
+  const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
 
-  const sparklesActive = !paused && !isClosing && !isRestSegment && breathLiveState !== null;
+  useEffect(() => {
+    if (
+      !sparklesActive ||
+      isRestSegment ||
+      (seg.phase !== 'inhale' && seg.phase !== 'exhale')
+    ) {
+      verdictRef.current = createPhaseVerdictState();
+      lastClockRef.current = null;
+      setPhaseVerdict('neutral');
+      return;
+    }
+    const prevClock = lastClockRef.current;
+    const dt =
+      prevClock === null
+        ? 0.05
+        : Math.max(0, Math.min(0.25, snapshot.seconds - prevClock));
+    lastClockRef.current = snapshot.seconds;
+    const next = stepPhaseVerdict(verdictRef.current, {
+      active: true,
+      phaseKey: verdictPhaseKey,
+      plannedPhase: seg.phase,
+      stepElapsedSec: seg.phaseProgress * seg.barSec,
+      stepDurationSec: seg.barSec,
+      dt,
+      liveState: breathLiveState,
+    });
+    verdictRef.current = next;
+    setPhaseVerdict((prev) => (prev === next.verdict ? prev : next.verdict));
+  }, [
+    sparklesActive,
+    isRestSegment,
+    seg.phase,
+    seg.barSec,
+    seg.phaseProgress,
+    verdictPhaseKey,
+    snapshot.seconds,
+    breathLiveState,
+  ]);
+
+  const breathSync: SparkleSync =
+    isClosing || isRestSegment || paused || breathLiveState === null
+      ? 'neutral'
+      : isPulse
+        ? breathLiveState === 'pulse' || isActivelyBreathing
+          ? 'aligned'
+          : 'neutral'
+        : phaseVerdict !== 'neutral'
+          ? phaseVerdict
+          : isActivelyBreathing
+            ? 'aligned'
+            : 'neutral';
+
+  const sparklesSync: SparkleSync =
+    breathSync === 'counter'
+      ? 'counter'
+      : isPulse
+        ? breathSync
+        : isActivelyBreathing && breathSync === 'aligned'
+          ? 'aligned'
+          : 'neutral';
+
   const warmthPhaseKey = `${snapshot.poseIdx}-${seg.index}-${seg.breathIndex}-${seg.phase}`;
   const warmthRef = useRef(createBreathWarmthState());
   const [breathWarmth, setBreathWarmth] = useState(0);
   useEffect(() => {
     const next = stepBreathWarmth(warmthRef.current, {
-      active: sparklesActive,
+      active: sparklesActive && !isRestSegment,
       phaseKey: warmthPhaseKey,
       breathSync,
     });
     warmthRef.current = next;
     setBreathWarmth((prev) => (Math.abs(next.warmth - prev) > 0.001 ? next.warmth : prev));
-  }, [sparklesActive, warmthPhaseKey, breathSync]);
+  }, [sparklesActive, isRestSegment, warmthPhaseKey, breathSync]);
+  const starIridescence = Math.max(0, Math.min(0.65, (breathWarmth - 0.35) * 0.9));
 
   const hrPeriodSec =
     liveBpm !== null && liveBpm >= 35 && liveBpm <= 220 ? 60 / liveBpm : null;
@@ -227,6 +293,16 @@ export function StudioStage({
       }
       tabIndex={-1}
     >
+      <BreathSparkles
+        fullscreen
+        active={sparklesActive}
+        plannedPhase={isRestSegment ? 'rest' : seg.phase}
+        breathSync={sparklesSync}
+        intensity={breathDraft}
+        warmth={breathWarmth}
+        iridescence={starIridescence}
+        size={Math.round(stage * 1.2)}
+      />
       <header className="cm-top">
         <div className="cm-top-spacer" aria-hidden="true" />
         <div className="cm-top-title">
@@ -309,14 +385,6 @@ export function StudioStage({
             data-phase={paused ? 'idle' : seg.phase}
             style={ringStyle}
             aria-hidden="true"
-          />
-          <BreathSparkles
-            active={sparklesActive}
-            plannedPhase={seg.phase}
-            breathSync={breathSync}
-            intensity={breathDraft}
-            warmth={breathWarmth}
-            size={Math.round(stage * 1.2)}
           />
           {shown.motion && figSize > 0 && (
             <div className="cm-figure">

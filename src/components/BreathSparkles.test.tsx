@@ -10,8 +10,10 @@ import {
   SPARKLE_MIN_LIFE,
   SPARKLE_PALETTE_SIZE,
   createBreathWarmthState,
+  createKumbhakaRadianceState,
   createPhaseVerdictState,
   stepBreathWarmth,
+  stepKumbhakaRadiance,
   stepPhaseVerdict,
   stepSparkles,
 } from './sparklesEngine';
@@ -606,10 +608,83 @@ describe('sparklesEngine', () => {
       }),
     ).toEqual(createPhaseVerdictState());
   });
+  it('builds progressive Kumbhaka radiance across silent holds and softens on breath noise', () => {
+    let k = createKumbhakaRadianceState();
+    expect(k.radiance).toBe(0);
+
+    // Brief breath tail within grace (0.2s < 0.35s) does not spoil the hold
+    k = stepKumbhakaRadiance(k, {
+      active: true,
+      phaseKey: '1-1',
+      plannedPhase: 'hold',
+      stepElapsedSec: 0.2,
+      liveState: 'inhaling',
+    });
+    expect(k.hadBreathNoise).toBe(false);
+
+    // Holding silently past grace adds subtle +0.06 live shimmer
+    k = stepKumbhakaRadiance(k, {
+      active: true,
+      phaseKey: '1-1',
+      plannedPhase: 'hold',
+      stepElapsedSec: 1.5,
+      liveState: 'quiet',
+    });
+    expect(k.radiance).toBeCloseTo(0.06, 5);
+
+    // Finishing 6 silent holds builds radiance smoothly to 1.0
+    for (let h = 1; h <= 6; h++) {
+      k = stepKumbhakaRadiance(k, {
+        active: true,
+        phaseKey: `${h}-1`,
+        plannedPhase: 'hold',
+        stepElapsedSec: 2.0,
+        liveState: 'quiet',
+      });
+      k = stepKumbhakaRadiance(k, {
+        active: true,
+        phaseKey: `${h}-2`,
+        plannedPhase: 'exhale',
+        stepElapsedSec: 0.2,
+        liveState: 'exhaling',
+      });
+    }
+    expect(k.stillHoldsCompleted).toBe(6);
+    expect(k.radiance).toBe(1);
+
+    // Breath noise past grace during a hold steps down gently by 1 on exit
+    k = stepKumbhakaRadiance(k, {
+      active: true,
+      phaseKey: '7-1',
+      plannedPhase: 'hold',
+      stepElapsedSec: 1.0,
+      liveState: 'exhaling',
+    });
+    expect(k.hadBreathNoise).toBe(true);
+    k = stepKumbhakaRadiance(k, {
+      active: true,
+      phaseKey: '7-2',
+      plannedPhase: 'exhale',
+      stepElapsedSec: 0.1,
+      liveState: 'exhaling',
+    });
+    expect(k.stillHoldsCompleted).toBe(5);
+    expect(k.radiance).toBeCloseTo(5 / 6, 5);
+
+    // Inactive resets cleanly
+    k = stepKumbhakaRadiance(k, {
+      active: false,
+      phaseKey: '7-2',
+      plannedPhase: 'rest',
+      stepElapsedSec: 0,
+      liveState: null,
+    });
+    expect(k).toEqual(createKumbhakaRadianceState());
+  });
 });
 
 describe('BreathSparkles', () => {
-  it('renders a non-interactive canvas overlay and supports fullscreen mode', () => {
+  it('renders a non-interactive canvas overlay and supports fullscreen, iridescence, and solarize', () => {
     const html = renderToStaticMarkup(
       <BreathSparkles active plannedPhase="inhale" breathSync="aligned" size={320} />,
     );
@@ -618,7 +693,15 @@ describe('BreathSparkles', () => {
     expect(html).not.toContain('breath-sparkles--fullscreen');
 
     const fs = renderToStaticMarkup(
-      <BreathSparkles active fullscreen plannedPhase="inhale" breathSync="aligned" size={320} />,
+      <BreathSparkles
+        active
+        fullscreen
+        iridescence={0.8}
+        solarize={0.8}
+        plannedPhase="inhale"
+        breathSync="aligned"
+        size={320}
+      />,
     );
     expect(fs).toContain('breath-sparkles--fullscreen');
   });

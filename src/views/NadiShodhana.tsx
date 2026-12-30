@@ -6,8 +6,10 @@ import { CandleFlame } from '../components/CandleFlame';
 import { CardTrace } from '../components/CardTrace';
 import {
   createBreathWarmthState,
+  createKumbhakaRadianceState,
   createPhaseVerdictState,
   stepBreathWarmth,
+  stepKumbhakaRadiance,
   stepPhaseVerdict,
 } from '../components/sparklesEngine';
 import type { SparkleSync } from '../components/sparklesEngine';
@@ -217,6 +219,8 @@ export function NadiShodhana() {
   breathLiveStateRef.current = sensors.breathLiveState;
   const verdictRef = useRef(createPhaseVerdictState());
   const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
+  const kumbhakaRef = useRef(createKumbhakaRadianceState());
+  const [kumbhakaRadiance, setKumbhakaRadiance] = useState(0);
   const breathProfileRef = useRef(sensors.breathProfile);
   breathProfileRef.current = sensors.breathProfile;
 
@@ -659,6 +663,18 @@ export function NadiShodhana() {
         });
         verdictRef.current = nextVerdict;
         setPhaseVerdict((prev) => (prev === nextVerdict.verdict ? prev : nextVerdict.verdict));
+
+        const nextKumbhaka = stepKumbhakaRadiance(kumbhakaRef.current, {
+          active: micActiveRef.current,
+          phaseKey: stepKey,
+          plannedPhase: curStep.phase,
+          stepElapsedSec,
+          liveState: breathLiveStateRef.current,
+        });
+        kumbhakaRef.current = nextKumbhaka;
+        setKumbhakaRadiance((prev) =>
+          Math.abs(nextKumbhaka.radiance - prev) > 0.005 ? nextKumbhaka.radiance : prev,
+        );
       }
       if (curStep && stepKey !== lastStepKeyRef.current) {
         lastStepKeyRef.current = stepKey;
@@ -744,6 +760,8 @@ export function NadiShodhana() {
     nostrilStatsRef.current = { leftSnrSum: 0, leftCount: 0, rightSnrSum: 0, rightCount: 0 };
     verdictRef.current = createPhaseVerdictState();
     setPhaseVerdict('neutral');
+    kumbhakaRef.current = createKumbhakaRadianceState();
+    setKumbhakaRadiance(0);
     setSessionTrace(null);
     setCompletedSummary(null);
     setHeartPaceNote(null);
@@ -887,6 +905,8 @@ export function NadiShodhana() {
         setNadiCalibNote(null);
         setNadiCalibSaved(false);
         setCompletedSummary(null);
+        kumbhakaRef.current = createKumbhakaRadianceState();
+        setKumbhakaRadiance(0);
         const first = stepsRef.current[0];
         if (first) {
           const d = latchStepDuration(first);
@@ -1002,12 +1022,27 @@ export function NadiShodhana() {
         ? `${effectiveTargetRounds} rounds`
         : 'Open session';
 
+  const twilightOpacity = Math.sin(Math.min(1, kumbhakaRadiance) * Math.PI) * 0.9;
+  const invertOpacity = Math.max(0, Math.min(1, (kumbhakaRadiance - 0.25) / 0.75));
+  const isSolarBright = kumbhakaRadiance >= 0.62;
+
   return (
     <div
       className="ns-page"
       data-sync={breathSync}
       data-immersed={immersed ? 'true' : undefined}
+      data-solar-bright={isSolarBright ? 'true' : undefined}
     >
+      <div
+        className="ns-solar-twilight"
+        style={{ opacity: twilightOpacity.toFixed(3) }}
+        aria-hidden="true"
+      />
+      <div
+        className="ns-solar-invert"
+        style={{ opacity: invertOpacity.toFixed(3) }}
+        aria-hidden="true"
+      />
       <BreathSparkles
         fullscreen
         active={running && sensors.micActive}
@@ -1015,6 +1050,8 @@ export function NadiShodhana() {
         breathSync={sparklesSync}
         intensity={sensors.breathDraft}
         warmth={breathWarmth}
+        iridescence={kumbhakaRadiance}
+        solarize={kumbhakaRadiance}
         size={380}
       />
       <div className="ns-shell">
@@ -1322,6 +1359,7 @@ export function NadiShodhana() {
               liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
               breathDraft={sensors.breathDraft}
               warmth={breathWarmth}
+              solarize={kumbhakaRadiance}
               bareFlame
               paused={!running && elapsedSec > 0}
               size={340}
