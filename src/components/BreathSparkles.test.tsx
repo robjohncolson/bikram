@@ -608,19 +608,33 @@ describe('sparklesEngine', () => {
       }),
     ).toEqual(createPhaseVerdictState());
   });
-  it('builds progressive Kumbhaka radiance across silent holds and softens on breath noise', () => {
+  it('builds progressive Kumbhaka radiance across silent holds and tolerates hangover tails and brief blips', () => {
     let k = createKumbhakaRadianceState();
     expect(k.radiance).toBe(0);
 
-    // Brief breath tail within grace (0.2s < 0.35s) does not spoil the hold
+    // Inhale hangover tail within 0.65s grace does not spoil the hold
     k = stepKumbhakaRadiance(k, {
       active: true,
       phaseKey: '1-1',
       plannedPhase: 'hold',
-      stepElapsedSec: 0.2,
+      stepElapsedSec: 0.55,
+      dt: 0.2,
       liveState: 'inhaling',
     });
     expect(k.hadBreathNoise).toBe(false);
+    expect(k.holdNoiseSec).toBe(0);
+
+    // Brief 0.2s nostril-pinch blip past grace does not latch hadBreathNoise
+    k = stepKumbhakaRadiance(k, {
+      active: true,
+      phaseKey: '1-1',
+      plannedPhase: 'hold',
+      stepElapsedSec: 0.85,
+      dt: 0.2,
+      liveState: 'exhaling',
+    });
+    expect(k.hadBreathNoise).toBe(false);
+    expect(k.holdNoiseSec).toBeCloseTo(0.2, 5);
 
     // Holding silently past grace adds subtle +0.06 live shimmer
     k = stepKumbhakaRadiance(k, {
@@ -628,17 +642,31 @@ describe('sparklesEngine', () => {
       phaseKey: '1-1',
       plannedPhase: 'hold',
       stepElapsedSec: 1.5,
+      dt: 0.2,
       liveState: 'quiet',
     });
     expect(k.radiance).toBeCloseTo(0.06, 5);
 
-    // Finishing 6 silent holds builds radiance smoothly to 1.0
-    for (let h = 1; h <= 6; h++) {
+    // Exiting Hold #1 still counts as silent (holdNoiseSec < 0.45)
+    k = stepKumbhakaRadiance(k, {
+      active: true,
+      phaseKey: '1-2',
+      plannedPhase: 'exhale',
+      stepElapsedSec: 0.1,
+      dt: 0.1,
+      liveState: 'exhaling',
+    });
+    expect(k.stillHoldsCompleted).toBe(1);
+    expect(k.radiance).toBeCloseTo(0.2, 5);
+
+    // Finishing 4 more silent holds (5 total) builds radiance smoothly to 1.0
+    for (let h = 2; h <= 5; h++) {
       k = stepKumbhakaRadiance(k, {
         active: true,
         phaseKey: `${h}-1`,
         plannedPhase: 'hold',
         stepElapsedSec: 2.0,
+        dt: 0.2,
         liveState: 'quiet',
       });
       k = stepKumbhakaRadiance(k, {
@@ -646,35 +674,40 @@ describe('sparklesEngine', () => {
         phaseKey: `${h}-2`,
         plannedPhase: 'exhale',
         stepElapsedSec: 0.2,
+        dt: 0.1,
         liveState: 'exhaling',
       });
     }
-    expect(k.stillHoldsCompleted).toBe(6);
+    expect(k.stillHoldsCompleted).toBe(5);
     expect(k.radiance).toBe(1);
 
-    // Breath noise past grace during a hold steps down gently by 1 on exit
-    k = stepKumbhakaRadiance(k, {
-      active: true,
-      phaseKey: '7-1',
-      plannedPhase: 'hold',
-      stepElapsedSec: 1.0,
-      liveState: 'exhaling',
-    });
+    // Sustained breath noise (>= 0.8s > quiet) during a hold steps down gently by 1 on exit
+    for (let i = 0; i < 4; i++) {
+      k = stepKumbhakaRadiance(k, {
+        active: true,
+        phaseKey: '6-1',
+        plannedPhase: 'hold',
+        stepElapsedSec: 0.75 + i * 0.2,
+        dt: 0.2,
+        liveState: 'exhaling',
+      });
+    }
     expect(k.hadBreathNoise).toBe(true);
     k = stepKumbhakaRadiance(k, {
       active: true,
-      phaseKey: '7-2',
+      phaseKey: '6-2',
       plannedPhase: 'exhale',
       stepElapsedSec: 0.1,
+      dt: 0.1,
       liveState: 'exhaling',
     });
-    expect(k.stillHoldsCompleted).toBe(5);
-    expect(k.radiance).toBeCloseTo(5 / 6, 5);
+    expect(k.stillHoldsCompleted).toBe(4);
+    expect(k.radiance).toBeCloseTo(0.8, 5);
 
     // Inactive resets cleanly
     k = stepKumbhakaRadiance(k, {
       active: false,
-      phaseKey: '7-2',
+      phaseKey: '6-2',
       plannedPhase: 'rest',
       stepElapsedSec: 0,
       liveState: null,

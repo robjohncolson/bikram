@@ -669,6 +669,7 @@ export function NadiShodhana() {
           phaseKey: stepKey,
           plannedPhase: curStep.phase,
           stepElapsedSec,
+          dt,
           liveState: breathLiveStateRef.current,
         });
         kumbhakaRef.current = nextKumbhaka;
@@ -1023,8 +1024,8 @@ export function NadiShodhana() {
         : 'Open session';
 
   const twilightOpacity = Math.sin(Math.min(1, kumbhakaRadiance) * Math.PI) * 0.9;
-  const invertOpacity = Math.max(0, Math.min(1, (kumbhakaRadiance - 0.25) / 0.75));
-  const isSolarBright = kumbhakaRadiance >= 0.62;
+  const invertOpacity = Math.max(0, Math.min(1, (kumbhakaRadiance - 0.16) / 0.84));
+  const isSolarBright = kumbhakaRadiance >= 0.56;
 
   return (
     <div

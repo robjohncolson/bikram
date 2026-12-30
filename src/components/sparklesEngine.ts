@@ -121,6 +121,8 @@ export interface KumbhakaRadianceState {
   inHold: boolean;
   hadBreathNoise: boolean;
   holdElapsedSec: number;
+  holdQuietSec: number;
+  holdNoiseSec: number;
   stillHoldsCompleted: number;
   radiance: number;
 }
@@ -130,6 +132,7 @@ export interface KumbhakaRadianceInput {
   phaseKey: string;
   plannedPhase: SparklePhase;
   stepElapsedSec: number;
+  dt?: number;
   liveState: 'calibrating' | 'quiet' | 'inhaling' | 'exhaling' | 'pulse' | null;
   graceSec?: number;
 }
@@ -140,14 +143,17 @@ export function createKumbhakaRadianceState(): KumbhakaRadianceState {
     inHold: false,
     hadBreathNoise: false,
     holdElapsedSec: 0,
+    holdQuietSec: 0,
+    holdNoiseSec: 0,
     stillHoldsCompleted: 0,
     radiance: 0,
   };
 }
 
 /**
- * Tracks consecutive silent Kumbhaka holds (no breath noise past grace).
- * Builds `radiance` progressively in [0, 1] across 6 silent holds, adding a
+ * Tracks consecutive silent Kumbhaka holds using accumulated quiet vs. noise
+ * duration past a transition grace window (absorbing chime tails and mic hangover).
+ * Builds `radiance` progressively in [0, 1] across 5 silent holds, adding a
  * gentle +0.06 live shimmer while currently holding silently.
  */
 export function stepKumbhakaRadiance(
@@ -158,34 +164,51 @@ export function stepKumbhakaRadiance(
     return createKumbhakaRadianceState();
   }
 
-  let { stillHoldsCompleted, inHold, hadBreathNoise, holdElapsedSec } = state;
+  let { stillHoldsCompleted, inHold, hadBreathNoise, holdElapsedSec, holdQuietSec, holdNoiseSec } =
+    state;
   const isNewPhase = input.phaseKey !== state.phaseKey;
-  const grace = input.graceSec ?? 0.35;
+  const grace = input.graceSec ?? 0.65;
 
   if (isNewPhase && inHold) {
-    if (!hadBreathNoise && holdElapsedSec >= 0.8) {
-      stillHoldsCompleted = Math.min(8, stillHoldsCompleted + 1);
-    } else if (hadBreathNoise) {
+    if (holdElapsedSec >= 0.8 && (holdNoiseSec < 0.45 || holdQuietSec >= holdNoiseSec * 2)) {
+      stillHoldsCompleted = Math.min(6, stillHoldsCompleted + 1);
+    } else if (holdNoiseSec >= 0.75 && holdNoiseSec > holdQuietSec) {
       stillHoldsCompleted = Math.max(0, stillHoldsCompleted - 1);
     }
   }
 
   if (input.plannedPhase === 'hold') {
     const prevElapsed = !isNewPhase && inHold ? holdElapsedSec : 0;
-    const prevNoise = !isNewPhase && inHold ? hadBreathNoise : false;
+    const prevQuiet = !isNewPhase && inHold ? holdQuietSec : 0;
+    const prevNoise = !isNewPhase && inHold ? holdNoiseSec : 0;
+    const safeDt =
+      input.dt !== undefined
+        ? Math.max(0, Math.min(0.25, input.dt))
+        : Math.max(0, Math.min(0.25, input.stepElapsedSec - prevElapsed));
+
     holdElapsedSec = Math.max(prevElapsed, input.stepElapsedSec);
-    hadBreathNoise =
-      prevNoise ||
-      (input.stepElapsedSec >= grace &&
-        (input.liveState === 'inhaling' || input.liveState === 'exhaling'));
+    holdQuietSec = prevQuiet;
+    holdNoiseSec = prevNoise;
+
+    if (input.stepElapsedSec >= grace) {
+      if (input.liveState === 'inhaling' || input.liveState === 'exhaling') {
+        holdNoiseSec += safeDt;
+      } else if (input.liveState === 'quiet') {
+        holdQuietSec += safeDt;
+      }
+    }
+
+    hadBreathNoise = holdNoiseSec >= 0.45;
     inHold = true;
   } else {
     inHold = false;
     hadBreathNoise = false;
     holdElapsedSec = 0;
+    holdQuietSec = 0;
+    holdNoiseSec = 0;
   }
 
-  const baseRadiance = Math.min(1, stillHoldsCompleted / 6);
+  const baseRadiance = Math.min(1, stillHoldsCompleted / 5);
   const liveBonus = inHold && !hadBreathNoise && holdElapsedSec >= grace ? 0.06 : 0;
   const radiance = Math.min(1, baseRadiance + liveBonus);
 
@@ -194,6 +217,8 @@ export function stepKumbhakaRadiance(
     inHold,
     hadBreathNoise,
     holdElapsedSec,
+    holdQuietSec,
+    holdNoiseSec,
     stillHoldsCompleted,
     radiance,
   };
