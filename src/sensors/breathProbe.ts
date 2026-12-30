@@ -48,6 +48,8 @@ export interface BreathProbeEvent {
   snrDb: number;
   centroidHz?: number;
   highLowRatioDb?: number;
+  bandProfileDb?: number[];
+  classifierScore?: number;
   confidence: BreathProbeConfidence;
 }
 
@@ -272,21 +274,15 @@ export function classifyWithProfileConfidence(
     }
     const norm = Math.sqrt(dotVV);
     if (norm >= 2.2) {
+      // Pure gain- and volume-invariant spectral projection (no SNR bias pulling soft exhales toward inhale)
       const proj = dotXV / dotVV;
-      const snrDiff = profile.inhaleSnrDb - profile.exhaleSnrDb;
-      let snrHint = 0;
-      if (Math.abs(snrDiff) >= 5) {
-        const midSnr = (profile.inhaleSnrDb + profile.exhaleSnrDb) / 2;
-        snrHint = 0.12 * Math.max(-1, Math.min(1, (features.snrDb - midSnr) / snrDiff));
-      }
-      const score = proj + snrHint;
-      const absScore = Math.abs(score);
+      const absProj = Math.abs(proj);
       return {
-        phase: score >= 0 ? 'inhale' : 'exhale',
-        margin: absScore * norm,
-        winnerDist: Math.max(0, 0.5 - absScore) * norm,
-        strongMatch: absScore >= 0.18,
-        score: Math.round(score * 100) / 100,
+        phase: proj >= 0 ? 'inhale' : 'exhale',
+        margin: absProj * norm,
+        winnerDist: Math.max(0, 0.5 - absProj) * norm,
+        strongMatch: absProj >= 0.14,
+        score: Math.round(proj * 100) / 100,
       };
     }
   }
@@ -589,6 +585,8 @@ export function createBreathDetector(
       snrDb: Math.round(acc.peakSnrDb * 10) / 10,
       centroidHz: meanCentroidHz,
       highLowRatioDb: meanHighLowDb,
+      ...(bands ? { bandProfileDb: bands } : {}),
+      ...(lastClassifierScore !== undefined ? { classifierScore: lastClassifierScore } : {}),
       confidence: confidenceFor(acc.peakSnrDb, floorDb),
     };
     events.push(ev);
@@ -629,8 +627,15 @@ export function createBreathDetector(
       }
 
       const snrDb = levelDb - floorDb;
-      const enterDb = floorDb < QUIET_FLOOR_DB ? QUIET_ENTER_DB : ENTER_DB;
-      const exitDb = floorDb < QUIET_FLOOR_DB ? QUIET_EXIT_DB : EXIT_DB;
+      let enterDb = floorDb < -85 ? 8.0 : floorDb < QUIET_FLOOR_DB ? QUIET_ENTER_DB : ENTER_DB;
+      if (profile) {
+        const minBreathSnr = Math.min(profile.inhaleSnrDb, profile.exhaleSnrDb);
+        enterDb = Math.max(enterDb, Math.min(12.0, minBreathSnr * 0.48));
+      }
+      const exitDb = Math.max(
+        floorDb < QUIET_FLOOR_DB ? QUIET_EXIT_DB : EXIT_DB,
+        enterDb * 0.42,
+      );
       const isTonal =
         spectral?.flatness !== undefined && spectral.flatness < TONAL_FLATNESS_REJECT;
       const adaptFloor = () => {
@@ -915,9 +920,10 @@ export function computeBandSpectralFeatures(
   let meanBandSnrDb = 0;
 
   for (let b = 0; b < BREATH_BAND_COUNT; b++) {
-    const floor = hasFloor ? Math.max(0, floorBandPower[b]) : 0;
+    const rawFloor = hasFloor ? Math.max(0, floorBandPower[b]) : 0;
+    const floor = hasFloor ? Math.max(1e-9, rawFloor) : 0;
     const val = hasFloor
-      ? Math.max(0, 10 * Math.log10((rawBandPower[b] + 1e-12) / (floor + 1e-12)))
+      ? Math.max(0, 10 * Math.log10((rawBandPower[b] + 1e-9) / floor))
       : 10 * Math.log10(Math.max(1e-10, rawBandPower[b]));
     bandSnrDb[b] = val;
     meanBandSnrDb += val;

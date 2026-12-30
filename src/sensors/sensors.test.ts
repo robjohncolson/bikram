@@ -475,6 +475,63 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     expect(done.triggered?.phase).toBe('exhale');
     expect(done.breathCount).toBe(1);
   });
+
+  it('replays Powerbeats Pro gated silence without false 8 dB blips or snrHint-flipped soft exhales', () => {
+    const profile = {
+      inhaleCentroidHz: 3700,
+      exhaleCentroidHz: 1971,
+      inhaleHighLowDb: 13.6,
+      exhaleHighLowDb: 7.9,
+      inhaleBands: [-5.8, -5.4, -2.6, 3.5, 1.8, 4.5, 4.1],
+      exhaleBands: [-4.2, -0.6, 2.1, 5.1, 7.4, -3.4, -6.2],
+      bandSeparationDb: 15.8,
+      source: 'manual' as const,
+      inhaleSnrDb: 19,
+      exhaleSnrDb: 29.9,
+      inhaleDurationSec: 3.1,
+      exhaleDurationSec: 2.9,
+      calibratedAt: 1798600707132,
+    };
+
+    // Soft exhale (snrDb = 11.6, well below midSnr = 24.45) must still classify as exhale
+    const softExhale = classifyWithProfileConfidence(
+      {
+        bandProfileDb: [-4.0, -1.0, 2.5, 4.8, 6.2, -3.0, -5.5],
+        snrDb: 11.6,
+      },
+      profile,
+    );
+    expect(softExhale.phase).toBe('exhale');
+    expect(softExhale.strongMatch).toBe(true);
+    expect(softExhale.score).toBeLessThan(0);
+
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 1, profile });
+    d.push(0, -99.9);
+    d.push(1, -99.9);
+
+    // 8.3 dB gate-chatter blip is ignored because real breaths are 19–30 dB SNR
+    expect(
+      d.push(2.0, -91.6, { centroidHz: 2544, highLowRatioDb: 7.3, flatness: 0.4 }).liveState,
+    ).toBe('quiet');
+    expect(
+      d.push(2.7, -91.6, { centroidHz: 2544, highLowRatioDb: 7.3, flatness: 0.4 }).liveState,
+    ).toBe('quiet');
+    expect(d.push(3.1, -99.9).triggered).toBeNull();
+
+    // Real inhale (20.4 dB) -> real exhale (24 dB)
+    d.push(4.0, -79.5, { bandProfileDb: profile.inhaleBands, flatness: 0.4 });
+    d.push(6.0, -79.5, { bandProfileDb: profile.inhaleBands, flatness: 0.4 });
+    d.push(7.5, -79.5, { bandProfileDb: profile.inhaleBands, flatness: 0.4 });
+    expect(d.push(7.9, -99.9).triggered?.phase).toBe('inhale');
+
+    d.push(8.5, -75.9, { bandProfileDb: profile.exhaleBands, flatness: 0.4 });
+    d.push(10.5, -75.9, { bandProfileDb: profile.exhaleBands, flatness: 0.4 });
+    d.push(11.4, -75.9, { bandProfileDb: profile.exhaleBands, flatness: 0.4 });
+    const ex = d.push(11.8, -99.9);
+    expect(ex.triggered?.phase).toBe('exhale');
+    expect(ex.triggered?.classifierScore).toBeLessThan(0);
+    expect(ex.breathCount).toBe(1);
+  });
 });
 
 describe('isLikelyBluetoothMic', () => {
