@@ -3,6 +3,8 @@ import {
   buildPersonalBreathProfile,
   buildProfileFromLabeledSamples,
   classifyWithProfile,
+  classifyWithProfileConfidence,
+  computeBandSpectralFeatures,
   createBreathDetector,
   createPhysicalEntropySource,
   isCueWindowAt,
@@ -334,6 +336,99 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     d.push(5.0, -62, { centroidHz: 1480, highLowRatioDb: 1.0, flatness: 0.4 });
     d.push(7.0, -62, { centroidHz: 1480, highLowRatioDb: 1.0, flatness: 0.4 });
     expect(d.push(7.4, -80).triggered?.phase).toBe('exhale');
+  });
+
+  it('subtracts steady low-frequency room noise in computeBandSpectralFeatures and rejects pure sine tones', () => {
+    const sampleRate = 48000;
+    const fftSize = 2048;
+    const binHz = sampleRate / fftSize;
+    const bins = fftSize / 2;
+
+    // Room fan spectrum: loud below 400 Hz, quiet above
+    const fanDb = new Float32Array(bins).fill(-90);
+    for (let i = 0; i < bins; i++) {
+      const f = i * binHz;
+      if (f >= 180 && f < 400) fanDb[i] = -40;
+    }
+    const floor = computeBandSpectralFeatures(fanDb, sampleRate, fftSize).rawBandPower;
+
+    // Bright inhale on top of the same fan (broadband turbulent air tilted toward highs)
+    const breathOnFan = new Float32Array(fanDb);
+    for (let i = 0; i < bins; i++) {
+      const f = i * binHz;
+      if (f >= 250 && f < 1200) breathOnFan[i] = -60;
+      else if (f >= 1200 && f <= 4500) breathOnFan[i] = -52;
+    }
+    const cleaned = computeBandSpectralFeatures(breathOnFan, sampleRate, fftSize, floor);
+    expect(cleaned.spectral.bandProfileDb).toHaveLength(6);
+    expect(cleaned.spectral.highLowRatioDb).toBeGreaterThan(2);
+    expect(cleaned.spectral.flatness).toBeGreaterThan(0.06);
+
+    // Pure 440 Hz sine chime produces very low Wiener flatness
+    const sineDb = new Float32Array(bins).fill(-100);
+    sineDb[Math.round(440 / binHz)] = -20;
+    const tonal = computeBandSpectralFeatures(sineDb, sampleRate, fftSize);
+    expect(tonal.spectral.flatness).toBeLessThan(0.06);
+  });
+
+  it('uses gain-invariant 6-band Fisher classification to catch intentional double-inhales', () => {
+    const inhaleBands = [-4, -3, -1, 2, 4, 2];
+    const exhaleBands = [3, 4, 1, -2, -3, -3];
+    const profile = buildPersonalBreathProfile([
+      { phase: 'inhale', bandProfileDb: inhaleBands, centroidHz: 2200, highLowRatioDb: 4, snrDb: 16, durationSec: 3 },
+      { phase: 'exhale', bandProfileDb: exhaleBands, centroidHz: 900, highLowRatioDb: -3, snrDb: 22, durationSec: 3 },
+    ])!;
+    expect(profile.bandSeparationDb).toBeGreaterThan(10);
+
+    // Orthogonal nostril-width shift (+1 in bands 1&2, -1 in bands 1&2?) stays solidly classified
+    const shiftedInhale = [-4, -3, 1, 2, 4, 0];
+    const res = classifyWithProfileConfidence(
+      { bandProfileDb: shiftedInhale, snrDb: 12 },
+      profile,
+    );
+    expect(res.phase).toBe('inhale');
+    expect(res.strongMatch).toBe(true);
+
+    // In continuous detector, a real double-inhale is caught as 'inhale' rather than blindly alternating
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 1, profile });
+    d.push(0, -80);
+    d.push(1, -80);
+
+    d.push(2.0, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
+    d.push(4.0, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
+    expect(d.push(4.4, -80).triggered?.phase).toBe('inhale');
+
+    // Second inhale (no exhale!) has unmistakable inhale timbre -> caught as 'inhale'
+    d.push(5.0, -64, { bandProfileDb: shiftedInhale, flatness: 0.4 });
+    d.push(7.0, -64, { bandProfileDb: shiftedInhale, flatness: 0.4 });
+    expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+  });
+
+  it('splits continuous breathing at energy valleys (>= 0.22s dip then swell)', () => {
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 1 });
+    d.push(0, -80);
+    d.push(1, -80);
+
+    // Breath 1: strong inhale (2.0 -> 3.6)
+    const bright = { centroidHz: 2100, highLowRatioDb: 4, flatness: 0.4 };
+    const warm = { centroidHz: 800, highLowRatioDb: -4, flatness: 0.4 };
+    d.push(2.0, -56, bright);
+    d.push(3.0, -56, bright);
+    d.push(3.6, -56, bright);
+
+    // Smooth turnaround dip staying above exitDb (-78.2) for 0.26s
+    d.push(3.8, -74, bright);
+    d.push(4.06, -74, warm);
+
+    // Swell back up >= 5 dB above trough without hitting silence -> splits cleanly!
+    const split = d.push(4.12, -58, warm);
+    expect(split.triggered?.phase).toBe('inhale');
+    expect(split.liveState).toBe('exhaling');
+
+    d.push(5.5, -58, warm);
+    const done = d.push(5.9, -80);
+    expect(done.triggered?.phase).toBe('exhale');
+    expect(done.breathCount).toBe(1);
   });
 });
 

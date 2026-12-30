@@ -31,10 +31,14 @@ export type {
 } from './breathProbe';
 
 export {
+  BREATH_BAND_COUNT,
+  BREATH_BAND_EDGES_HZ,
   isLikelyBluetoothMic,
+  computeBandSpectralFeatures,
   buildPersonalBreathProfile,
   buildProfileFromLabeledSamples,
   classifyWithProfile,
+  classifyWithProfileConfidence,
   createBreathDetector,
   listAudioInputs,
   createMicBreathProbe,

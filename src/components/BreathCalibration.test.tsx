@@ -92,4 +92,37 @@ describe('breathCalibrationHelper', () => {
     expect(profile!.inhaleCentroidHz).toBe(1700);
     expect(profile!.exhaleCentroidHz).toBe(1050);
   });
+
+  it('accumulates 6-band timbre vectors and computes bandSeparationDb', () => {
+    const inAcc = createCalibrationStepAccum('inhale', 0);
+    const outAcc = createCalibrationStepAccum('exhale', 3000);
+    pushCalibrationFrame(
+      inAcc,
+      {
+        calibrating: false,
+        snrDb: 14,
+        centroidHz: 2100,
+        highLowRatioDb: 3.5,
+        bandProfileDb: [-4, -3, -1, 2, 4, 2],
+      },
+      1000,
+    );
+    pushCalibrationFrame(
+      outAcc,
+      {
+        calibrating: false,
+        snrDb: 18,
+        centroidHz: 950,
+        highLowRatioDb: -2.8,
+        bandProfileDb: [3, 4, 1, -2, -3, -3],
+      },
+      4000,
+    );
+    const inSample = finalizeCalibrationStep(inAcc, 2500);
+    const outSample = finalizeCalibrationStep(outAcc, 5500);
+    const profile = buildPersonalBreathProfile([inSample, outSample])!;
+    expect(profile.inhaleBands).toEqual([-4, -3, -1, 2, 4, 2]);
+    expect(profile.exhaleBands).toEqual([3, 4, 1, -2, -3, -3]);
+    expect(profile.bandSeparationDb).toBeGreaterThan(10);
+  });
 });

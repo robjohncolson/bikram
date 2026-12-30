@@ -1,3 +1,4 @@
+import { BREATH_BAND_COUNT } from '../sensors';
 import type { BreathDetectorFrame, CalibrationSample } from '../sensors';
 
 export interface CalibrationStepAccum {
@@ -10,10 +11,14 @@ export interface CalibrationStepAccum {
   centroidWeight: number;
   highLowWeightedSum: number;
   highLowWeight: number;
+  bandSums: number[];
+  bandWeight: number;
   fallbackCentroidSum: number;
   fallbackCentroidCount: number;
   fallbackHighLowSum: number;
   fallbackHighLowCount: number;
+  fallbackBandSums: number[];
+  fallbackBandCount: number;
 }
 
 const ACTIVE_SNR_DB = 2.2;
@@ -35,10 +40,14 @@ export function createCalibrationStepAccum(
     centroidWeight: 0,
     highLowWeightedSum: 0,
     highLowWeight: 0,
+    bandSums: new Array<number>(BREATH_BAND_COUNT).fill(0),
+    bandWeight: 0,
     fallbackCentroidSum: 0,
     fallbackCentroidCount: 0,
     fallbackHighLowSum: 0,
     fallbackHighLowCount: 0,
+    fallbackBandSums: new Array<number>(BREATH_BAND_COUNT).fill(0),
+    fallbackBandCount: 0,
   };
 }
 
@@ -48,7 +57,10 @@ export function createCalibrationStepAccum(
  */
 export function pushCalibrationFrame(
   acc: CalibrationStepAccum,
-  frame: Pick<BreathDetectorFrame, 'calibrating' | 'snrDb' | 'centroidHz' | 'highLowRatioDb'>,
+  frame: Pick<
+    BreathDetectorFrame,
+    'calibrating' | 'snrDb' | 'centroidHz' | 'highLowRatioDb' | 'bandProfileDb'
+  >,
   nowMs: number,
 ): boolean {
   if (frame.calibrating) return false;
@@ -62,6 +74,10 @@ export function pushCalibrationFrame(
 
   const hasCentroid = frame.centroidHz !== undefined && Number.isFinite(frame.centroidHz);
   const hasHighLow = frame.highLowRatioDb !== undefined && Number.isFinite(frame.highLowRatioDb);
+  const hasBands =
+    Array.isArray(frame.bandProfileDb) &&
+    frame.bandProfileDb.length === BREATH_BAND_COUNT &&
+    frame.bandProfileDb.every((n) => typeof n === 'number' && Number.isFinite(n));
 
   if (hasCentroid) {
     acc.fallbackCentroidSum += frame.centroidHz!;
@@ -70,6 +86,12 @@ export function pushCalibrationFrame(
   if (hasHighLow) {
     acc.fallbackHighLowSum += frame.highLowRatioDb!;
     acc.fallbackHighLowCount += 1;
+  }
+  if (hasBands) {
+    for (let i = 0; i < BREATH_BAND_COUNT; i++) {
+      acc.fallbackBandSums[i] += frame.bandProfileDb![i];
+    }
+    acc.fallbackBandCount += 1;
   }
 
   if (snrDb >= ACTIVE_SNR_DB) {
@@ -82,6 +104,12 @@ export function pushCalibrationFrame(
     if (hasHighLow) {
       acc.highLowWeightedSum += frame.highLowRatioDb! * weight;
       acc.highLowWeight += weight;
+    }
+    if (hasBands) {
+      for (let i = 0; i < BREATH_BAND_COUNT; i++) {
+        acc.bandSums[i] += frame.bandProfileDb![i] * weight;
+      }
+      acc.bandWeight += weight;
     }
   }
 
@@ -112,11 +140,19 @@ export function finalizeCalibrationStep(
         ? Math.round((acc.fallbackHighLowSum / acc.fallbackHighLowCount) * 10) / 10
         : undefined;
 
+  const bandProfileDb =
+    acc.bandWeight > 0
+      ? acc.bandSums.map((s) => Math.round((s / acc.bandWeight) * 10) / 10)
+      : acc.fallbackBandCount > 0
+        ? acc.fallbackBandSums.map((s) => Math.round((s / acc.fallbackBandCount) * 10) / 10)
+        : undefined;
+
   return {
     phase: acc.phase,
     durationSec,
     snrDb: Math.round(Math.max(1, acc.peakSnrDb) * 10) / 10,
     ...(centroidHz !== undefined ? { centroidHz } : {}),
     ...(highLowRatioDb !== undefined ? { highLowRatioDb } : {}),
+    ...(bandProfileDb !== undefined ? { bandProfileDb } : {}),
   };
 }

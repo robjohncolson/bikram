@@ -3,17 +3,23 @@ export type BreathProbeConfidence = 'clear' | 'faint' | 'noisy';
 export type BreathPhaseKind = 'inhale' | 'exhale' | 'pulse';
 export type BreathLiveState = 'calibrating' | 'quiet' | 'inhaling' | 'exhaling' | 'pulse';
 
+export const BREATH_BAND_COUNT = 6;
+export const BREATH_BAND_EDGES_HZ = [180, 400, 800, 1400, 2400, 4000, 6500] as const;
+
 export interface BreathSpectralFeatures {
   centroidHz?: number;
   highLowRatioDb?: number;
   /** Wiener spectral flatness in [0, 1]: tonal sine chimes < 0.05, breath turbulence ~0.15–0.75. */
   flatness?: number;
+  /** Mean-subtracted 6-band relative dB timbre vector (180–6500 Hz, gain/distance-invariant). */
+  bandProfileDb?: number[];
 }
 
 export interface CalibrationSample {
   phase: 'inhale' | 'exhale';
   centroidHz?: number;
   highLowRatioDb?: number;
+  bandProfileDb?: number[];
   snrDb: number;
   durationSec: number;
 }
@@ -23,6 +29,9 @@ export interface PersonalBreathProfile {
   exhaleCentroidHz: number;
   inhaleHighLowDb: number;
   exhaleHighLowDb: number;
+  inhaleBands?: number[];
+  exhaleBands?: number[];
+  bandSeparationDb?: number;
   inhaleSnrDb: number;
   exhaleSnrDb: number;
   inhaleDurationSec: number;
@@ -47,6 +56,7 @@ export interface BreathDetectorFrame {
   snrDb: number;
   centroidHz?: number;
   highLowRatioDb?: number;
+  bandProfileDb?: number[];
   calibrating: boolean;
   liveState: BreathLiveState;
   confidence: BreathProbeConfidence;
@@ -142,8 +152,31 @@ interface ActivePhaseAccumulator {
   centroidWeight: number;
   highLowWeightedSum: number;
   highLowWeight: number;
+  bandWeightedSums: number[];
+  bandWeight: number;
   recentCentroidHz?: number;
   recentHighLowDb?: number;
+  recentBands?: number[];
+  troughStartSec: number | null;
+  troughMinSnrDb: number;
+}
+
+function isValidBandVector(v: unknown): v is number[] {
+  return (
+    Array.isArray(v) &&
+    v.length === BREATH_BAND_COUNT &&
+    v.every((n) => typeof n === 'number' && Number.isFinite(n))
+  );
+}
+
+function avgBandVectors(list: readonly CalibrationSample[]): number[] | undefined {
+  const valid = list.map((s) => s.bandProfileDb).filter(isValidBandVector);
+  if (valid.length === 0) return undefined;
+  const out = new Array<number>(BREATH_BAND_COUNT).fill(0);
+  for (const vec of valid) {
+    for (let i = 0; i < BREATH_BAND_COUNT; i++) out[i] += vec[i];
+  }
+  return out.map((sum) => Math.round((sum / valid.length) * 10) / 10);
 }
 
 function avg(values: number[], fallback: number): number {
@@ -163,11 +196,21 @@ export function buildPersonalBreathProfile(
   const numOf = (list: readonly CalibrationSample[], fn: (s: CalibrationSample) => number | undefined) =>
     list.map(fn).filter((v): v is number => v !== undefined && Number.isFinite(v));
 
+  const inhaleBands = avgBandVectors(ins);
+  const exhaleBands = avgBandVectors(outs);
+  const bandSeparationDb =
+    inhaleBands && exhaleBands
+      ? Math.round(
+          Math.hypot(...inhaleBands.map((val, i) => val - exhaleBands[i])) * 10,
+        ) / 10
+      : undefined;
+
   return {
     inhaleCentroidHz: Math.round(avg(numOf(ins, (s) => s.centroidHz), 1650)),
     exhaleCentroidHz: Math.round(avg(numOf(outs, (s) => s.centroidHz), 1100)),
     inhaleHighLowDb: Math.round(avg(numOf(ins, (s) => s.highLowRatioDb), 2.5) * 10) / 10,
     exhaleHighLowDb: Math.round(avg(numOf(outs, (s) => s.highLowRatioDb), -1.0) * 10) / 10,
+    ...(inhaleBands && exhaleBands ? { inhaleBands, exhaleBands, bandSeparationDb } : {}),
     inhaleSnrDb: Math.round(avg(numOf(ins, (s) => s.snrDb), 18) * 10) / 10,
     exhaleSnrDb: Math.round(avg(numOf(outs, (s) => s.snrDb), 24) * 10) / 10,
     inhaleDurationSec: Math.round(avg(numOf(ins, (s) => s.durationSec), 3.0) * 10) / 10,
@@ -188,11 +231,53 @@ export function buildProfileFromLabeledSamples(
   return buildPersonalBreathProfile(qualifying, now);
 }
 
-/** Classify a breath phase against the user's calibrated profile, returning distance margin & winner distance. */
+/**
+ * Classify a breath phase against the user's calibrated profile.
+ * Uses a gain- and nostril-shift-resilient 6-band Fisher linear discriminant when available,
+ * falling back to legacy 3-feature Euclidean distance otherwise.
+ */
 export function classifyWithProfileConfidence(
-  features: { centroidHz?: number; highLowRatioDb?: number; snrDb: number },
+  features: {
+    centroidHz?: number;
+    highLowRatioDb?: number;
+    bandProfileDb?: number[];
+    snrDb: number;
+  },
   profile: PersonalBreathProfile,
-): { phase: 'inhale' | 'exhale'; margin: number; winnerDist: number } {
+): { phase: 'inhale' | 'exhale'; margin: number; winnerDist: number; strongMatch: boolean } {
+  if (
+    isValidBandVector(features.bandProfileDb) &&
+    isValidBandVector(profile.inhaleBands) &&
+    isValidBandVector(profile.exhaleBands)
+  ) {
+    let dotVV = 0;
+    let dotXV = 0;
+    for (let i = 0; i < BREATH_BAND_COUNT; i++) {
+      const v = profile.inhaleBands[i] - profile.exhaleBands[i];
+      const mid = (profile.inhaleBands[i] + profile.exhaleBands[i]) / 2;
+      dotVV += v * v;
+      dotXV += (features.bandProfileDb[i] - mid) * v;
+    }
+    const norm = Math.sqrt(dotVV);
+    if (norm >= 2.2) {
+      const proj = dotXV / dotVV;
+      const snrDiff = profile.inhaleSnrDb - profile.exhaleSnrDb;
+      let snrHint = 0;
+      if (Math.abs(snrDiff) >= 5) {
+        const midSnr = (profile.inhaleSnrDb + profile.exhaleSnrDb) / 2;
+        snrHint = 0.12 * Math.max(-1, Math.min(1, (features.snrDb - midSnr) / snrDiff));
+      }
+      const score = proj + snrHint;
+      const absScore = Math.abs(score);
+      return {
+        phase: score >= 0 ? 'inhale' : 'exhale',
+        margin: absScore * norm,
+        winnerDist: Math.max(0, 0.5 - absScore) * norm,
+        strongMatch: absScore >= 0.18,
+      };
+    }
+  }
+
   const c = features.centroidHz ?? (profile.inhaleCentroidHz + profile.exhaleCentroidHz) / 2;
   const h = features.highLowRatioDb ?? (profile.inhaleHighLowDb + profile.exhaleHighLowDb) / 2;
   const s = features.snrDb;
@@ -207,16 +292,24 @@ export function classifyWithProfileConfidence(
     (c - profile.exhaleCentroidHz) / 400,
     (s - profile.exhaleSnrDb) / 6,
   );
+  const margin = Math.abs(dOut - dIn);
+  const winnerDist = Math.min(dIn, dOut);
   return {
     phase: dIn <= dOut ? 'inhale' : 'exhale',
-    margin: Math.abs(dOut - dIn),
-    winnerDist: Math.min(dIn, dOut),
+    margin,
+    winnerDist,
+    strongMatch: margin >= PROFILE_OVERRIDE_MARGIN && winnerDist <= PROFILE_OVERRIDE_MAX_DIST,
   };
 }
 
 /** Classify a breath phase against the user's calibrated inhale vs. exhale prototypes. */
 export function classifyWithProfile(
-  features: { centroidHz?: number; highLowRatioDb?: number; snrDb: number },
+  features: {
+    centroidHz?: number;
+    highLowRatioDb?: number;
+    bandProfileDb?: number[];
+    snrDb: number;
+  },
   profile: PersonalBreathProfile,
 ): 'inhale' | 'exhale' {
   return classifyWithProfileConfidence(features, profile).phase;
@@ -270,6 +363,27 @@ export function createBreathDetector(
   let peakSessionSnrDb = 0;
   let events: BreathProbeEvent[] = [];
 
+  function makeAccumulator(startSec: number, snrDb: number): ActivePhaseAccumulator {
+    return {
+      startSec,
+      lastAboveExitSec: startSec,
+      peakSnrDb: snrDb,
+      centroidWeightedSum: 0,
+      centroidWeight: 0,
+      highLowWeightedSum: 0,
+      highLowWeight: 0,
+      bandWeightedSums: new Array<number>(BREATH_BAND_COUNT).fill(0),
+      bandWeight: 0,
+      troughStartSec: null,
+      troughMinSnrDb: Infinity,
+    };
+  }
+
+  function meanBands(acc: ActivePhaseAccumulator): number[] | undefined {
+    if (acc.bandWeight <= 0) return undefined;
+    return acc.bandWeightedSums.map((sum) => Math.round((sum / acc.bandWeight) * 10) / 10);
+  }
+
   function predictLivePhase(
     tSec: number,
     acc: ActivePhaseAccumulator,
@@ -281,17 +395,18 @@ export function createBreathDetector(
     const h =
       acc.recentHighLowDb ??
       (acc.highLowWeight > 0 ? acc.highLowWeightedSum / acc.highLowWeight : spectral?.highLowRatioDb);
+    const bands = acc.recentBands ?? meanBands(acc) ?? spectral?.bandProfileDb;
 
     if (
       profile &&
       !userFlipped &&
-      (acc.centroidWeight >= 8 || acc.highLowWeight >= 8)
+      (acc.bandWeight >= 6 || acc.centroidWeight >= 8 || acc.highLowWeight >= 8)
     ) {
       const match = classifyWithProfileConfidence(
-        { centroidHz: c, highLowRatioDb: h, snrDb: acc.peakSnrDb },
+        { centroidHz: c, highLowRatioDb: h, bandProfileDb: bands, snrDb: acc.peakSnrDb },
         profile,
       );
-      if (match.margin >= PROFILE_OVERRIDE_MARGIN && match.winnerDist <= PROFILE_OVERRIDE_MAX_DIST) {
+      if (match.strongMatch) {
         return match.phase === 'inhale' ? 'inhaling' : 'exhaling';
       }
     }
@@ -304,7 +419,10 @@ export function createBreathDetector(
       return lastPhase === 'inhale' ? 'exhaling' : 'inhaling';
     }
     const guessed = profile
-      ? classifyWithProfile({ centroidHz: c, highLowRatioDb: h, snrDb: acc.peakSnrDb }, profile)
+      ? classifyWithProfile(
+          { centroidHz: c, highLowRatioDb: h, bandProfileDb: bands, snrDb: acc.peakSnrDb },
+          profile,
+        )
       : classifyByBrightness(c, h);
     return guessed === 'inhale' ? 'inhaling' : 'exhaling';
   }
@@ -327,6 +445,19 @@ export function createBreathDetector(
           ? spectral.highLowRatioDb
           : acc.recentHighLowDb + 0.35 * (spectral.highLowRatioDb - acc.recentHighLowDb);
     }
+    if (isValidBandVector(spectral?.bandProfileDb)) {
+      for (let i = 0; i < BREATH_BAND_COUNT; i++) {
+        acc.bandWeightedSums[i] += spectral.bandProfileDb[i] * w;
+      }
+      acc.bandWeight += w;
+      if (!acc.recentBands) {
+        acc.recentBands = [...spectral.bandProfileDb];
+      } else {
+        for (let i = 0; i < BREATH_BAND_COUNT; i++) {
+          acc.recentBands[i] += 0.35 * (spectral.bandProfileDb[i] - acc.recentBands[i]);
+        }
+      }
+    }
   }
 
   function finalizePhase(acc: ActivePhaseAccumulator): BreathProbeEvent | null {
@@ -341,6 +472,7 @@ export function createBreathDetector(
       acc.highLowWeight > 0
         ? Math.round((acc.highLowWeightedSum / acc.highLowWeight) * 10) / 10
         : undefined;
+    const bands = meanBands(acc);
 
     const afterLongGap =
       lastCompletedEndSec === null || acc.startSec - lastCompletedEndSec > MAX_PAIR_GAP_SEC;
@@ -349,7 +481,12 @@ export function createBreathDetector(
     if (lastPhase === null || afterLongGap) {
       phase = profile
         ? classifyWithProfile(
-            { centroidHz: meanCentroidHz, highLowRatioDb: meanHighLowDb, snrDb: acc.peakSnrDb },
+            {
+              centroidHz: meanCentroidHz,
+              highLowRatioDb: meanHighLowDb,
+              bandProfileDb: bands,
+              snrDb: acc.peakSnrDb,
+            },
             profile,
           )
         : classifyByBrightness(meanCentroidHz, meanHighLowDb);
@@ -390,10 +527,15 @@ export function createBreathDetector(
       phaseLockCount = 2;
     } else if (profile && !userFlipped) {
       const match = classifyWithProfileConfidence(
-        { centroidHz: meanCentroidHz, highLowRatioDb: meanHighLowDb, snrDb: acc.peakSnrDb },
+        {
+          centroidHz: meanCentroidHz,
+          highLowRatioDb: meanHighLowDb,
+          bandProfileDb: bands,
+          snrDb: acc.peakSnrDb,
+        },
         profile,
       );
-      if (match.margin >= PROFILE_OVERRIDE_MARGIN && match.winnerDist <= PROFILE_OVERRIDE_MAX_DIST) {
+      if (match.strongMatch) {
         phase = match.phase;
       } else {
         phase = lastPhase === 'inhale' ? 'exhale' : 'inhale';
@@ -457,6 +599,7 @@ export function createBreathDetector(
           snrDb: Math.max(0, levelDb - floorDb),
           centroidHz: spectral?.centroidHz,
           highLowRatioDb: spectral?.highLowRatioDb,
+          bandProfileDb: spectral?.bandProfileDb,
           calibrating,
           liveState: 'calibrating',
           confidence: confidenceFor(0, floorDb),
@@ -515,15 +658,7 @@ export function createBreathDetector(
       } else {
         if (active === null) {
           if (!isTonal && snrDb >= enterDb) {
-            active = {
-              startSec: tSec,
-              lastAboveExitSec: tSec,
-              peakSnrDb: snrDb,
-              centroidWeightedSum: 0,
-              centroidWeight: 0,
-              highLowWeightedSum: 0,
-              highLowWeight: 0,
-            };
+            active = makeAccumulator(tSec, snrDb);
             accumulate(active, snrDb, spectral);
             liveState = predictLivePhase(tSec, active, spectral);
           } else if (snrDb < exitDb) {
@@ -531,10 +666,49 @@ export function createBreathDetector(
           }
         } else {
           if (!isTonal && snrDb >= exitDb) {
-            active.lastAboveExitSec = tSec;
-            if (snrDb > active.peakSnrDb) active.peakSnrDb = snrDb;
-            accumulate(active, snrDb, spectral);
-            liveState = predictLivePhase(tSec, active, spectral);
+            const valleyThresh = Math.min(
+              active.peakSnrDb - 9,
+              Math.max(exitDb + 2.5, active.peakSnrDb * 0.35),
+            );
+            const canLookForValley =
+              tSec - active.startSec >= 0.8 && active.peakSnrDb >= 10;
+
+            if (active.troughStartSec !== null) {
+              if (snrDb < active.troughMinSnrDb) active.troughMinSnrDb = snrDb;
+              const troughDur = tSec - active.troughStartSec;
+              if (
+                troughDur >= 0.22 &&
+                snrDb >= active.troughMinSnrDb + 5 &&
+                snrDb >= enterDb
+              ) {
+                const finished = active;
+                finished.lastAboveExitSec = active.troughStartSec;
+                triggered = finalizePhase(finished);
+                active = makeAccumulator(tSec, snrDb);
+                accumulate(active, snrDb, spectral);
+                liveState = predictLivePhase(tSec, active, spectral);
+              } else {
+                if (snrDb > valleyThresh) {
+                  // Brief mid-breath dip recovered before 0.22s — stay inside the same phase
+                  active.troughStartSec = null;
+                  active.troughMinSnrDb = Infinity;
+                }
+                active.lastAboveExitSec = tSec;
+                if (snrDb > active.peakSnrDb) active.peakSnrDb = snrDb;
+                accumulate(active, snrDb, spectral);
+                liveState = predictLivePhase(tSec, active, spectral);
+              }
+            } else if (canLookForValley && snrDb <= valleyThresh) {
+              active.troughStartSec = tSec;
+              active.troughMinSnrDb = snrDb;
+              active.lastAboveExitSec = tSec;
+              liveState = predictLivePhase(tSec, active, spectral);
+            } else {
+              active.lastAboveExitSec = tSec;
+              if (snrDb > active.peakSnrDb) active.peakSnrDb = snrDb;
+              accumulate(active, snrDb, spectral);
+              liveState = predictLivePhase(tSec, active, spectral);
+            }
           } else if (tSec - active.lastAboveExitSec >= HANGOVER_SEC) {
             const finished = active;
             active = null;
@@ -542,6 +716,16 @@ export function createBreathDetector(
             liveState = 'quiet';
           } else {
             // Brief mid-breath dip inside hangover window — stay on current live guess
+            if (
+              active.troughStartSec === null &&
+              tSec - active.startSec >= 0.8 &&
+              active.peakSnrDb >= 10
+            ) {
+              active.troughStartSec = tSec;
+              active.troughMinSnrDb = snrDb;
+            } else if (active.troughStartSec !== null && snrDb < active.troughMinSnrDb) {
+              active.troughMinSnrDb = snrDb;
+            }
             liveState = predictLivePhase(tSec, active, spectral);
           }
         }
@@ -556,6 +740,7 @@ export function createBreathDetector(
         snrDb: displaySnr,
         centroidHz: spectral?.centroidHz,
         highLowRatioDb: spectral?.highLowRatioDb,
+        bandProfileDb: spectral?.bandProfileDb,
         calibrating: false,
         liveState,
         confidence,
@@ -634,60 +819,109 @@ export async function listAudioInputs(): Promise<AudioInputDevice[]> {
     });
 }
 
-interface SpectralAnalysisResult {
+export interface SpectralAnalysisResult {
   spectral: BreathSpectralFeatures;
   bandLevelDb?: number;
+  rawBandPower: number[];
 }
 
-function computeSpectralFeatures(
+/**
+ * Compute noise-subtracted 6-band relative timbre profile (180–6500 Hz),
+ * centroid, high/low ratio, Wiener flatness (250–4000 Hz), and Parseval band RMS level.
+ */
+export function computeBandSpectralFeatures(
   freqDb: Float32Array,
   sampleRate: number,
   fftSize: number,
+  floorBandPower?: readonly number[],
 ): SpectralAnalysisResult {
   const binHz = sampleRate / fftSize;
-  const minBin = Math.max(1, Math.floor(250 / binHz));
-  const maxBin = Math.min(freqDb.length - 1, Math.ceil(3600 / binHz));
+  const minEdge = BREATH_BAND_EDGES_HZ[0];
+  const maxEdge = BREATH_BAND_EDGES_HZ[BREATH_BAND_COUNT];
+  const minBin = Math.max(1, Math.floor(minEdge / binHz));
+  const maxBin = Math.min(freqDb.length - 1, Math.ceil(maxEdge / binHz));
 
+  const rawBandPower = new Array<number>(BREATH_BAND_COUNT).fill(0);
+  let totalRawPower = 0;
   let weightedFreq = 0;
-  let totalPower = 0;
-  let lowPower = 0;
-  let highPower = 0;
+  let excessTotalPower = 0;
+  let lowExcessPower = 0;
+  let highExcessPower = 0;
   let logSum = 0;
-  let binCount = 0;
+  let flatLinSum = 0;
+  let flatBinCount = 0;
 
   for (let i = minBin; i <= maxBin; i++) {
     const db = freqDb[i];
     if (!Number.isFinite(db) || db < -120) continue;
     const p = 10 ** (db / 10);
     const f = i * binHz;
-    totalPower += p;
-    weightedFreq += f * p;
-    logSum += Math.log(Math.max(p, 1e-18));
-    binCount += 1;
-    if (f >= 250 && f <= 900) lowPower += p;
-    if (f >= 1200 && f <= 3500) highPower += p;
+    totalRawPower += p;
+
+    for (let b = 0; b < BREATH_BAND_COUNT; b++) {
+      const lo = BREATH_BAND_EDGES_HZ[b];
+      const hi = BREATH_BAND_EDGES_HZ[b + 1];
+      if (f >= lo && (b === BREATH_BAND_COUNT - 1 ? f <= hi : f < hi)) {
+        rawBandPower[b] += p;
+        break;
+      }
+    }
+
+    if (f >= 250 && f <= 4000) {
+      logSum += Math.log(Math.max(p, 1e-18));
+      flatLinSum += p;
+      flatBinCount += 1;
+    }
   }
 
-  if (totalPower <= 0 || binCount === 0) return { spectral: {} };
-  const centroidHz = Math.round(weightedFreq / totalPower);
+  if (totalRawPower <= 0) {
+    return { spectral: {}, rawBandPower };
+  }
+
+  const hasFloor =
+    floorBandPower !== undefined && floorBandPower.length === BREATH_BAND_COUNT;
+  const excessPower = new Array<number>(BREATH_BAND_COUNT).fill(0);
+  const logDb = new Array<number>(BREATH_BAND_COUNT).fill(0);
+  let meanLogDb = 0;
+
+  for (let b = 0; b < BREATH_BAND_COUNT; b++) {
+    const floor = hasFloor ? Math.max(0, floorBandPower[b]) : 0;
+    const excess = Math.max(1e-12, rawBandPower[b] - floor * 0.9);
+    excessPower[b] = excess;
+    excessTotalPower += excess;
+    const midFreq = Math.sqrt(BREATH_BAND_EDGES_HZ[b] * BREATH_BAND_EDGES_HZ[b + 1]);
+    weightedFreq += midFreq * excess;
+    if (BREATH_BAND_EDGES_HZ[b + 1] <= 900) lowExcessPower += excess;
+    if (BREATH_BAND_EDGES_HZ[b] >= 1200) highExcessPower += excess;
+    const d = 10 * Math.log10(excess);
+    logDb[b] = d;
+    meanLogDb += d;
+  }
+  meanLogDb /= BREATH_BAND_COUNT;
+
+  const bandProfileDb = logDb.map((d) => Math.round((d - meanLogDb) * 10) / 10);
+  const centroidHz = excessTotalPower > 0 ? Math.round(weightedFreq / excessTotalPower) : undefined;
   const highLowRatioDb =
-    lowPower > 0 && highPower > 0
-      ? Math.round(10 * Math.log10(highPower / lowPower) * 10) / 10
+    lowExcessPower > 0 && highExcessPower > 0
+      ? Math.round(10 * Math.log10(highExcessPower / lowExcessPower) * 10) / 10
       : undefined;
-  const meanPower = totalPower / binCount;
+
+  const meanFlatPower = flatBinCount > 0 ? flatLinSum / flatBinCount : 0;
   const flatness =
-    meanPower > 0
-      ? Math.max(0, Math.min(1, Math.exp(logSum / binCount) / meanPower))
+    flatBinCount > 0 && meanFlatPower > 0
+      ? Math.max(0, Math.min(1, Math.exp(logSum / flatBinCount) / meanFlatPower))
       : undefined;
-  const bandLevelDb = 10 * Math.log10(totalPower / binCount);
+  const bandLevelDb = 10 * Math.log10(totalRawPower);
 
   return {
     spectral: {
       centroidHz,
       highLowRatioDb,
       flatness: flatness !== undefined ? Math.round(flatness * 1000) / 1000 : undefined,
+      bandProfileDb,
     },
     bandLevelDb: Number.isFinite(bandLevelDb) ? Math.max(-100, Math.min(0, bandLevelDb)) : undefined,
+    rawBandPower,
   };
 }
 
@@ -752,14 +986,14 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
         audioCtx = new Ctor();
         const source = audioCtx.createMediaStreamSource(stream);
 
-        // Wideband breath filter preserving both warm exhales (250–900 Hz) and bright inhales (1200–3500 Hz)
+        // Wideband breath filter preserving both warm exhales (180–900 Hz) and bright inhale sibilance (1200–6500 Hz)
         const highpass = audioCtx.createBiquadFilter();
         highpass.type = 'highpass';
-        highpass.frequency.value = 220;
+        highpass.frequency.value = 160;
 
         const lowpass = audioCtx.createBiquadFilter();
         lowpass.type = 'lowpass';
-        lowpass.frequency.value = 3800;
+        lowpass.frequency.value = 6800;
 
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 2048;
@@ -778,6 +1012,8 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
         });
         startedAtMs = performance.now();
         let smoothLevelDb: number | null = null;
+        const calBandSamples: number[][] = Array.from({ length: BREATH_BAND_COUNT }, () => []);
+        let floorBandPower: number[] | undefined;
 
         const tick = () => {
           if (!audioCtx || !stream) return;
@@ -790,7 +1026,12 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
           }
           const rms = Math.sqrt(sumSq / timeSamples.length);
           const timeLevelDb = rms > 0 ? 20 * Math.log10(rms) : -100;
-          const analysis = computeSpectralFeatures(freqDb, audioCtx.sampleRate, analyser.fftSize);
+          const analysis = computeBandSpectralFeatures(
+            freqDb,
+            audioCtx.sampleRate,
+            analyser.fftSize,
+            floorBandPower,
+          );
           const rawLevelDb = analysis.bandLevelDb ?? timeLevelDb;
           if (smoothLevelDb === null) {
             smoothLevelDb = rawLevelDb;
@@ -799,7 +1040,25 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
             smoothLevelDb += alpha * (rawLevelDb - smoothLevelDb);
           }
           const tSec = (performance.now() - startedAtMs) / 1000;
-          callbacks.onFrame?.(detector.push(tSec, smoothLevelDb, analysis.spectral));
+          const frame = detector.push(tSec, smoothLevelDb, analysis.spectral);
+
+          if (frame.calibrating) {
+            for (let b = 0; b < BREATH_BAND_COUNT; b++) {
+              calBandSamples[b].push(analysis.rawBandPower[b]);
+            }
+          } else if (!floorBandPower) {
+            floorBandPower = calBandSamples.map((samples) =>
+              samples.length > 0 ? Math.max(0, percentile(samples, 0.35)) : 0,
+            );
+          } else if (frame.liveState === 'quiet') {
+            for (let b = 0; b < BREATH_BAND_COUNT; b++) {
+              const pNow = analysis.rawBandPower[b];
+              const rate = pNow < floorBandPower[b] ? 0.06 : 0.005;
+              floorBandPower[b] += rate * (pNow - floorBandPower[b]);
+            }
+          }
+
+          callbacks.onFrame?.(frame);
           rafId = requestAnimationFrame(tick);
         };
         rafId = requestAnimationFrame(tick);

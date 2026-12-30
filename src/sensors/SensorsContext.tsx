@@ -153,7 +153,28 @@ function loadBreathProfile(): PersonalBreathProfile | null {
       typeof p.exhaleDurationSec === 'number' &&
       typeof p.calibratedAt === 'number'
     ) {
-      return p as PersonalBreathProfile;
+      const validVec = (v: unknown): v is number[] =>
+        Array.isArray(v) && v.length === 6 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+      return {
+        inhaleCentroidHz: p.inhaleCentroidHz,
+        exhaleCentroidHz: p.exhaleCentroidHz,
+        inhaleHighLowDb: p.inhaleHighLowDb,
+        exhaleHighLowDb: p.exhaleHighLowDb,
+        ...(validVec(p.inhaleBands) && validVec(p.exhaleBands)
+          ? {
+              inhaleBands: p.inhaleBands,
+              exhaleBands: p.exhaleBands,
+              ...(typeof p.bandSeparationDb === 'number' && Number.isFinite(p.bandSeparationDb)
+                ? { bandSeparationDb: p.bandSeparationDb }
+                : {}),
+            }
+          : {}),
+        inhaleSnrDb: p.inhaleSnrDb,
+        exhaleSnrDb: p.exhaleSnrDb,
+        inhaleDurationSec: p.inhaleDurationSec,
+        exhaleDurationSec: p.exhaleDurationSec,
+        calibratedAt: p.calibratedAt,
+      };
     }
     return null;
   } catch {

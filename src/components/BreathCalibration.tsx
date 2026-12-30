@@ -158,12 +158,20 @@ export function BreathCalibration({ tone = 'surface' }: BreathCalibrationProps) 
   }
 
   if (sensors.breathProfile) {
-    const { inhaleDurationSec, exhaleDurationSec } = sensors.breathProfile;
+    const { inhaleDurationSec, exhaleDurationSec, bandSeparationDb } = sensors.breathProfile;
+    const timbreNote =
+      bandSeparationDb === undefined
+        ? ''
+        : bandSeparationDb >= 4
+          ? ' · distinct timbre'
+          : bandSeparationDb >= 2.2
+            ? ' · clear timbre'
+            : ' · subtle timbre';
     return (
       <div className="bc-wrap" data-tone={tone}>
         <p className="bc-status">
           {phase === 'done' ? 'Saved · ' : 'Learned · '}
-          ~{inhaleDurationSec}s in · ~{exhaleDurationSec}s out
+          ~{inhaleDurationSec}s in · ~{exhaleDurationSec}s out{timbreNote}
         </p>
         <div className="bc-row">
           <button type="button" className="bc-btn" onClick={() => void begin()}>

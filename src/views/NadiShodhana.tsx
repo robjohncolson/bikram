@@ -7,6 +7,7 @@ import { createBreathWarmthState, stepBreathWarmth } from '../components/sparkle
 import { buildNadiSteps, createWakeLock } from '../pacer';
 import type { NadiNostril, NadiPhase, NadiStep, WakeLock } from '../pacer';
 import {
+  BREATH_BAND_COUNT,
   buildProfileFromLabeledSamples,
   summarizeBreaths,
   summarizeHeartRate,
@@ -74,6 +75,8 @@ interface ActiveCalibAccum {
   centroidWeight: number;
   highLowWeightedSum: number;
   highLowWeight: number;
+  bandWeightedSums: number[];
+  bandWeight: number;
 }
 
 const ENTROPY_LABEL: Record<EntropySourceKind, string> = {
@@ -175,6 +178,9 @@ export function NadiShodhana() {
         : {}),
       ...(acc.highLowWeight > 0
         ? { highLowRatioDb: Math.round((acc.highLowWeightedSum / acc.highLowWeight) * 10) / 10 }
+        : {}),
+      ...(acc.bandWeight > 0
+        ? { bandProfileDb: acc.bandWeightedSums.map((s) => Math.round((s / acc.bandWeight) * 10) / 10) }
         : {}),
     };
 
@@ -324,6 +330,8 @@ export function NadiShodhana() {
             centroidWeight: 0,
             highLowWeightedSum: 0,
             highLowWeight: 0,
+            bandWeightedSums: new Array<number>(BREATH_BAND_COUNT).fill(0),
+            bandWeight: 0,
           };
           calibAccumRef.current = acc;
         } else {
@@ -341,6 +349,16 @@ export function NadiShodhana() {
         if (frame.highLowRatioDb !== undefined && Number.isFinite(frame.highLowRatioDb)) {
           acc.highLowWeightedSum += frame.highLowRatioDb * weight;
           acc.highLowWeight += weight;
+        }
+        if (
+          Array.isArray(frame.bandProfileDb) &&
+          frame.bandProfileDb.length === BREATH_BAND_COUNT &&
+          frame.bandProfileDb.every((n) => typeof n === 'number' && Number.isFinite(n))
+        ) {
+          for (let i = 0; i < BREATH_BAND_COUNT; i++) {
+            acc.bandWeightedSums[i] += frame.bandProfileDb[i] * weight;
+          }
+          acc.bandWeight += weight;
         }
       }
 
