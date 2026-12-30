@@ -484,6 +484,52 @@
   border-color: var(--cm-track);
 }
 
+.ns-trace-wrap .ct-prev-note {
+  color: var(--cm-faint);
+}
+
+.ns-trace-wrap .ct-reflection {
+  color: var(--cm-text);
+  border-top-color: var(--cm-track);
+}
+
+.ns-trace-wrap .ct-reflect-btn {
+  color: var(--cm-soft);
+  border-color: var(--cm-line);
+  background: var(--cm-bg);
+}
+
+.ns-trace-wrap .ct-reflect-btn:hover:not(:disabled) {
+  color: var(--cm-text);
+  border-color: var(--cm-ember);
+}
+
+.ns-trace-wrap .ct-reflect-err {
+  color: var(--cm-faint);
+}
+
+.ns-trace-full {
+  max-width: none;
+}
+
+.ns-history-panel {
+  max-height: 62dvh;
+  overflow-y: auto;
+}
+
+.ns-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ns-bridge-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ns-top,
   .ns-readout,

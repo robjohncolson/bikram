@@ -108,3 +108,44 @@
 .ct-breath-band[data-phase='exhale'] {
   fill: color-mix(in srgb, var(--ember) 12%, transparent);
 }
+
+.ct-reflection {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.ct-reflect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.ct-reflect-btn {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-soft);
+  background: var(--bg-raised);
+}
+
+.ct-reflect-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--ember);
+}
+
+.ct-reflect-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.ct-reflect-err {
+  font-size: 12px;
+  color: var(--text-faint);
+}

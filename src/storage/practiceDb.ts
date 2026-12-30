@@ -134,7 +134,7 @@ function isValidCardHit(value: unknown): value is CardHit {
     h.poseId.length > 0 &&
     typeof h.poseOrder === 'number' &&
     Number.isInteger(h.poseOrder) &&
-    h.poseOrder >= 1 &&
+    h.poseOrder >= 0 &&
     (h.sets === 1 || h.sets === 2) &&
     (h.pace === 4 || h.pace === 6) &&
     (h.mode === 'card' || h.mode === 'ladder' || h.mode === 'class') &&

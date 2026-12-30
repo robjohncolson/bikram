@@ -6,6 +6,9 @@ export interface CardTraceProps {
   previousHit?: CardHit;
   label?: string;
   showDate?: boolean;
+  onReflect?: () => void;
+  reflecting?: boolean;
+  reflectError?: string | null;
 }
 
 const SVG_W = 320;
@@ -33,7 +36,15 @@ function formatDuration(sec: number): string {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-export function CardTrace({ hit, previousHit, label, showDate = false }: CardTraceProps) {
+export function CardTrace({
+  hit,
+  previousHit,
+  label,
+  showDate = false,
+  onReflect,
+  reflecting = false,
+  reflectError = null,
+}: CardTraceProps) {
   const hrSamples = hit.hrSamples ?? [];
   const prevHrSamples = previousHit?.hrSamples ?? [];
   const breathEvents = hit.breathEvents ?? [];
@@ -274,6 +285,22 @@ export function CardTrace({ hit, previousHit, label, showDate = false }: CardTra
           {hrSingle && <circle className="ct-hr-dot" cx={hrSingle.x} cy={hrSingle.y} r={3} />}
         </svg>
       )}
+
+      {hit.reflection ? (
+        <p className="ct-reflection">{hit.reflection}</p>
+      ) : onReflect ? (
+        <div className="ct-reflect-row">
+          <button
+            type="button"
+            className="ct-reflect-btn"
+            disabled={reflecting}
+            onClick={onReflect}
+          >
+            {reflecting ? 'Writing field note…' : 'Field note'}
+          </button>
+          {reflectError && <span className="ct-reflect-err">{reflectError}</span>}
+        </div>
+      ) : null}
     </article>
   );
 }

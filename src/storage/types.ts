@@ -85,6 +85,8 @@ export interface CardHit {
   hrSummary?: HeartRateSummary;
   breathEvents?: BreathEvent[];
   breathSummary?: BreathSummary;
+  reflection?: string;
+  reflectionAt?: number;
 }
 
 export interface DeckStats {

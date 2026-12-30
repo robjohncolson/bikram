@@ -113,3 +113,11 @@ export type {
   NadiProgressionState,
   NadiOutcomeResult,
 } from './nadiProgression';
+export {
+  NADI_CLOSING_HAPTIC,
+  hapticsSupported,
+  nadiHapticPattern,
+  vibratePattern,
+  syncMediaSession,
+} from './haptics';
+export type { MediaSessionOptions } from './haptics';

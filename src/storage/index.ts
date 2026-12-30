@@ -32,3 +32,15 @@ export {
   buildSegmentSnapshots,
   clipSegmentsToDuration,
 } from './deckStats';
+
+export type {
+  ReflectSessionSummary,
+  ReflectRequestPayload,
+  ReflectResponseBody,
+} from './reflect';
+
+export {
+  summarizeHitForReflect,
+  buildReflectPayload,
+  requestSessionReflection,
+} from './reflect';

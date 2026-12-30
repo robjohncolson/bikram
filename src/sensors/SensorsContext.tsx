@@ -39,17 +39,32 @@ import type { EntropySourceKind, PhysicalEntropySource } from './entropy';
 
 const STORAGE_KEY = 'bikram-sensors-v1';
 const PROFILE_STORAGE_KEY = 'bikram-breath-profile-v1';
+const PROFILES_STORAGE_KEY = 'bikram-breath-profiles-v2';
 
 export type MicSourceKind = 'earbud' | 'built-in' | 'default' | 'unknown';
+
+export function micProfileKey(deviceId: string, label: string): string {
+  const id = deviceId.trim();
+  if (id && id !== 'default' && id !== 'communications') {
+    return `id:${id}`;
+  }
+  const cleanLabel = label.trim().toLowerCase();
+  if (cleanLabel && cleanLabel !== 'default' && cleanLabel !== 'communications') {
+    return `label:${cleanLabel}`;
+  }
+  return 'default';
+}
 
 export interface SensorsContextValue {
   btSupported: boolean;
   hrStatus: HrSensorStatus;
   hrDeviceName: string;
+  lastHrDeviceName: string;
   hrError: string;
   liveBpm: number | null;
   hadHrConnection: boolean;
   connectHr(opts?: { acceptAllDevices?: boolean }): Promise<void>;
+  reconnectLastHr(): Promise<boolean>;
   disconnectHr(): void;
 
   micActive: boolean;
@@ -88,10 +103,12 @@ const DEFAULT_VALUE: SensorsContextValue = {
   btSupported: false,
   hrStatus: 'unsupported',
   hrDeviceName: '',
+  lastHrDeviceName: '',
   hrError: '',
   liveBpm: null,
   hadHrConnection: false,
   connectHr: async () => {},
+  reconnectLastHr: async () => false,
   disconnectHr: () => {},
   micActive: false,
   micLabel: '',
@@ -127,69 +144,118 @@ const DEFAULT_VALUE: SensorsContextValue = {
 
 const SensorsContext = createContext<SensorsContextValue>(DEFAULT_VALUE);
 
-function loadPreferredMicId(): string {
+interface PersistedSensorPrefs {
+  preferredMicId: string;
+  lastHrDeviceId: string;
+  lastHrDeviceName: string;
+}
+
+function loadSensorPrefs(): PersistedSensorPrefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return '';
-    const parsed = JSON.parse(raw) as { preferredMicId?: unknown };
-    return typeof parsed.preferredMicId === 'string' ? parsed.preferredMicId : '';
+    if (!raw) return { preferredMicId: '', lastHrDeviceId: '', lastHrDeviceName: '' };
+    const parsed = JSON.parse(raw) as Partial<PersistedSensorPrefs>;
+    return {
+      preferredMicId: typeof parsed.preferredMicId === 'string' ? parsed.preferredMicId : '',
+      lastHrDeviceId: typeof parsed.lastHrDeviceId === 'string' ? parsed.lastHrDeviceId : '',
+      lastHrDeviceName: typeof parsed.lastHrDeviceName === 'string' ? parsed.lastHrDeviceName : '',
+    };
   } catch {
-    return '';
+    return { preferredMicId: '', lastHrDeviceId: '', lastHrDeviceName: '' };
   }
 }
 
-function loadBreathProfile(): PersonalBreathProfile | null {
+function parseProfileObject(raw: unknown): PersonalBreathProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<PersonalBreathProfile>;
+  if (
+    typeof p.inhaleCentroidHz === 'number' &&
+    typeof p.exhaleCentroidHz === 'number' &&
+    typeof p.inhaleHighLowDb === 'number' &&
+    typeof p.exhaleHighLowDb === 'number' &&
+    typeof p.inhaleSnrDb === 'number' &&
+    typeof p.exhaleSnrDb === 'number' &&
+    typeof p.inhaleDurationSec === 'number' &&
+    typeof p.exhaleDurationSec === 'number' &&
+    typeof p.calibratedAt === 'number'
+  ) {
+    const validVec = (v: unknown): v is number[] =>
+      Array.isArray(v) &&
+      v.length === BREATH_BAND_COUNT &&
+      v.every((n) => typeof n === 'number' && Number.isFinite(n));
+    return {
+      inhaleCentroidHz: p.inhaleCentroidHz,
+      exhaleCentroidHz: p.exhaleCentroidHz,
+      inhaleHighLowDb: p.inhaleHighLowDb,
+      exhaleHighLowDb: p.exhaleHighLowDb,
+      ...(validVec(p.inhaleBands) && validVec(p.exhaleBands)
+        ? {
+            inhaleBands: p.inhaleBands,
+            exhaleBands: p.exhaleBands,
+            ...(typeof p.bandSeparationDb === 'number' && Number.isFinite(p.bandSeparationDb)
+              ? { bandSeparationDb: p.bandSeparationDb }
+              : {}),
+          }
+        : {}),
+      ...(p.source === 'manual' || p.source === 'passive' ? { source: p.source } : {}),
+      inhaleSnrDb: p.inhaleSnrDb,
+      exhaleSnrDb: p.exhaleSnrDb,
+      inhaleDurationSec: p.inhaleDurationSec,
+      exhaleDurationSec: p.exhaleDurationSec,
+      calibratedAt: p.calibratedAt,
+    };
+  }
+  return null;
+}
+
+function loadBreathProfiles(): Record<string, PersonalBreathProfile> {
+  const map: Record<string, PersonalBreathProfile> = {};
   try {
-    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    if (!raw) return null;
-    const p = JSON.parse(raw) as Partial<PersonalBreathProfile>;
-    if (
-      typeof p.inhaleCentroidHz === 'number' &&
-      typeof p.exhaleCentroidHz === 'number' &&
-      typeof p.inhaleHighLowDb === 'number' &&
-      typeof p.exhaleHighLowDb === 'number' &&
-      typeof p.inhaleSnrDb === 'number' &&
-      typeof p.exhaleSnrDb === 'number' &&
-      typeof p.inhaleDurationSec === 'number' &&
-      typeof p.exhaleDurationSec === 'number' &&
-      typeof p.calibratedAt === 'number'
-    ) {
-      const validVec = (v: unknown): v is number[] =>
-        Array.isArray(v) &&
-        v.length === BREATH_BAND_COUNT &&
-        v.every((n) => typeof n === 'number' && Number.isFinite(n));
-      return {
-        inhaleCentroidHz: p.inhaleCentroidHz,
-        exhaleCentroidHz: p.exhaleCentroidHz,
-        inhaleHighLowDb: p.inhaleHighLowDb,
-        exhaleHighLowDb: p.exhaleHighLowDb,
-        ...(validVec(p.inhaleBands) && validVec(p.exhaleBands)
-          ? {
-              inhaleBands: p.inhaleBands,
-              exhaleBands: p.exhaleBands,
-              ...(typeof p.bandSeparationDb === 'number' && Number.isFinite(p.bandSeparationDb)
-                ? { bandSeparationDb: p.bandSeparationDb }
-                : {}),
-            }
-          : {}),
-        ...(p.source === 'manual' || p.source === 'passive' ? { source: p.source } : {}),
-        inhaleSnrDb: p.inhaleSnrDb,
-        exhaleSnrDb: p.exhaleSnrDb,
-        inhaleDurationSec: p.inhaleDurationSec,
-        exhaleDurationSec: p.exhaleDurationSec,
-        calibratedAt: p.calibratedAt,
-      };
+    const legacyRaw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (legacyRaw) {
+      const legacy = parseProfileObject(JSON.parse(legacyRaw));
+      if (legacy) map.default = legacy;
     }
-    return null;
   } catch {
-    return null;
+    // ignore malformed legacy profile
+  }
+  try {
+    const raw = localStorage.getItem(PROFILES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [key, value] of Object.entries(parsed)) {
+          const valid = parseProfileObject(value);
+          if (valid) map[key] = valid;
+        }
+      }
+    }
+  } catch {
+    // ignore malformed profiles map
+  }
+  return map;
+}
+
+function persistBreathProfiles(map: Record<string, PersonalBreathProfile>): void {
+  try {
+    localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(map));
+    if (map.default) {
+      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(map.default));
+    } else {
+      localStorage.removeItem(PROFILE_STORAGE_KEY);
+    }
+  } catch {
+    // storage optional
   }
 }
 
 export function SensorsProvider({ children }: { children: ReactNode }) {
+  const initialPrefs = useMemo(() => loadSensorPrefs(), []);
   const [btSupported, setBtSupported] = useState(false);
   const [hrStatus, setHrStatus] = useState<HrSensorStatus>('idle');
   const [hrDeviceName, setHrDeviceName] = useState('');
+  const [lastHrDeviceId, setLastHrDeviceId] = useState(initialPrefs.lastHrDeviceId);
+  const [lastHrDeviceName, setLastHrDeviceName] = useState(initialPrefs.lastHrDeviceName);
   const [hrError, setHrError] = useState('');
   const [liveBpm, setLiveBpm] = useState<number | null>(null);
   const [hadHrConnection, setHadHrConnection] = useState(false);
@@ -199,14 +265,26 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
   const [micSource, setMicSource] = useState<MicSourceKind>('unknown');
   const [micError, setMicError] = useState('');
   const [availableMics, setAvailableMics] = useState<AudioInputDevice[]>([]);
-  const [preferredMicId, setPreferredMicId] = useState<string>(loadPreferredMicId);
+  const [preferredMicId, setPreferredMicId] = useState<string>(initialPrefs.preferredMicId);
   const [activeTrack, setActiveTrack] = useState<ActiveTrackInfo | null>(null);
   const [breathLiveState, setBreathLiveState] = useState<BreathLiveState | null>(null);
   const [breathDraft, setBreathDraft] = useState(0);
   const [activeEntropySources, setActiveEntropySources] = useState<EntropySourceKind[]>(['crypto']);
-  const [breathProfile, setBreathProfile] = useState<PersonalBreathProfile | null>(loadBreathProfile);
+  const profilesMapRef = useRef<Record<string, PersonalBreathProfile> | null>(null);
+  if (!profilesMapRef.current) {
+    profilesMapRef.current = loadBreathProfiles();
+  }
+  const activeMicProfileKeyRef = useRef<string>(
+    initialPrefs.preferredMicId ? micProfileKey(initialPrefs.preferredMicId, '') : 'default',
+  );
+  const [breathProfile, setBreathProfile] = useState<PersonalBreathProfile | null>(() => {
+    const map = profilesMapRef.current!;
+    return map[activeMicProfileKeyRef.current] ?? map.default ?? null;
+  });
   const breathProfileRef = useRef(breathProfile);
   breathProfileRef.current = breathProfile;
+  const lastHrDeviceIdRef = useRef(lastHrDeviceId);
+  lastHrDeviceIdRef.current = lastHrDeviceId;
 
   const entropyRef = useRef<PhysicalEntropySource | null>(null);
   if (!entropyRef.current) {
@@ -228,11 +306,14 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ preferredMicId }));
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ preferredMicId, lastHrDeviceId, lastHrDeviceName }),
+      );
     } catch {
       // storage optional
     }
-  }, [preferredMicId]);
+  }, [preferredMicId, lastHrDeviceId, lastHrDeviceName]);
 
   useEffect(() => {
     const detachMotion = entropy.attachMotionListener();
@@ -264,6 +345,18 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       },
     });
     hrClientRef.current = hrClient;
+
+    if (supported && lastHrDeviceIdRef.current) {
+      void hrClient
+        .reconnectLast(lastHrDeviceIdRef.current)
+        .then((info) => {
+          if (!info) return;
+          setHrDeviceName(info.deviceName);
+          setLastHrDeviceId(info.deviceId);
+          setLastHrDeviceName(info.deviceName);
+        })
+        .catch(() => {});
+    }
 
     const micProbe = createMicBreathProbe({
       onFrame: (frame) => {
@@ -302,10 +395,30 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
     setHrError('');
     try {
       const info = await hrClientRef.current?.connect(opts);
-      if (info) setHrDeviceName(info.deviceName);
+      if (info) {
+        setHrDeviceName(info.deviceName);
+        setLastHrDeviceId(info.deviceId);
+        setLastHrDeviceName(info.deviceName);
+      }
     } catch {
       // status reported via callback
     }
+  }, []);
+
+  const reconnectLastHr = useCallback(async () => {
+    setHrError('');
+    try {
+      const info = await hrClientRef.current?.reconnectLast(lastHrDeviceIdRef.current || undefined);
+      if (info) {
+        setHrDeviceName(info.deviceName);
+        setLastHrDeviceId(info.deviceId);
+        setLastHrDeviceName(info.deviceName);
+        return true;
+      }
+    } catch {
+      // stay quiet on reconnect failure
+    }
+    return false;
   }, []);
 
   const disconnectHr = useCallback(() => {
@@ -340,10 +453,14 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
           inputs.find((d) => isLikelyBluetoothMic(d.label) && d.deviceId !== 'communications') ??
           inputs.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default');
 
+        const map = profilesMapRef.current ?? {};
+        const preKey = micProfileKey(candidate?.deviceId ?? '', candidate?.label ?? '');
+        const preProfile = map[preKey] ?? map.default ?? null;
+
         const info = await probe.start({
           deviceId: candidate?.deviceId,
           mode: micModeRef.current,
-          profile: breathProfileRef.current,
+          profile: preProfile,
         });
         const unlocked = await refreshMics();
 
@@ -353,6 +470,15 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
             d.deviceId !== 'default' &&
             d.deviceId !== 'communications',
         );
+        const resolvedId = opts?.deviceId ?? matched?.deviceId ?? candidate?.deviceId ?? '';
+        const resolvedKey = micProfileKey(resolvedId, info.label);
+        activeMicProfileKeyRef.current = resolvedKey;
+        const resolvedProfile = map[resolvedKey] ?? map.default ?? null;
+        if (resolvedProfile !== preProfile) {
+          probe.setProfile(resolvedProfile);
+        }
+        setBreathProfile(resolvedProfile);
+
         if (opts?.deviceId !== undefined) {
           setPreferredMicId(opts.deviceId);
         } else if (!preferredMicRef.current && matched?.deviceId) {
@@ -417,23 +543,24 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const saveBreathProfile = useCallback((profile: PersonalBreathProfile) => {
+    const key = activeMicProfileKeyRef.current || 'default';
+    const nextMap = { ...(profilesMapRef.current ?? {}), [key]: profile };
+    if (!nextMap.default) nextMap.default = profile;
+    profilesMapRef.current = nextMap;
     setBreathProfile(profile);
     micProbeRef.current?.setProfile(profile);
-    try {
-      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
-    } catch {
-      // storage optional
-    }
+    persistBreathProfiles(nextMap);
   }, []);
 
   const clearBreathProfile = useCallback(() => {
-    setBreathProfile(null);
-    micProbeRef.current?.setProfile(null);
-    try {
-      localStorage.removeItem(PROFILE_STORAGE_KEY);
-    } catch {
-      // storage optional
-    }
+    const key = activeMicProfileKeyRef.current || 'default';
+    const nextMap = { ...(profilesMapRef.current ?? {}) };
+    delete nextMap[key];
+    profilesMapRef.current = nextMap;
+    const fallback = key !== 'default' ? (nextMap.default ?? null) : null;
+    setBreathProfile(fallback);
+    micProbeRef.current?.setProfile(fallback);
+    persistBreathProfiles(nextMap);
   }, []);
 
   const subscribeHrPackets = useCallback((listener: (pkt: ParsedHeartRatePacket) => void) => {
@@ -461,10 +588,12 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       btSupported,
       hrStatus,
       hrDeviceName,
+      lastHrDeviceName,
       hrError,
       liveBpm,
       hadHrConnection,
       connectHr,
+      reconnectLastHr,
       disconnectHr,
       micActive,
       micLabel,
@@ -496,10 +625,12 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       btSupported,
       hrStatus,
       hrDeviceName,
+      lastHrDeviceName,
       hrError,
       liveBpm,
       hadHrConnection,
       connectHr,
+      reconnectLastHr,
       disconnectHr,
       micActive,
       micLabel,

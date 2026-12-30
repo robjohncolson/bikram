@@ -240,4 +240,22 @@ describe('CardTrace', () => {
     expect(rich).toContain('Nostrils balanced');
     expect(rich).toContain('1 breath pause (12s)');
   });
+
+  it('renders cached reflection prose or an optional Field note button', () => {
+    const withButton = renderToStaticMarkup(
+      <CardTrace hit={baseHit} onReflect={() => {}} reflectError="Offline right now" />,
+    );
+    expect(withButton).toContain('Field note');
+    expect(withButton).toContain('Offline right now');
+
+    const withNote = renderToStaticMarkup(
+      <CardTrace
+        hit={{ ...baseHit, reflection: 'Your exhale stayed unhurried across the pose.' }}
+        onReflect={() => {}}
+      />,
+    );
+    expect(withNote).toContain('ct-reflection');
+    expect(withNote).toContain('Your exhale stayed unhurried across the pose.');
+    expect(withNote).not.toContain('ct-reflect-btn');
+  });
 });

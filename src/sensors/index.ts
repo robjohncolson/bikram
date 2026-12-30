@@ -70,4 +70,5 @@ export type {
 export {
   SensorsProvider,
   useSensors,
+  micProfileKey,
 } from './SensorsContext';

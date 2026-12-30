@@ -7,6 +7,8 @@ import { configDefaults } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
+const REFLECT_SYSTEM_PROMPT =
+  "You are a quiet, observant yoga and pranayama teacher writing a brief field note for a practitioner who just finished a session. Write 2 to 3 calm, concrete sentences in second person ('you'). Ground every observation strictly in the numbers provided (duration, heart rate, settling delta, HRV RMSSD, RSA/coherence, breath rate, nostril balance, breath pauses, or shifts compared with recent sessions). Never invent metrics not present in the JSON. Never give medical advice, diagnoses, scores, grades, streak language, targets, or cheerleading. Treat partial or early checkouts as complete, honest practice. Plain prose only — no bullet points, markdown, or headings.";
 
 function loadLocalEnv(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -55,7 +57,7 @@ function localApiPlugin(): Plugin {
   return {
     name: 'bikram-local-api',
     configureServer(server) {
-      server.middlewares.use('/api/remedial', (req, res, next) => {
+      server.middlewares.use('/api/reflect', (req, res, next) => {
         if (req.method !== 'POST') {
           next();
           return;
@@ -68,11 +70,13 @@ function localApiPlugin(): Plugin {
             return;
           }
           try {
-            const payload = (await readJsonBody(req)) as { messages?: unknown };
-            if (!Array.isArray(payload?.messages) || payload.messages.length === 0) {
-              sendJson(res, 400, { error: 'Invalid messages payload' });
+            const payload = (await readJsonBody(req)) as { session?: unknown; recent?: unknown };
+            if (!payload || typeof payload.session !== 'object' || payload.session === null) {
+              sendJson(res, 400, { error: 'Missing session summary' });
               return;
             }
+            const recent = Array.isArray(payload.recent) ? payload.recent.slice(-5) : [];
+            const model = process.env.DEEPSEEK_MODEL || env.DEEPSEEK_MODEL || 'deepseek-chat';
             const upstream = await fetch(DEEPSEEK_ENDPOINT, {
               method: 'POST',
               headers: {
@@ -80,12 +84,18 @@ function localApiPlugin(): Plugin {
                 authorization: `Bearer ${key}`,
               },
               body: JSON.stringify({
-                model: process.env.DEEPSEEK_MODEL || env.DEEPSEEK_MODEL || 'deepseek-chat',
-                messages: payload.messages,
-                temperature: 0.5,
-                max_tokens: 900,
-                response_format: { type: 'json_object' },
+                model,
+                messages: [
+                  { role: 'system', content: REFLECT_SYSTEM_PROMPT },
+                  {
+                    role: 'user',
+                    content: JSON.stringify({ session: payload.session, recent }),
+                  },
+                ],
+                temperature: 0.4,
+                max_tokens: 180,
               }),
+              signal: AbortSignal.timeout(15_000),
             });
             if (!upstream.ok) {
               sendJson(res, 502, { error: `DeepSeek error ${upstream.status}` });
@@ -94,12 +104,12 @@ function localApiPlugin(): Plugin {
             const data = (await upstream.json()) as { choices?: { message?: { content?: string } }[] };
             const content = data.choices?.[0]?.message?.content;
             if (typeof content !== 'string' || !content.trim()) {
-              sendJson(res, 502, { error: 'Empty response' });
+              sendJson(res, 502, { error: 'Empty reflection response' });
               return;
             }
-            sendJson(res, 200, { content });
+            sendJson(res, 200, { note: content.trim(), model });
           } catch {
-            sendJson(res, 500, { error: 'Local remedial proxy failed' });
+            sendJson(res, 500, { error: 'Local reflect proxy failed' });
           }
         })().catch(next);
       });
@@ -131,6 +141,20 @@ function localApiPlugin(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), localApiPlugin()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /node_modules[\\/](react|react-dom|react-router)/,
+            },
+          ],
+        },
+      },
+    },
+  },
   test: {
     // agent worktrees (.claude/worktrees/*) carry whole copies of the repo
     exclude: [...configDefaults.exclude, '.claude/**', 'dist/**'],

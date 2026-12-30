@@ -2,12 +2,15 @@ import { Suspense, lazy, useEffect } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { NadiShodhana } from './views/NadiShodhana';
 import { Practice } from './views/Practice';
-import { Timeline } from './views/Timeline';
 import { PoseDetail } from './views/PoseDetail';
 import { NotFound } from './views/NotFound';
 import { SensorsProvider } from './sensors';
 import { navigationSection, practiceQuery } from './navigation';
 import './App.css';
+
+const Timeline = lazy(() =>
+  import('./views/Timeline').then((m) => ({ default: m.Timeline })),
+);
 
 // Unlisted dev workbench: never linked in main navigation and kept out of landing bundle
 const SensorsWorkbench = lazy(() =>
@@ -71,7 +74,14 @@ export default function App() {
           <Route path="*" element={<NotFound />} />
           <Route path="/" element={<HomeRoute />} />
           <Route path="/practice" element={<Practice />} />
-          <Route path="/sequence" element={<Timeline />} />
+          <Route
+            path="/sequence"
+            element={
+              <Suspense fallback={<p className="container">Loading sequence…</p>}>
+                <Timeline />
+              </Suspense>
+            }
+          />
           <Route path="/pose/:id" element={<PoseDetail />} />
           <Route path="/nadi-shodhana" element={<Navigate replace to="/" />} />
           <Route

@@ -4,6 +4,7 @@ import { BreathCalibration } from '../components/BreathCalibration';
 import { BreathSparkles } from '../components/BreathSparkles';
 import { CandleFlame } from '../components/CandleFlame';
 import { CardTrace } from '../components/CardTrace';
+import { TrendSparklines } from '../components/TrendSparklines';
 import {
   createBreathWarmthState,
   createKumbhakaRadianceState,
@@ -14,6 +15,7 @@ import {
 } from '../components/sparklesEngine';
 import type { SparkleSync } from '../components/sparklesEngine';
 import {
+  NADI_CLOSING_HAPTIC,
   NADI_DEFAULT_TARGET_ROUNDS,
   NADI_MIN_TARGET_ROUNDS,
   NADI_SOFT_CAP_ROUNDS,
@@ -21,7 +23,10 @@ import {
   completedNadiRoundsAt,
   createNadiProgressionState,
   createWakeLock,
+  nadiHapticPattern,
   recordNadiOutcome,
+  syncMediaSession,
+  vibratePattern,
 } from '../pacer';
 import type {
   NadiNostril,
@@ -42,14 +47,19 @@ import type {
   EntropySourceKind,
   PersonalBreathProfile,
 } from '../sensors';
-import { getHitsByPoseId, localDateKey, recordCardHit } from '../storage';
+import {
+  getHitsByPoseId,
+  localDateKey,
+  recordCardHit,
+  requestSessionReflection,
+} from '../storage';
 import type { BreathEvent, CardHit, HeartRateSample } from '../storage';
 import './NadiShodhana.css';
 
 type NadiAudioMode = 'chimes' | 'swell' | 'silent';
 type NadiPaceMode = 'fixed' | 'heart';
 type NadiTargetMode = 'auto' | 'manual' | 'open';
-type NadiDrawer = 'none' | 'sensors' | 'settings';
+type NadiDrawer = 'none' | 'sensors' | 'settings' | 'history';
 
 const STORAGE_KEY = 'bikram-nadi-v1';
 const IMMERSE_DELAY_MS = 3200;
@@ -61,6 +71,7 @@ interface NadiPrefs {
   countSec: 4 | 6 | 8;
   holdSec: NadiHoldSec;
   audioMode: NadiAudioMode;
+  haptics: boolean;
   paceMode: NadiPaceMode;
   targetMode: NadiTargetMode;
   manualRounds: number;
@@ -80,6 +91,7 @@ const DEFAULT_PREFS: NadiPrefs = {
   countSec: 6,
   holdSec: 0,
   audioMode: 'chimes',
+  haptics: true,
   paceMode: 'fixed',
   targetMode: 'auto',
   manualRounds: NADI_DEFAULT_TARGET_ROUNDS,
@@ -115,6 +127,7 @@ function restorePrefs(): NadiPrefs {
       holdSec:
         p.holdSec === 2 || p.holdSec === 4 || p.holdSec === 6 || p.holdSec === 8 ? p.holdSec : 0,
       audioMode: p.audioMode === 'swell' || p.audioMode === 'silent' ? p.audioMode : 'chimes',
+      haptics: p.haptics !== false,
       paceMode: p.paceMode === 'heart' ? 'heart' : 'fixed',
       targetMode: p.targetMode === 'manual' || p.targetMode === 'open' ? p.targetMode : 'auto',
       manualRounds: clampManualRounds(p.manualRounds),
@@ -175,7 +188,9 @@ export function NadiShodhana() {
   const [openDrawer, setOpenDrawer] = useState<NadiDrawer>('none');
   const [immersed, setImmersed] = useState(false);
   const [sessionTrace, setSessionTrace] = useState<CardHit | null>(null);
-  const [previousHit, setPreviousHit] = useState<CardHit | undefined>(undefined);
+  const [nadiHits, setNadiHits] = useState<CardHit[]>([]);
+  const [reflectingId, setReflectingId] = useState<string | null>(null);
+  const [reflectErrors, setReflectErrors] = useState<Record<string, string>>({});
   const [completedSummary, setCompletedSummary] = useState<CompletedSummary | null>(null);
   const [sessionTargetRounds, setSessionTargetRounds] = useState<number | null>(() => {
     const initial = restorePrefs();
@@ -195,8 +210,8 @@ export function NadiShodhana() {
   prefsRef.current = prefs;
   const sessionTargetRef = useRef<number | null>(sessionTargetRounds);
   sessionTargetRef.current = sessionTargetRounds;
-  const previousHitRef = useRef<CardHit | undefined>(previousHit);
-  previousHitRef.current = previousHit;
+  const nadiHitsRef = useRef<CardHit[]>(nadiHits);
+  nadiHitsRef.current = nadiHits;
   const lastStepKeyRef = useRef<string>('');
   const stepRunRef = useRef<StepRunState>(stepRun);
   stepRunRef.current = stepRun;
@@ -318,9 +333,11 @@ export function NadiShodhana() {
     void getHitsByPoseId('nadi-shodhana')
       .then((hits) => {
         if (!alive || hits.length === 0) return;
-        const latest = hits[hits.length - 1];
-        setPreviousHit(latest);
-        previousHitRef.current = latest;
+        const sorted = [...hits].sort(
+          (a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt,
+        );
+        setNadiHits(sorted);
+        nadiHitsRef.current = sorted;
       })
       .catch(() => {});
     return () => {
@@ -680,6 +697,9 @@ export function NadiShodhana() {
       if (curStep && stepKey !== lastStepKeyRef.current) {
         lastStepKeyRef.current = stepKey;
         playTransitionCue(curStep.phase, curStep.nostril, stepDurationSec);
+        if (prefsRef.current.haptics) {
+          vibratePattern(nadiHapticPattern(curStep.phase, curStep.nostril));
+        }
       }
 
       raf = requestAnimationFrame(tick);
@@ -807,8 +827,11 @@ export function NadiShodhana() {
       if (trace) {
         void recordCardHit(trace).catch(() => {});
         setSessionTrace(trace);
-        setPreviousHit(trace);
-        previousHitRef.current = trace;
+        setNadiHits((prev) => {
+          const next = [...prev, trace];
+          nadiHitsRef.current = next;
+          return next;
+        });
       }
 
       const outcome = recordNadiOutcome(
@@ -840,6 +863,9 @@ export function NadiShodhana() {
       });
       if (opts.naturalFinish) {
         playClosingChime();
+        if (prefsRef.current.haptics) {
+          vibratePattern(NADI_CLOSING_HAPTIC);
+        }
       }
     },
     [buildSessionTrace, flushCalibSample, playClosingChime, resetSession],
@@ -1023,10 +1049,62 @@ export function NadiShodhana() {
         ? `${effectiveTargetRounds} rounds`
         : 'Open session';
 
+  const handleReflectHit = useCallback(async (hit: CardHit) => {
+    setReflectingId(hit.id);
+    setReflectErrors((prev) => {
+      if (!(hit.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[hit.id];
+      return next;
+    });
+    try {
+      const label = hit.segments[0]?.label || 'Nadi Shodhana';
+      const { note } = await requestSessionReflection(hit, nadiHitsRef.current, label);
+      const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
+      await recordCardHit(updated).catch(() => {});
+      setNadiHits((prev) => {
+        const next = prev.map((h) => (h.id === hit.id ? updated : h));
+        nadiHitsRef.current = next;
+        return next;
+      });
+      setSessionTrace((prev) => (prev && prev.id === hit.id ? updated : prev));
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Could not reach field-note reflection right now.';
+      setReflectErrors((prev) => ({ ...prev, [hit.id]: message }));
+    } finally {
+      setReflectingId((prev) => (prev === hit.id ? null : prev));
+    }
+  }, []);
+
   const twilightOpacity = Math.sin(Math.min(1, kumbhakaRadiance) * Math.PI) * 0.9;
   const invertOpacity = Math.max(0, Math.min(1, (kumbhakaRadiance - 0.16) / 0.84));
   const isSolarBright = kumbhakaRadiance >= 0.56;
   const isPausedMidSession = !running && elapsedSec > 0 && completedSummary === null;
+
+  useEffect(() => {
+    if (!running && !isPausedMidSession) return;
+    return syncMediaSession({
+      title: 'Nadi Shodhana',
+      artist: snap.label,
+      playing: running,
+      onPlay: toggleRun,
+      onPause: toggleRun,
+    });
+  }, [running, isPausedMidSession, snap.label, toggleRun]);
+
+  const previousHitById = useMemo(() => {
+    const map = new Map<string, CardHit>();
+    for (let i = 1; i < nadiHits.length; i++) {
+      map.set(nadiHits[i].id, nadiHits[i - 1]);
+    }
+    return map;
+  }, [nadiHits]);
+
+  const recentNadiHistory = useMemo(
+    () => [...nadiHits].reverse().slice(0, 12),
+    [nadiHits],
+  );
 
   return (
     <div
@@ -1101,6 +1179,14 @@ export function NadiShodhana() {
             <button
               type="button"
               className="ns-toggle"
+              aria-expanded={openDrawer === 'history'}
+              onClick={() => setOpenDrawer((d) => (d === 'history' ? 'none' : 'history'))}
+            >
+              {nadiHits.length > 0 ? `History (${nadiHits.length})` : 'History'}
+            </button>
+            <button
+              type="button"
+              className="ns-toggle"
               aria-expanded={openDrawer === 'settings'}
               onClick={() => setOpenDrawer((d) => (d === 'settings' ? 'none' : 'settings'))}
             >
@@ -1152,6 +1238,14 @@ export function NadiShodhana() {
                     Swap In/Out
                   </button>
                 )}
+                {sensors.lastHrDeviceName && sensors.hrStatus !== 'connected' && sensors.btSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void sensors.reconnectLastHr()}
+                  >
+                    Reconnect {sensors.lastHrDeviceName}
+                  </button>
+                )}
               </div>
               {sensors.availableMics.length > 0 && (
                 <select
@@ -1187,6 +1281,43 @@ export function NadiShodhana() {
                 Advanced sensor diagnostics
               </Link>
             </div>
+          </section>
+        )}
+
+        {openDrawer === 'history' && (
+          <section className="ns-panel ns-history-panel" aria-label="Nadi Shodhana session history">
+            <div className="ns-panel-head">
+              <span className="ns-panel-title">Recent Nadi sessions</span>
+              <button
+                type="button"
+                className="ns-panel-close"
+                onClick={() => setOpenDrawer('none')}
+              >
+                Done
+              </button>
+            </div>
+            {nadiHits.length === 0 ? (
+              <p className="ns-note">Completed sessions and field notes will collect here.</p>
+            ) : (
+              <>
+                <TrendSparklines hits={nadiHits.slice(-14)} tone="stage" />
+                <div className="ns-history-list">
+                  {recentNadiHistory.map((h) => (
+                    <div key={h.id} className="ns-trace-wrap ns-trace-full">
+                      <CardTrace
+                        hit={h}
+                        previousHit={previousHitById.get(h.id)}
+                        label={h.segments[0]?.label || 'Nadi Shodhana'}
+                        showDate
+                        onReflect={() => void handleReflectHit(h)}
+                        reflecting={reflectingId === h.id}
+                        reflectError={reflectErrors[h.id] ?? null}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </section>
         )}
 
@@ -1347,6 +1478,13 @@ export function NadiShodhana() {
                 >
                   Silent
                 </button>
+                <button
+                  type="button"
+                  aria-pressed={prefs.haptics}
+                  onClick={() => setPrefs((p) => ({ ...p, haptics: !p.haptics }))}
+                >
+                  Haptic cues {prefs.haptics ? 'On' : 'Off'}
+                </button>
               </div>
             </div>
           </section>
@@ -1437,8 +1575,11 @@ export function NadiShodhana() {
               <div className="ns-trace-wrap">
                 <CardTrace
                   hit={sessionTrace}
-                  previousHit={previousHit && previousHit.id !== sessionTrace.id ? previousHit : undefined}
+                  previousHit={previousHitById.get(sessionTrace.id)}
                   label={`Nadi Shodhana · ${completedSummary?.completedRounds ?? snap.round} round${(completedSummary?.completedRounds ?? snap.round) === 1 ? '' : 's'}`}
+                  onReflect={() => void handleReflectHit(sessionTrace)}
+                  reflecting={reflectingId === sessionTrace.id}
+                  reflectError={reflectErrors[sessionTrace.id] ?? null}
                 />
               </div>
             )}
@@ -1456,6 +1597,9 @@ export function NadiShodhana() {
                   Keep going (+2)
                 </button>
               )}
+              <Link to="/practice" className="ns-secondary ns-bridge-link">
+                Continue to 26 &amp; 2 →
+              </Link>
             </>
           ) : (
             <>

@@ -31,6 +31,7 @@ export interface HeartRateClientCallbacks {
 
 export interface HeartRateClient {
   connect(opts?: { acceptAllDevices?: boolean }): Promise<{ deviceName: string; deviceId: string }>;
+  reconnectLast(preferredDeviceId?: string): Promise<{ deviceName: string; deviceId: string } | null>;
   disconnect(): void;
 }
 
@@ -63,6 +64,7 @@ interface BluetoothLike {
     acceptAllDevices?: boolean;
     optionalServices?: Array<string | number>;
   }): Promise<BleDeviceLike>;
+  getDevices?: () => Promise<BleDeviceLike[]>;
 }
 
 function getBluetooth(): BluetoothLike | null {
@@ -214,6 +216,26 @@ export function createHeartRateClient(callbacks: HeartRateClientCallbacks = {}):
     }
   }
 
+  async function attachDevice(chosen: BleDeviceLike): Promise<{ deviceName: string; deviceId: string }> {
+    device = chosen;
+    chosen.addEventListener('gattserverdisconnected', onDisconnected);
+
+    if (!chosen.gatt) {
+      throw new Error('Selected device does not expose a GATT server.');
+    }
+
+    const server = await chosen.gatt.connect();
+    const service = await server.getPrimaryService('heart_rate');
+    const char = await service.getCharacteristic('heart_rate_measurement');
+    characteristic = char;
+    char.addEventListener('characteristicvaluechanged', onCharacteristicValueChanged);
+    await char.startNotifications();
+
+    const deviceName = chosen.name?.trim() || 'Unnamed BLE Heart Rate Sensor';
+    callbacks.onStatus?.('connected', deviceName);
+    return { deviceName, deviceId: chosen.id };
+  }
+
   return {
     async connect(opts?: { acceptAllDevices?: boolean }) {
       const bt = getBluetooth();
@@ -236,28 +258,34 @@ export function createHeartRateClient(callbacks: HeartRateClientCallbacks = {}):
               filters: [{ services: ['heart_rate'] }],
             });
 
-        device = chosen;
-        chosen.addEventListener('gattserverdisconnected', onDisconnected);
-
-        if (!chosen.gatt) {
-          throw new Error('Selected device does not expose a GATT server.');
-        }
-
-        const server = await chosen.gatt.connect();
-        const service = await server.getPrimaryService('heart_rate');
-        const char = await service.getCharacteristic('heart_rate_measurement');
-        characteristic = char;
-        char.addEventListener('characteristicvaluechanged', onCharacteristicValueChanged);
-        await char.startNotifications();
-
-        const deviceName = chosen.name?.trim() || 'Unnamed BLE Heart Rate Sensor';
-        callbacks.onStatus?.('connected', deviceName);
-        return { deviceName, deviceId: chosen.id };
+        return await attachDevice(chosen);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Failed to connect to BLE sensor.';
         const cancelled = err instanceof DOMException && err.name === 'NotFoundError';
         callbacks.onStatus?.(cancelled ? 'idle' : 'error', cancelled ? undefined : message);
         throw err;
+      }
+    },
+
+    async reconnectLast(preferredDeviceId?: string) {
+      const bt = getBluetooth();
+      if (!bt || typeof bt.getDevices !== 'function') return null;
+
+      manualDisconnect = false;
+      cleanupListeners();
+      try {
+        const devices = await bt.getDevices();
+        if (!Array.isArray(devices) || devices.length === 0) return null;
+        const target =
+          (preferredDeviceId ? devices.find((d) => d.id === preferredDeviceId) : undefined) ??
+          devices[0];
+        if (!target) return null;
+        callbacks.onStatus?.('connecting');
+        return await attachDevice(target);
+      } catch {
+        cleanupListeners();
+        callbacks.onStatus?.('idle');
+        return null;
       }
     },
 

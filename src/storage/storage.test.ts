@@ -161,6 +161,26 @@ describe('deckStats', () => {
     expect(clipped[1].recommendedBreaths).toBe(1);
   });
 
+  it('round-trips poseOrder 0 Nadi Shodhana hits and cached reflections through JSON backup', async () => {
+    const nadi = makeHit({
+      id: 'nadi-r1',
+      poseId: 'nadi-shodhana',
+      poseOrder: 0,
+      dateKey: '2026-12-30',
+      reflection: 'Your breathing stayed even across all rounds.',
+      reflectionAt: 1798667000000,
+    });
+    await recordCardHit(nadi);
+    const json = await exportCardHitsJson();
+    await clearAllCardHits();
+    const res = await importCardHitsJson(json);
+    expect(res.imported).toBe(1);
+    const all = await getAllCardHits();
+    expect(all[0].poseOrder).toBe(0);
+    expect(all[0].reflection).toBe('Your breathing stayed even across all rounds.');
+    expect(all[0].reflectionAt).toBe(1798667000000);
+  });
+
   it('ignores non-sequence nadi-shodhana records when computing 26 & 2 deck stats', () => {
     const stats = summarizeDeck(
       [

@@ -14,6 +14,7 @@ import {
   segmentAtGlobalSec,
   sequenceFromProgram,
   snapshotAt,
+  syncMediaSession,
 } from '../pacer';
 import type {
   BreathAudioStyle,
@@ -28,6 +29,7 @@ import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
 import { BreathCalibration } from '../components/BreathCalibration';
 import { CardTrace } from '../components/CardTrace';
+import { TrendSparklines } from '../components/TrendSparklines';
 import { PoseFigure } from '../components/PoseFigure';
 import { PoseMotion } from '../components/PoseMotion';
 import { preloadRig } from '../components/rigPreload';
@@ -48,6 +50,7 @@ import {
   importCardHitsJson,
   localDateKey,
   recordCardHit,
+  requestSessionReflection,
   summarizeDeck,
 } from '../storage';
 import type {
@@ -333,6 +336,9 @@ export function Practice() {
   const [loggedToast, setLoggedToast] = useState<string | null>(null);
   const [completedLabel, setCompletedLabel] = useState<string>('Practice complete');
   const [completedNextOrder, setCompletedNextOrder] = useState<number | null>(null);
+  const [reflectingId, setReflectingId] = useState<string | null>(null);
+  const [reflectErrors, setReflectErrors] = useState<Record<string, string>>({});
+  const cardHitsRef = useRef<CardHit[]>([]);
 
   const engineRef = useRef<ClassAudioEngine | null>(null);
   const lockRef = useRef<WakeLock | null>(null);
@@ -899,6 +905,47 @@ export function Practice() {
       .slice(0, 20);
   }, [cardHits, prefs.coverageWindow]);
 
+  cardHitsRef.current = cardHits;
+  const poseTrendHits = useMemo(
+    () => cardHits.filter((h) => h.poseOrder > 0).slice(-14),
+    [cardHits],
+  );
+
+  const handleReflectHit = useCallback(async (hit: CardHit, label: string) => {
+    setReflectingId(hit.id);
+    setReflectErrors((prev) => {
+      if (!(hit.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[hit.id];
+      return next;
+    });
+    try {
+      const { note } = await requestSessionReflection(hit, cardHitsRef.current, label);
+      const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
+      await recordCardHit(updated).catch(() => {});
+      setCardHits((prev) => prev.map((h) => (h.id === hit.id ? updated : h)));
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Could not reach field-note reflection right now.';
+      setReflectErrors((prev) => ({ ...prev, [hit.id]: message }));
+    } finally {
+      setReflectingId((prev) => (prev === hit.id ? null : prev));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!inSession) return;
+    return syncMediaSession({
+      title: snapshot.pose.englishName,
+      artist: '26 & 2 Practice',
+      playing: state === 'active',
+      onPlay: togglePause,
+      onPause: togglePause,
+      onNext: () => skipPose(1),
+      onPrevious: () => skipPose(-1),
+    });
+  }, [inSession, snapshot.pose.englishName, state, togglePause, skipPose]);
+
   const handleExport = useCallback(async () => {
     try {
       const json = await exportCardHitsJson();
@@ -1422,6 +1469,14 @@ export function Practice() {
                 >
                   {sensors.micActive ? 'Breath mic On' : 'Breath mic Off'}
                 </button>
+                {sensors.lastHrDeviceName && sensors.hrStatus !== 'connected' && sensors.btSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void sensors.reconnectLastHr()}
+                  >
+                    Reconnect {sensors.lastHrDeviceName}
+                  </button>
+                )}
               </div>
               {sensors.hrStatus === 'connected' && sensors.hrDeviceName && (
                 <p className="pr-transfer-msg">{sensors.hrDeviceName} · tap HR button to disconnect.</p>
@@ -1501,6 +1556,7 @@ export function Practice() {
               {recentWindowHits.length} card{recentWindowHits.length === 1 ? '' : 's'}
             </span>
           </div>
+          <TrendSparklines hits={poseTrendHits} tone="surface" />
           <div className="pr-rail-list">
             {recentWindowHits.map((hit) => {
               const pose = poses.find((p) => p.id === hit.poseId);
@@ -1550,6 +1606,9 @@ export function Practice() {
                         previousHit={previousHitById.get(hit.id)}
                         label={label}
                         showDate={prefs.coverageWindow === '7d'}
+                        onReflect={() => void handleReflectHit(hit, label)}
+                        reflecting={reflectingId === hit.id}
+                        reflectError={reflectErrors[hit.id] ?? null}
                       />
                       <div className="pr-hit-actions">
                         <button

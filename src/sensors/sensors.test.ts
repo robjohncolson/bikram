@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildPersonalBreathProfile,
   buildProfileFromLabeledSamples,
@@ -6,9 +6,11 @@ import {
   classifyWithProfileConfidence,
   computeBandSpectralFeatures,
   createBreathDetector,
+  createHeartRateClient,
   createPhysicalEntropySource,
   isCueWindowAt,
   isLikelyBluetoothMic,
+  micProfileKey,
   mixEntropyPool,
   parseHeartRateMeasurement,
   readNormalizedEntropy,
@@ -774,6 +776,55 @@ describe('physical entropy engine', () => {
       expect(f.flicker).toBeLessThanOrEqual(1);
       expect(f.shimmer).toBeGreaterThanOrEqual(0);
       expect(f.shimmer).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('per-mic profile keys and BLE reconnectLast', () => {
+  it('normalizes device IDs and labels cleanly into stable profile keys', () => {
+    expect(micProfileKey('abc-123', 'Powerbeats Pro')).toBe('id:abc-123');
+    expect(micProfileKey('default', 'Built-in Mic')).toBe('label:built-in mic');
+    expect(micProfileKey('communications', 'Default')).toBe('default');
+    expect(micProfileKey('', '')).toBe('default');
+  });
+
+  it('reconnects silently to a previously paired BLE HR device when getDevices exposes it', async () => {
+    const startNotifications = vi.fn(async () => char);
+    const char = Object.assign(new EventTarget(), {
+      value: null as DataView | null,
+      startNotifications,
+      stopNotifications: vi.fn(async () => char),
+    });
+    const fakeDevice = Object.assign(new EventTarget(), {
+      id: 'polar-h10',
+      name: 'Polar H10',
+      gatt: {
+        connected: true,
+        connect: vi.fn(async () => ({
+          connected: true,
+          disconnect: vi.fn(),
+          getPrimaryService: vi.fn(async () => ({
+            getCharacteristic: vi.fn(async () => char),
+          })),
+        })),
+        disconnect: vi.fn(),
+      },
+    });
+    const origNav = globalThis.navigator;
+    vi.stubGlobal('navigator', {
+      bluetooth: {
+        requestDevice: vi.fn(),
+        getDevices: vi.fn(async () => [fakeDevice]),
+      },
+    });
+    try {
+      const client = createHeartRateClient();
+      const connected = await client.reconnectLast('polar-h10');
+      expect(connected).toEqual({ deviceId: 'polar-h10', deviceName: 'Polar H10' });
+      expect(startNotifications).toHaveBeenCalledTimes(1);
+      client.disconnect();
+    } finally {
+      vi.stubGlobal('navigator', origNav);
     }
   });
 });
