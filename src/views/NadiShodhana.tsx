@@ -274,9 +274,13 @@ export function NadiShodhana() {
   useEffect(() => {
     const lock = createWakeLock();
     lockRef.current = lock;
+    if (typeof document !== 'undefined') document.body.dataset.nadi = 'true';
     return () => {
       lock.dispose();
-      if (typeof document !== 'undefined') document.body.dataset.trataka = '';
+      if (typeof document !== 'undefined') {
+        delete document.body.dataset.nadi;
+        document.body.dataset.trataka = '';
+      }
       if (audioCtxRef.current) {
         void audioCtxRef.current.close().catch(() => {});
         audioCtxRef.current = null;
@@ -631,11 +635,6 @@ export function NadiShodhana() {
     setBreathWarmth((prev) => (Math.abs(next.warmth - prev) > 0.001 ? next.warmth : prev));
   }, [warmthActive, warmthPhaseKey, breathSync]);
 
-  const hrPeriodSec =
-    sensors.liveBpm !== null && sensors.liveBpm >= 35 && sensors.liveBpm <= 220
-      ? 60 / sensors.liveBpm
-      : null;
-
   const canReconnectHr =
     sensors.hadHrConnection &&
     (sensors.hrStatus === 'disconnected' || sensors.hrStatus === 'error');
@@ -646,6 +645,15 @@ export function NadiShodhana() {
       data-sync={breathSync}
       data-immersed={immersed ? 'true' : undefined}
     >
+      <BreathSparkles
+        fullscreen
+        active={running && sensors.micActive}
+        plannedPhase={running ? snap.phase : 'rest'}
+        breathSync={breathSync}
+        intensity={sensors.breathDraft}
+        warmth={breathWarmth}
+        size={380}
+      />
       <div className="ns-shell">
         <header className="ns-top">
           <div>
@@ -850,13 +858,6 @@ export function NadiShodhana() {
 
         <main className="ns-stage">
           <div className="ns-flame-box">
-            {hrPeriodSec !== null && running && (
-              <div
-                className="ns-hr-halo"
-                style={{ '--hr-period': `${hrPeriodSec.toFixed(3)}s` } as React.CSSProperties}
-                aria-hidden="true"
-              />
-            )}
             <CandleFlame
               entropy={sensors.entropy}
               plannedPhase={running ? snap.phase : 'rest'}
@@ -866,16 +867,9 @@ export function NadiShodhana() {
               liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
               breathDraft={sensors.breathDraft}
               warmth={breathWarmth}
+              bareFlame
               paused={!running && elapsedSec > 0}
               size={340}
-            />
-            <BreathSparkles
-              active={running && sensors.micActive}
-              plannedPhase={running ? snap.phase : 'rest'}
-              breathSync={breathSync}
-              intensity={sensors.breathDraft}
-              warmth={breathWarmth}
-              size={380}
             />
           </div>
 

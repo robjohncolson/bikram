@@ -257,6 +257,63 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     const ev = d.push(3.4, -24);
     expect(ev.triggered?.confidence).toBe('noisy');
   });
+
+  it('uses 35th-percentile calibration so a single warmup breath does not raise the noise floor', () => {
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 2 });
+    d.push(0.0, -64);
+    d.push(0.5, -63);
+    d.push(1.0, -40); // single breath / rustle during warmup
+    d.push(1.5, -42);
+    const last = d.push(2.0, -63);
+    expect(last.calibrating).toBe(false);
+    expect(last.floorDb).toBeLessThanOrEqual(-62);
+  });
+
+  it('rejects pure tonal chimes via spectral flatness while catching soft quiet-room nasal breaths', () => {
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 1 });
+    d.push(0, -60);
+    d.push(1, -60);
+
+    // Pure sine chime (flatness 0.02) stays quiet
+    expect(
+      d.push(1.5, -42, { centroidHz: 432, highLowRatioDb: -6, flatness: 0.02 }).liveState,
+    ).toBe('quiet');
+    expect(
+      d.push(2.0, -42, { centroidHz: 432, highLowRatioDb: -6, flatness: 0.02 }).liveState,
+    ).toBe('quiet');
+
+    // Soft +4.6 dB turbulent nasal breath (flatness 0.4) is detected in quiet room (-60 dB floor)
+    const soft = d.push(2.5, -55.4, { centroidHz: 1700, highLowRatioDb: 2.5, flatness: 0.4 });
+    expect(soft.liveState).toBe('inhaling');
+    d.push(3.2, -55.4, { centroidHz: 1700, highLowRatioDb: 2.5, flatness: 0.4 });
+    const done = d.push(3.6, -60);
+    expect(done.triggered?.phase).toBe('inhale');
+  });
+
+  it('self-heals polarity with a calibrated profile when a soft breath is missed', () => {
+    const profile = buildPersonalBreathProfile([
+      { phase: 'inhale', centroidHz: 1850, highLowRatioDb: 4.5, snrDb: 14.0, durationSec: 3.0 },
+      { phase: 'exhale', centroidHz: 950, highLowRatioDb: -3.5, snrDb: 28.0, durationSec: 3.0 },
+    ])!;
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 1, profile });
+    d.push(0, -80);
+    d.push(1, -80);
+
+    // Breath #1: exhale
+    d.push(2.0, -52, { centroidHz: 950, highLowRatioDb: -3.5, flatness: 0.35 });
+    d.push(4.0, -52, { centroidHz: 950, highLowRatioDb: -3.5, flatness: 0.35 });
+    expect(d.push(4.4, -80).triggered?.phase).toBe('exhale');
+
+    // Breath #2: inhale
+    d.push(5.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.45 });
+    d.push(7.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.45 });
+    expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+
+    // Missed soft exhale -> next heard breath is unmistakably another inhale!
+    d.push(8.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.45 });
+    d.push(10.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.45 });
+    expect(d.push(10.4, -80).triggered?.phase).toBe('inhale');
+  });
 });
 
 describe('isLikelyBluetoothMic', () => {

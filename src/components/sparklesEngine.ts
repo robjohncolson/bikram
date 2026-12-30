@@ -10,6 +10,12 @@ export interface SparkleParticle {
   life: number;
   radius: number;
   twinklePhase: number;
+  twinkleSpeed: number;
+  twinkleDepth: number;
+  wanderAngle: number;
+  wanderRate: number;
+  colorIdx: number;
+  nurtured: number;
   kind: 'inhale' | 'exhale';
   warmth: number;
 }
@@ -79,6 +85,9 @@ export interface SparkleStepInput {
   spawnCarry: number;
   dt: number;
   size: number;
+  width?: number;
+  height?: number;
+  wanderBounds?: 'ring' | 'viewport';
   active: boolean;
   plannedPhase: SparklePhase;
   breathSync: SparkleSync;
@@ -92,11 +101,15 @@ export interface SparkleStepOutput {
   spawnCarry: number;
 }
 
-export const SPARKLE_MAX_PARTICLES = 130;
+export const SPARKLE_PALETTE_SIZE = 7;
+export const SPARKLE_MAX_PARTICLES = 150;
 export const SPARKLE_MIN_LIFE = 1.6;
-export const SPARKLE_MAX_LIFE = 14.0;
+export const SPARKLE_MAX_LIFE = 24.0;
 export const SPARKLE_COUNTER_DECAY_RATE = 2.2;
 export const SPARKLE_COUNTER_LIFE_SHRINK = 2.8;
+
+const INHALE_COLOR_POOL = [0, 3, 4, 5, 1, 0, 3] as const;
+const EXHALE_COLOR_POOL = [1, 2, 6, 0, 5, 1, 2] as const;
 
 export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   const {
@@ -106,9 +119,12 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     plannedPhase,
     breathSync,
     intensity,
+    wanderBounds = 'ring',
     random = Math.random,
   } = input;
 
+  const w = input.width ?? size;
+  const h = input.height ?? size;
   const safeDt = Math.max(0, Math.min(0.1, dt));
   const clampedIntensity = Math.max(0, Math.min(1, intensity));
   const warmth = Math.max(0, Math.min(1, input.warmth ?? 0));
@@ -123,15 +139,17 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     ? Math.pow(0.18, safeDt)
     : isCounter
       ? Math.pow(0.35, safeDt)
-      : isAlignedBreath
-        ? Math.pow(0.72, safeDt)
-        : Math.pow(0.55, safeDt);
+      : wanderBounds === 'viewport'
+        ? Math.pow(isAlignedBreath ? 0.82 : 0.76, safeDt)
+        : Math.pow(isAlignedBreath ? 0.72 : 0.55, safeDt);
 
-  const cx = size / 2;
-  const cy = size / 2;
+  const cx = w / 2;
+  const cy = h / 2;
   const outerBound = size * 0.47;
   const innerBound = size * 0.14;
   const containAccel = size * 0.06 * safeDt;
+  const viewportMargin = 24;
+  const maxSpeed = size * 0.14;
 
   const next: SparkleParticle[] = [];
   for (const p of input.particles) {
@@ -139,7 +157,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     if (isAlignedBreath) {
       life = Math.min(
         SPARKLE_MAX_LIFE,
-        p.life + (0.5 + warmth * 0.55 + clampedIntensity * 0.25) * safeDt,
+        p.life + (0.55 + warmth * 0.6 + clampedIntensity * 0.25) * safeDt,
       );
     } else if (isHoldAligned) {
       life = Math.min(SPARKLE_MAX_LIFE, p.life + 0.35 * safeDt);
@@ -166,39 +184,97 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     if (age >= life) continue;
 
     let particleWarmth = p.warmth ?? 0;
+    let nurtured = p.nurtured ?? 0;
     if (isAlignedBreath || isHoldAligned) {
       particleWarmth += (warmth - particleWarmth) * Math.min(1, safeDt * 0.8);
+      nurtured = Math.min(1, nurtured + safeDt * (0.09 + warmth * 0.08));
     } else if (isCounter) {
       particleWarmth = Math.max(0, particleWarmth - safeDt * 1.2);
+      nurtured = Math.max(0, nurtured - safeDt * 0.4);
     }
 
+    const wanderAngle = (p.wanderAngle ?? 0) + (p.wanderRate ?? 0) * safeDt;
     let vx = p.vx * velDamp;
     let vy = p.vy * velDamp;
-    const x = p.x + vx * safeDt;
-    const y = p.y + vy * safeDt;
-    const dx = x - cx;
-    const dy = y - cy;
-    const dist = Math.hypot(dx, dy);
-    if (dist > 0) {
-      if (dist > outerBound) {
-        vx -= (dx / dist) * containAccel;
-        vy -= (dy / dist) * containAccel;
-      } else if (dist < innerBound) {
-        vx += (dx / dist) * containAccel;
-        vy += (dy / dist) * containAccel;
-      }
-    }
 
-    next.push({
-      ...p,
-      x,
-      y,
-      vx,
-      vy,
-      age,
-      life,
-      warmth: particleWarmth,
-    });
+    if (wanderBounds === 'viewport') {
+      if (!isHoldAligned) {
+        const wanderAccel = size * 0.045 * safeDt;
+        vx += Math.cos(wanderAngle) * wanderAccel;
+        vy += Math.sin(wanderAngle) * wanderAccel;
+      }
+      const dxC = p.x - cx;
+      const dyC = p.y - cy;
+      const distC = Math.hypot(dxC, dyC);
+      if (isAlignedBreath && distC > 1) {
+        const breeze =
+          plannedPhase === 'inhale'
+            ? -size * 0.025 * safeDt
+            : size * 0.03 * safeDt;
+        vx += (dxC / distC) * breeze;
+        vy += (dyC / distC) * breeze;
+      }
+      const x = p.x + vx * safeDt;
+      const y = p.y + vy * safeDt;
+      const marginPush = size * 0.09 * safeDt;
+      if (x < viewportMargin) vx += marginPush;
+      else if (x > w - viewportMargin) vx -= marginPush;
+      if (y < viewportMargin) vy += marginPush;
+      else if (y > h - viewportMargin) vy -= marginPush;
+
+      const speed = Math.hypot(vx, vy);
+      if (speed > maxSpeed) {
+        const scale = maxSpeed / speed;
+        vx *= scale;
+        vy *= scale;
+      }
+
+      next.push({
+        ...p,
+        x,
+        y,
+        vx,
+        vy,
+        age,
+        life,
+        wanderAngle,
+        nurtured,
+        warmth: particleWarmth,
+      });
+    } else {
+      if (!isHoldAligned) {
+        const ringCurl = size * 0.02 * safeDt;
+        vx += Math.cos(wanderAngle) * ringCurl;
+        vy += Math.sin(wanderAngle) * ringCurl;
+      }
+      const x = p.x + vx * safeDt;
+      const y = p.y + vy * safeDt;
+      const dx = x - cx;
+      const dy = y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 0) {
+        if (dist > outerBound) {
+          vx -= (dx / dist) * containAccel;
+          vy -= (dy / dist) * containAccel;
+        } else if (dist < innerBound) {
+          vx += (dx / dist) * containAccel;
+          vy += (dy / dist) * containAccel;
+        }
+      }
+
+      next.push({
+        ...p,
+        x,
+        y,
+        vx,
+        vy,
+        age,
+        life,
+        wanderAngle,
+        nurtured,
+        warmth: particleWarmth,
+      });
+    }
   }
 
   let spawnCarry = input.spawnCarry;
@@ -213,6 +289,8 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     for (let i = 0; i < count && next.length < activeCap; i++) {
       const angle = random() * Math.PI * 2;
       const isInhale = plannedPhase === 'inhale';
+      const pool = isInhale ? INHALE_COLOR_POOL : EXHALE_COLOR_POOL;
+      const colorIdx = pool[Math.floor(random() * pool.length) % pool.length];
       const dist = isInhale
         ? size * (0.4 + random() * 0.07)
         : size * (0.22 + random() * 0.1);
@@ -228,8 +306,14 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         vy: Math.sin(angle) * speed * dir + Math.cos(angle) * tangent - size * 0.012,
         age: 0,
         life,
-        radius: 1.8 + random() * 2.4 + clampedIntensity * 0.8 + warmth * 0.55,
+        radius: 0.85 + random() * 1.05 + clampedIntensity * 0.25 + warmth * 0.25,
         twinklePhase: random() * Math.PI * 2,
+        twinkleSpeed: 2.6 + random() * 4.2,
+        twinkleDepth: 0.45 + random() * 0.37,
+        wanderAngle: random() * Math.PI * 2,
+        wanderRate: (random() - 0.5) * 2.8,
+        colorIdx,
+        nurtured: 0,
         kind: isInhale ? 'inhale' : 'exhale',
         warmth,
       });
@@ -241,6 +325,8 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
 
     for (let i = 0; i < count && next.length < 24; i++) {
       const angle = random() * Math.PI * 2;
+      const colorIdx =
+        INHALE_COLOR_POOL[Math.floor(random() * INHALE_COLOR_POOL.length) % INHALE_COLOR_POOL.length];
       const dist = size * (0.33 + random() * 0.11);
       const drift = (random() - 0.5) * size * 0.01;
       const life = Math.min(SPARKLE_MAX_LIFE, 3.0 + random() * 1.2 + warmth * 2.5);
@@ -252,8 +338,14 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         vy: Math.sin(angle) * drift,
         age: 0,
         life,
-        radius: 1.8 + random() * 2.2 + warmth * 0.55,
+        radius: 0.85 + random() * 0.95 + warmth * 0.22,
         twinklePhase: random() * Math.PI * 2,
+        twinkleSpeed: 2.6 + random() * 4.2,
+        twinkleDepth: 0.45 + random() * 0.37,
+        wanderAngle: random() * Math.PI * 2,
+        wanderRate: (random() - 0.5) * 2.8,
+        colorIdx,
+        nurtured: 0,
         kind: 'inhale',
         warmth,
       });

@@ -39,6 +39,9 @@
   --cm-primary-text: #1b120b;
   --cm-primary-hover: #eb8654;
 
+  /* Pure pitch black for Trataka candle focus in both themes. */
+  --trataka-bg: #000000;
+
   /* type */
   --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
   --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;

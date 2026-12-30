@@ -11,6 +11,7 @@ export interface CandleFlameProps {
   liveBpm: number | null;
   breathDraft: number;
   warmth?: number;
+  bareFlame?: boolean;
   paused?: boolean;
   size?: number;
 }
@@ -39,6 +40,7 @@ export function CandleFlame({
   liveBpm,
   breathDraft,
   warmth = 0,
+  bareFlame = false,
   paused = false,
   size = 320,
 }: CandleFlameProps) {
@@ -51,6 +53,7 @@ export function CandleFlame({
     liveBpm,
     breathDraft,
     warmth,
+    bareFlame,
     paused,
     size,
   });
@@ -62,6 +65,7 @@ export function CandleFlame({
     liveBpm,
     breathDraft,
     warmth,
+    bareFlame,
     paused,
     size,
   };
@@ -152,100 +156,110 @@ export function CandleFlame({
       const k = Math.max(0, syncBlend);
       const alphaBase = Math.min(0.85, 0.24 + breathSwell * 0.16 + k * 0.14 + beatFlash * 0.08 + warmthBlend * 0.09);
       halo.addColorStop(0, `rgba(255, 198, 108, ${alphaBase.toFixed(3)})`);
-      halo.addColorStop(0.42, `rgba(226, 118, 52, ${(alphaBase * 0.52).toFixed(3)})`);
-      halo.addColorStop(1, 'rgba(120, 48, 18, 0)');
+      halo.addColorStop(0.42, `rgba(226, 118, 52, ${(alphaBase * (p.bareFlame ? 0.42 : 0.52)).toFixed(3)})`);
+      halo.addColorStop(1, p.bareFlame ? 'rgba(0, 0, 0, 0)' : 'rgba(120, 48, 18, 0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(cx, flameCenterY, haloRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // 2. Strong expanding Heart-Rate Pulse Rings radiating from the flame core
-      if (validBpm !== null) {
-        const ringColor = '240, 145, 86';
-        for (const offset of [0, 0.5]) {
-          const ph = (beatPhase + offset) % 1;
-          const r = p.size * (0.1 + ph * 0.36);
-          const alpha = (1 - ph) * (offset === 0 ? 0.58 : 0.26);
-          ctx.strokeStyle = `rgba(${ringColor}, ${alpha.toFixed(3)})`;
-          ctx.lineWidth = offset === 0 ? 2.4 : 1.4;
+      if (!p.bareFlame) {
+        // 2. Strong expanding Heart-Rate Pulse Rings radiating from the flame core
+        if (validBpm !== null) {
+          const ringColor = '240, 145, 86';
+          for (const offset of [0, 0.5]) {
+            const ph = (beatPhase + offset) % 1;
+            const r = p.size * (0.1 + ph * 0.36);
+            const alpha = (1 - ph) * (offset === 0 ? 0.58 : 0.26);
+            ctx.strokeStyle = `rgba(${ringColor}, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = offset === 0 ? 2.4 : 1.4;
+            ctx.beginPath();
+            ctx.arc(cx, flameCenterY, r, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+
+        // 3. Peripheral Left (Ida) / Right (Pingala) Nostril Flow Arcs
+        const arcR = p.size * 0.42;
+        const drawNostrilArc = (side: 'left' | 'right') => {
+          const active = p.activeNostril === side || p.activeNostril === 'both';
+          const isLeft = side === 'left';
+          const color = isLeft ? '130, 186, 236' : '240, 146, 86';
+
+          // Faint resting guide arc
+          const startA = isLeft ? Math.PI * 0.68 : Math.PI * 0.32;
+          const endA = isLeft ? Math.PI * 1.32 : -Math.PI * 0.32;
+          ctx.strokeStyle = `rgba(${color}, ${active ? '0.18' : '0.07'})`;
+          ctx.lineWidth = 2;
+          ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.arc(cx, flameCenterY, r, 0, Math.PI * 2);
+          ctx.arc(cx, flameCenterY, arcR, startA, endA, !isLeft);
           ctx.stroke();
-        }
+
+          if (!active) return;
+
+          // Active sweep rising on inhale, descending on exhale
+          const span = Math.PI * 0.64;
+          const amt =
+            p.plannedPhase === 'inhale'
+              ? easedProg
+              : p.plannedPhase === 'exhale'
+                ? 1 - easedProg
+                : 1;
+          const swept = Math.max(0.05, span * amt);
+          ctx.strokeStyle = `rgba(${color}, ${(0.45 + amt * 0.45).toFixed(3)})`;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          if (isLeft) {
+            ctx.arc(cx, flameCenterY, arcR, startA, startA + swept, false);
+          } else {
+            ctx.arc(cx, flameCenterY, arcR, startA, startA - swept, true);
+          }
+          ctx.stroke();
+        };
+        drawNostrilArc('left');
+        drawNostrilArc('right');
+
+        // 4. Candle wax body & glowing melted wax pool
+        const candleW = p.size * 0.145;
+        const candleH = p.size * 0.2;
+        const waxTopY = baseY + p.size * 0.03;
+
+        const waxGrad = ctx.createLinearGradient(cx, waxTopY, cx, waxTopY + candleH);
+        waxGrad.addColorStop(0, 'rgba(248, 224, 184, 0.92)');
+        waxGrad.addColorStop(0.28, 'rgba(218, 178, 130, 0.72)');
+        waxGrad.addColorStop(1, 'rgba(84, 62, 46, 0.08)');
+        ctx.fillStyle = waxGrad;
+        ctx.beginPath();
+        ctx.roundRect(cx - candleW / 2, waxTopY, candleW, candleH, [8, 8, 2, 2]);
+        ctx.fill();
+
+        // Melted pool ellipse at candle rim
+        const poolGrad = ctx.createRadialGradient(cx, waxTopY + 3, 2, cx, waxTopY + 3, candleW * 0.56);
+        poolGrad.addColorStop(0, 'rgba(255, 222, 152, 0.9)');
+        poolGrad.addColorStop(0.65, 'rgba(220, 148, 72, 0.42)');
+        poolGrad.addColorStop(1, 'rgba(180, 110, 56, 0.1)');
+        ctx.fillStyle = poolGrad;
+        ctx.beginPath();
+        ctx.ellipse(cx, waxTopY + 3, candleW * 0.5, candleW * 0.16, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dark wick + tiny ember tip
+        ctx.strokeStyle = 'rgba(42, 26, 18, 0.95)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(cx, waxTopY + 3);
+        ctx.quadraticCurveTo(cx - 2, baseY - 1, cx + forces.draftX * 1.6, baseY - 8);
+        ctx.stroke();
+      } else {
+        // Bare flame mode: tiny dark-faded wick directly beneath the flame
+        ctx.strokeStyle = 'rgba(42, 26, 18, 0.85)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(cx, baseY + 6);
+        ctx.quadraticCurveTo(cx - 1.5, baseY - 1, cx + forces.draftX * 1.6, baseY - 8);
+        ctx.stroke();
       }
-
-      // 3. Peripheral Left (Ida) / Right (Pingala) Nostril Flow Arcs
-      const arcR = p.size * 0.42;
-      const drawNostrilArc = (side: 'left' | 'right') => {
-        const active = p.activeNostril === side || p.activeNostril === 'both';
-        const isLeft = side === 'left';
-        const color = isLeft ? '130, 186, 236' : '240, 146, 86';
-
-        // Faint resting guide arc
-        const startA = isLeft ? Math.PI * 0.68 : Math.PI * 0.32;
-        const endA = isLeft ? Math.PI * 1.32 : -Math.PI * 0.32;
-        ctx.strokeStyle = `rgba(${color}, ${active ? '0.18' : '0.07'})`;
-        ctx.lineWidth = 2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(cx, flameCenterY, arcR, startA, endA, !isLeft);
-        ctx.stroke();
-
-        if (!active) return;
-
-        // Active sweep rising on inhale, descending on exhale
-        const span = Math.PI * 0.64;
-        const amt =
-          p.plannedPhase === 'inhale'
-            ? easedProg
-            : p.plannedPhase === 'exhale'
-              ? 1 - easedProg
-              : 1;
-        const swept = Math.max(0.05, span * amt);
-        ctx.strokeStyle = `rgba(${color}, ${(0.45 + amt * 0.45).toFixed(3)})`;
-        ctx.lineWidth = 3.5;
-        ctx.beginPath();
-        if (isLeft) {
-          ctx.arc(cx, flameCenterY, arcR, startA, startA + swept, false);
-        } else {
-          ctx.arc(cx, flameCenterY, arcR, startA, startA - swept, true);
-        }
-        ctx.stroke();
-      };
-      drawNostrilArc('left');
-      drawNostrilArc('right');
-
-      // 4. Candle wax body & glowing melted wax pool
-      const candleW = p.size * 0.145;
-      const candleH = p.size * 0.2;
-      const waxTopY = baseY + p.size * 0.03;
-
-      const waxGrad = ctx.createLinearGradient(cx, waxTopY, cx, waxTopY + candleH);
-      waxGrad.addColorStop(0, 'rgba(248, 224, 184, 0.92)');
-      waxGrad.addColorStop(0.28, 'rgba(218, 178, 130, 0.72)');
-      waxGrad.addColorStop(1, 'rgba(84, 62, 46, 0.08)');
-      ctx.fillStyle = waxGrad;
-      ctx.beginPath();
-      ctx.roundRect(cx - candleW / 2, waxTopY, candleW, candleH, [8, 8, 2, 2]);
-      ctx.fill();
-
-      // Melted pool ellipse at candle rim
-      const poolGrad = ctx.createRadialGradient(cx, waxTopY + 3, 2, cx, waxTopY + 3, candleW * 0.56);
-      poolGrad.addColorStop(0, 'rgba(255, 222, 152, 0.9)');
-      poolGrad.addColorStop(0.65, 'rgba(220, 148, 72, 0.42)');
-      poolGrad.addColorStop(1, 'rgba(180, 110, 56, 0.1)');
-      ctx.fillStyle = poolGrad;
-      ctx.beginPath();
-      ctx.ellipse(cx, waxTopY + 3, candleW * 0.5, candleW * 0.16, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Dark wick + tiny ember tip
-      ctx.strokeStyle = 'rgba(42, 26, 18, 0.95)';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(cx, waxTopY + 3);
-      ctx.quadraticCurveTo(cx - 2, baseY - 1, cx + forces.draftX * 1.6, baseY - 8);
-      ctx.stroke();
 
       ctx.fillStyle = 'rgba(255, 168, 82, 0.92)';
       ctx.beginPath();
@@ -253,11 +267,12 @@ export function CandleFlame({
       ctx.fill();
 
       // 5. Procedural multi-layered flame shaped by true hardware entropy
-      const flameH = p.size * (0.24 + breathSwell * 0.08 + forces.flicker * 0.05 + beatFlash * 0.02);
-      const flameW = p.size * (0.068 + forces.flicker * 0.012);
-      const leanX = forces.draftX * p.size * 0.065;
-      const tipX = cx + leanX + forces.tipCurl * p.size * 0.055;
+      const flameH = p.size * (0.27 + breathSwell * 0.095 + forces.flicker * 0.075 + beatFlash * 0.025);
+      const flameW = p.size * (0.068 + forces.flicker * 0.018);
+      const leanX = forces.draftX * p.size * 0.095;
+      const tipX = cx + leanX * 1.15 + forces.tipCurl * p.size * 0.095;
       const tipY = baseY - 10 - flameH;
+      const waistX = cx + leanX * 0.35 - forces.tipCurl * p.size * 0.022;
 
       // Outer luminous amber mantle
       const outerGrad = ctx.createRadialGradient(
@@ -278,13 +293,13 @@ export function CandleFlame({
       ctx.bezierCurveTo(
         cx - flameW * 1.15,
         baseY - flameH * 0.18,
-        cx - flameW * 0.9 + leanX * 0.6,
+        waistX - flameW * 0.9,
         baseY - flameH * 0.66,
         tipX,
         tipY,
       );
       ctx.bezierCurveTo(
-        cx + flameW * 0.9 + leanX * 0.6,
+        waistX + flameW * 0.9,
         baseY - flameH * 0.66,
         cx + flameW * 1.15,
         baseY - flameH * 0.18,
@@ -305,6 +320,7 @@ export function CandleFlame({
       // Incandescent Trataka inner core (focal point)
       const coreH = flameH * 0.56;
       const coreW = flameW * 0.48;
+      const coreWaistX = cx + leanX * 0.25 - forces.tipCurl * p.size * 0.012;
       const coreAlpha = 0.88 + forces.shimmer * 0.12;
       const coreGrad = ctx.createRadialGradient(
         cx + leanX * 0.18,
@@ -323,13 +339,13 @@ export function CandleFlame({
       ctx.bezierCurveTo(
         cx - coreW,
         baseY - 10 - coreH * 0.24,
-        cx - coreW * 0.7 + leanX * 0.35,
+        coreWaistX - coreW * 0.7,
         baseY - 10 - coreH * 0.72,
-        cx + leanX * 0.65 + forces.tipCurl * p.size * 0.018,
+        cx + leanX * 0.75 + forces.tipCurl * p.size * 0.032,
         baseY - 10 - coreH,
       );
       ctx.bezierCurveTo(
-        cx + coreW * 0.7 + leanX * 0.35,
+        coreWaistX + coreW * 0.7,
         baseY - 10 - coreH * 0.72,
         cx + coreW,
         baseY - 10 - coreH * 0.24,

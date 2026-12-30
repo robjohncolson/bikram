@@ -7,6 +7,7 @@ import {
   SPARKLE_MAX_LIFE,
   SPARKLE_MAX_PARTICLES,
   SPARKLE_MIN_LIFE,
+  SPARKLE_PALETTE_SIZE,
   createBreathWarmthState,
   stepBreathWarmth,
   stepSparkles,
@@ -73,7 +74,7 @@ describe('sparklesEngine', () => {
 
     // Sustained aligned breathing caps lifetime at SPARKLE_MAX_LIFE
     let longLived = [alignedStep.particles[0]];
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 180; i++) {
       const out = stepSparkles({
         particles: longLived,
         spawnCarry: 0,
@@ -323,14 +324,73 @@ describe('sparklesEngine', () => {
     expect(out.particles.length).toBeGreaterThan(0);
     expect(out.particles.every((p) => Math.abs(p.warmth - 0.7) < 1e-6)).toBe(true);
   });
+
+  it('spawns smaller multi-colored twinkling stars that grow nurtured and wander across the viewport', () => {
+    let seed = 0.13;
+    const rng = () => {
+      seed = (seed * 9.7 + 0.37) % 1;
+      return seed;
+    };
+    let state = { particles: [] as ReturnType<typeof stepSparkles>['particles'], spawnCarry: 0 };
+    for (let i = 0; i < 40; i++) {
+      state = stepSparkles({
+        ...state,
+        dt: 0.1,
+        size: 340,
+        width: 800,
+        height: 600,
+        wanderBounds: 'viewport',
+        active: true,
+        plannedPhase: i < 20 ? 'inhale' : 'exhale',
+        breathSync: 'aligned',
+        intensity: 0.7,
+        warmth: 0.8,
+        random: rng,
+      });
+    }
+    expect(state.particles.length).toBeGreaterThan(10);
+    const colors = new Set(state.particles.map((p) => p.colorIdx));
+    expect(colors.size).toBeGreaterThan(1);
+    expect(state.particles.every((p) => p.colorIdx >= 0 && p.colorIdx < SPARKLE_PALETTE_SIZE)).toBe(true);
+    expect(state.particles.every((p) => p.radius < 2.6)).toBe(true);
+    expect(state.particles[0].nurtured).toBeGreaterThan(0.2);
+
+    // Stay inside viewport margins while wandering
+    expect(state.particles.every((p) => p.x >= -20 && p.x <= 820 && p.y >= -20 && p.y <= 620)).toBe(true);
+
+    // Counter breathing dims nurtured progress
+    const beforeNurture = state.particles[0].nurtured;
+    const afterCounter = stepSparkles({
+      particles: [state.particles[0]],
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
+      active: true,
+      plannedPhase: 'exhale',
+      breathSync: 'counter',
+      intensity: 0.5,
+      warmth: 0,
+      random: rng,
+    });
+    expect(afterCounter.particles[0].nurtured).toBeLessThan(beforeNurture);
+  });
 });
 
 describe('BreathSparkles', () => {
-  it('renders a non-interactive canvas overlay', () => {
+  it('renders a non-interactive canvas overlay and supports fullscreen mode', () => {
     const html = renderToStaticMarkup(
       <BreathSparkles active plannedPhase="inhale" breathSync="aligned" size={320} />,
     );
     expect(html).toContain('breath-sparkles');
     expect(html).toContain('aria-hidden="true"');
+    expect(html).not.toContain('breath-sparkles--fullscreen');
+
+    const fs = renderToStaticMarkup(
+      <BreathSparkles active fullscreen plannedPhase="inhale" breathSync="aligned" size={320} />,
+    );
+    expect(fs).toContain('breath-sparkles--fullscreen');
   });
 });

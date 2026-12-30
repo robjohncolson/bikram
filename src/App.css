@@ -84,8 +84,12 @@
   }
 }
 
+body[data-nadi='true'] {
+  background: var(--trataka-bg);
+}
+
 body[data-trataka='true'] .app-nav {
-  opacity: 0.12;
+  opacity: 0;
   transition: opacity 0.8s ease;
 }
 

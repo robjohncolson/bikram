@@ -87,6 +87,7 @@ export function createPhysicalEntropySource(
   let tipVel = 0;
   let shimmer = 0.5;
   let targetAccumSec = 0;
+  let swayPhase = 0;
 
   function sampleCentered(): number {
     return readNormalizedEntropy(pool, hardwareRandom) * 2 - 1;
@@ -149,27 +150,32 @@ export function createPhysicalEntropySource(
       const dt = Math.max(0.004, Math.min(0.08, rawDtSec));
       const clampedBreath = Math.max(0, Math.min(1, breathDraft));
 
+      swayPhase += dt * (1.2 + readNormalizedEntropy(pool, hardwareRandom) * 0.5);
+
       targetAccumSec += dt;
-      if (targetAccumSec >= 0.09) {
+      if (targetAccumSec >= 0.075) {
         targetAccumSec = 0;
         const rnd = readNormalizedEntropy(pool, hardwareRandom);
-        flickerTarget = Math.max(0, Math.min(1, 0.38 + rnd * 0.42 + externalTurbulence * 0.25));
+        flickerTarget = Math.max(0, Math.min(1, 0.24 + rnd * 0.58 + externalTurbulence * 0.24));
       }
 
       // Organic Ornstein-Uhlenbeck gusts + gentle damped spring
       const gustScale = 0.9 + externalTurbulence * 1.4 + clampedBreath * 1.6;
       const randomKick = sampleCentered() * gustScale;
-      const breezeTarget = motionSway + clampedBreath * 0.38 * (sampleCentered() > 0 ? 1 : -1);
+      const breezeTarget =
+        motionSway +
+        Math.sin(swayPhase) * 0.22 +
+        clampedBreath * 0.45 * (sampleCentered() > 0 ? 1 : -1);
 
-      draftVel += (breezeTarget - draftX) * 6.5 * dt + randomKick * 2.2 * dt;
-      draftVel *= Math.exp(-3.4 * dt);
+      draftVel += (breezeTarget - draftX) * 5.8 * dt + randomKick * 3.4 * dt;
+      draftVel *= Math.exp(-2.6 * dt);
       draftX = Math.max(-1, Math.min(1, draftX + draftVel * dt));
 
-      tipVel += (-draftX * 1.1 - tipCurl) * 14.0 * dt + sampleCentered() * gustScale * 4.2 * dt;
-      tipVel *= Math.exp(-5.0 * dt);
+      tipVel += (-draftX * 1.25 - tipCurl) * 12.5 * dt + sampleCentered() * gustScale * 6.0 * dt;
+      tipVel *= Math.exp(-3.8 * dt);
       tipCurl = Math.max(-1, Math.min(1, tipCurl + tipVel * dt));
 
-      flicker += (flickerTarget - flicker) * Math.min(1, dt * 6.5);
+      flicker += (flickerTarget - flicker) * Math.min(1, dt * 8.0);
       flicker = Math.max(0, Math.min(1, flicker));
 
       shimmer = Math.max(
