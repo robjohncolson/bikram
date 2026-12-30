@@ -45,12 +45,22 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   } = input;
 
   const safeDt = Math.max(0, Math.min(0.1, dt));
+  const isHoldAligned = active && plannedPhase === 'hold' && breathSync === 'aligned';
   const decayMult = breathSync === 'counter' ? SPARKLE_COUNTER_DECAY_RATE : 1;
-  const velDamp = breathSync === 'counter' ? Math.pow(0.25, safeDt) : 1;
+  const velDamp = isHoldAligned
+    ? Math.pow(0.18, safeDt)
+    : breathSync === 'counter'
+      ? Math.pow(0.25, safeDt)
+      : 1;
 
   const next: SparkleParticle[] = [];
   for (const p of input.particles) {
-    const age = p.age + safeDt * decayMult;
+    const holdPauseAge = p.life * 0.35;
+    const age = isHoldAligned
+      ? p.age < holdPauseAge
+        ? Math.min(holdPauseAge, p.age + safeDt)
+        : p.age
+      : p.age + safeDt * decayMult;
     if (age >= p.life) continue;
     const vx = p.vx * velDamp;
     const vy = p.vy * velDamp;
@@ -102,6 +112,31 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
         radius: 1.8 + random() * 2.4 + clampedIntensity * 0.8,
         twinklePhase: random() * Math.PI * 2,
         kind: isInhale ? 'inhale' : 'exhale',
+      });
+    }
+  } else if (isHoldAligned && next.length < 24) {
+    spawnCarry += 10 * safeDt;
+    const count = Math.floor(spawnCarry);
+    spawnCarry -= count;
+
+    const cx = size / 2;
+    const cy = size / 2;
+    for (let i = 0; i < count && next.length < 24; i++) {
+      const angle = random() * Math.PI * 2;
+      const dist = size * (0.33 + random() * 0.11);
+      const drift = (random() - 0.5) * size * 0.01;
+      const life = 1.6 + random() * 0.6;
+
+      next.push({
+        x: cx + Math.cos(angle) * dist,
+        y: cy + Math.sin(angle) * dist,
+        vx: Math.cos(angle) * drift,
+        vy: Math.sin(angle) * drift,
+        age: 0,
+        life,
+        radius: 1.8 + random() * 2.2,
+        twinklePhase: random() * Math.PI * 2,
+        kind: 'inhale',
       });
     }
   } else {

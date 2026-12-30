@@ -79,15 +79,15 @@ export function BreathSparkles({
         if (
           p.active &&
           p.breathSync === 'aligned' &&
-          (p.plannedPhase === 'inhale' || p.plannedPhase === 'exhale')
+          (p.plannedPhase === 'inhale' || p.plannedPhase === 'exhale' || p.plannedPhase === 'hold')
         ) {
           const cx = dim / 2;
           const cy = dim / 2;
-          const r = dim * (p.plannedPhase === 'inhale' ? 0.42 : 0.34);
+          const r = dim * (p.plannedPhase === 'inhale' ? 0.42 : p.plannedPhase === 'hold' ? 0.38 : 0.34);
           ctx.fillStyle =
-            p.plannedPhase === 'inhale'
-              ? 'rgba(255, 244, 206, 0.72)'
-              : 'rgba(255, 198, 130, 0.72)';
+            p.plannedPhase === 'exhale'
+              ? 'rgba(255, 198, 130, 0.72)'
+              : 'rgba(255, 244, 206, 0.72)';
           for (let i = 0; i < 12; i++) {
             const a = (i / 12) * Math.PI * 2;
             drawFourPointStar(ctx, cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3.6);

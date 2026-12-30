@@ -600,13 +600,20 @@ export function NadiShodhana() {
     prefs.paceMode === 'heart' ? getHeartPhaseSec(prefs.countSec, prefs.countSec) : null;
 
   const breathSync: 'neutral' | 'aligned' | 'counter' =
-    running &&
-    (sensors.breathLiveState === 'inhaling' || sensors.breathLiveState === 'exhaling') &&
-    (snap.phase === 'inhale' || snap.phase === 'exhale')
-      ? (sensors.breathLiveState === 'inhaling' && snap.phase === 'inhale') ||
-        (sensors.breathLiveState === 'exhaling' && snap.phase === 'exhale')
-        ? 'aligned'
-        : 'counter'
+    running && sensors.micActive
+      ? snap.phase === 'hold'
+        ? sensors.breathLiveState === 'quiet'
+          ? 'aligned'
+          : sensors.breathLiveState === 'inhaling' || sensors.breathLiveState === 'exhaling'
+            ? 'counter'
+            : 'neutral'
+        : (sensors.breathLiveState === 'inhaling' || sensors.breathLiveState === 'exhaling') &&
+            (snap.phase === 'inhale' || snap.phase === 'exhale')
+          ? (sensors.breathLiveState === 'inhaling' && snap.phase === 'inhale') ||
+            (sensors.breathLiveState === 'exhaling' && snap.phase === 'exhale')
+            ? 'aligned'
+            : 'counter'
+          : 'neutral'
       : 'neutral';
 
   const hrPeriodSec =
@@ -871,7 +878,13 @@ export function NadiShodhana() {
             </div>
             {breathSync !== 'neutral' && (
               <p className="ns-sync-note" data-sync={breathSync}>
-                {breathSync === 'aligned' ? 'Breath in sync' : 'Breath reversed'}
+                {snap.phase === 'hold'
+                  ? breathSync === 'aligned'
+                    ? 'Holding still'
+                    : 'Breath detected'
+                  : breathSync === 'aligned'
+                    ? 'Breath in sync'
+                    : 'Breath reversed'}
               </p>
             )}
           </div>

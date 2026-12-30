@@ -100,6 +100,89 @@ describe('sparklesEngine', () => {
     }
     expect(particles.length).toBeLessThanOrEqual(SPARKLE_MAX_PARTICLES);
   });
+
+  it('keeps sparkles alive and gently hovering during an aligned hold, and tops up from empty', () => {
+    const initial = stepSparkles({
+      particles: [],
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 300,
+      active: true,
+      plannedPhase: 'inhale',
+      breathSync: 'aligned',
+      intensity: 0.6,
+      random: () => 0.5,
+    });
+    expect(initial.particles.length).toBeGreaterThan(0);
+    const startCount = initial.particles.length;
+    const startSpeed = Math.hypot(initial.particles[0].vx, initial.particles[0].vy);
+
+    // Run 4 full seconds of holding still — no particles should die off
+    let state = initial;
+    for (let i = 0; i < 40; i++) {
+      state = stepSparkles({
+        particles: state.particles,
+        spawnCarry: state.spawnCarry,
+        dt: 0.1,
+        size: 300,
+        active: true,
+        plannedPhase: 'hold',
+        breathSync: 'aligned',
+        intensity: 0,
+        random: () => 0.5,
+      });
+    }
+    expect(state.particles.length).toBeGreaterThanOrEqual(startCount);
+    const hoverSpeed = Math.hypot(state.particles[0].vx, state.particles[0].vy);
+    expect(hoverSpeed).toBeLessThan(startSpeed * 0.1);
+
+    // Starting hold from empty tops up gently up to 24
+    let emptyHold = { particles: [] as ReturnType<typeof stepSparkles>['particles'], spawnCarry: 0 };
+    for (let i = 0; i < 40; i++) {
+      emptyHold = stepSparkles({
+        ...emptyHold,
+        dt: 0.1,
+        size: 300,
+        active: true,
+        plannedPhase: 'hold',
+        breathSync: 'aligned',
+        intensity: 0,
+        random: () => 0.4,
+      });
+    }
+    expect(emptyHold.particles.length).toBe(24);
+  });
+
+  it('rapidly expires sparkles during a hold if breath is detected (counter)', () => {
+    const initial = stepSparkles({
+      particles: [],
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 300,
+      active: true,
+      plannedPhase: 'inhale',
+      breathSync: 'aligned',
+      intensity: 0.8,
+      random: () => 0.5,
+    });
+    expect(initial.particles.length).toBeGreaterThan(0);
+
+    let state = initial;
+    for (let i = 0; i < 6; i++) {
+      state = stepSparkles({
+        particles: state.particles,
+        spawnCarry: state.spawnCarry,
+        dt: 0.08,
+        size: 300,
+        active: true,
+        plannedPhase: 'hold',
+        breathSync: 'counter',
+        intensity: 0.8,
+        random: () => 0.5,
+      });
+    }
+    expect(state.particles.length).toBe(0);
+  });
 });
 
 describe('BreathSparkles', () => {
