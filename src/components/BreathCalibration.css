@@ -70,6 +70,39 @@
   color: var(--cm-text);
 }
 
+.bc-advance-btn {
+  min-height: 44px;
+  border-color: var(--ember);
+  background: var(--ember-soft);
+  color: var(--ember-text);
+  font-weight: 600;
+}
+
+.bc-wrap[data-tone='stage'] .bc-advance-btn {
+  border-color: var(--cm-ember);
+  background: color-mix(in srgb, var(--cm-ember) 24%, transparent);
+  color: var(--cm-text);
+}
+
+.bc-signal {
+  font-size: 12px;
+  color: var(--text-faint);
+  margin-right: auto;
+}
+
+.bc-signal[data-heard='true'] {
+  color: var(--ember-text);
+  font-weight: 550;
+}
+
+.bc-wrap[data-tone='stage'] .bc-signal {
+  color: var(--cm-faint);
+}
+
+.bc-wrap[data-tone='stage'] .bc-signal[data-heard='true'] {
+  color: var(--cm-ember);
+}
+
 .bc-link-btn {
   font-size: 12px;
   color: var(--text-faint);
