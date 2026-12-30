@@ -148,12 +148,25 @@ describe('sparklesEngine', () => {
   it('shortens particle lifetime and ages faster when counter-breathing, without wiping on a single tick', () => {
     const initial = spawnInitial({ plannedPhase: 'inhale', intensity: 0.8 });
     expect(initial.particles.length).toBeGreaterThan(0);
-    const startAge = initial.particles[0].age;
-    const startLife = initial.particles[0].life;
+
+    // Advance slightly past bloom age so neutral delta is clearly smaller than counter delta
+    const bloomed = stepSparkles({
+      particles: initial.particles.map((p) => ({ ...p, age: Math.max(p.age, SPARKLE_BLOOM_AGE) })),
+      spawnCarry: initial.spawnCarry,
+      dt: 0,
+      size: 300,
+      active: true,
+      plannedPhase: 'inhale',
+      breathSync: 'neutral',
+      intensity: 0.8,
+      random: () => 0.5,
+    });
+    const baseAge = bloomed.particles[0].age;
+    const baseLife = bloomed.particles[0].life;
 
     const neutralStep = stepSparkles({
-      particles: initial.particles,
-      spawnCarry: initial.spawnCarry,
+      particles: bloomed.particles,
+      spawnCarry: bloomed.spawnCarry,
       dt: 0.08,
       size: 300,
       active: true,
@@ -164,8 +177,8 @@ describe('sparklesEngine', () => {
     });
 
     const counterStep = stepSparkles({
-      particles: initial.particles,
-      spawnCarry: initial.spawnCarry,
+      particles: bloomed.particles,
+      spawnCarry: bloomed.spawnCarry,
       dt: 0.08,
       size: 300,
       active: true,
@@ -176,22 +189,39 @@ describe('sparklesEngine', () => {
     });
 
     expect(counterStep.particles.length).toBe(initial.particles.length);
-    expect(counterStep.particles[0].age - startAge).toBeCloseTo(
+    expect(counterStep.particles[0].age - baseAge).toBeCloseTo(
       0.08 * SPARKLE_COUNTER_DECAY_RATE,
       5,
     );
     expect(counterStep.particles[0].life).toBeCloseTo(
-      Math.max(SPARKLE_MIN_LIFE, startLife - 0.08 * SPARKLE_COUNTER_LIFE_SHRINK),
+      Math.max(SPARKLE_MIN_LIFE, baseLife - 0.08 * SPARKLE_COUNTER_LIFE_SHRINK),
       5,
     );
-    expect(counterStep.particles[0].life).toBeLessThan(startLife);
-    expect(counterStep.particles[0].age - startAge).toBeGreaterThan(
-      (neutralStep.particles[0].age - startAge) * 2,
+    expect(counterStep.particles[0].life).toBeLessThan(baseLife);
+    expect(counterStep.particles[0].age - baseAge).toBeGreaterThan(
+      neutralStep.particles[0].age - baseAge,
     );
 
-    // Sustained counter breathing extinguishes all particles cleanly
+    // Brief 1.5s counter dip does not wipe out nurtured stars (life >= 6s)
+    let nurtured = [{ ...bloomed.particles[0], life: 6.0, age: SPARKLE_BLOOM_AGE }];
+    for (let i = 0; i < 15; i++) {
+      nurtured = stepSparkles({
+        particles: nurtured,
+        spawnCarry: 0,
+        dt: 0.1,
+        size: 300,
+        active: true,
+        plannedPhase: 'exhale',
+        breathSync: 'counter',
+        intensity: 0.5,
+        random: () => 0.5,
+      }).particles;
+    }
+    expect(nurtured.length).toBe(1);
+
+    // Sustained counter breathing extinguishes freshly spawned particles cleanly
     let state = counterStep;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 40; i++) {
       state = stepSparkles({
         particles: state.particles,
         spawnCarry: state.spawnCarry,
@@ -284,7 +314,7 @@ describe('sparklesEngine', () => {
     expect(initial.particles.length).toBeGreaterThan(0);
 
     let state = initial;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 40; i++) {
       state = stepSparkles({
         particles: state.particles,
         spawnCarry: state.spawnCarry,
@@ -431,8 +461,8 @@ describe('sparklesEngine', () => {
     }
     expect(s.verdict).toBe('aligned');
 
-    // Completing a natural breath (>= minBreathSec = 1.8s on 6s phase) persists aligned through quiet tail
-    for (let i = 0; i < 16; i++) {
+    // Completing a soft 1.2s breath (>= minBreathSec = 1.08s on 6s phase) persists aligned through quiet tail
+    for (let i = 0; i < 8; i++) {
       s = stepPhaseVerdict(s, {
         active: true,
         phaseKey: '1-0',
@@ -454,9 +484,9 @@ describe('sparklesEngine', () => {
     });
     expect(s.verdict).toBe('aligned');
 
-    // Staying silent past onsetWindow (2.2s on 6s phase) diminishes stars (counter), then breathing recovers
+    // Staying silent past onsetWindow (3.2s on 6s phase) diminishes stars (counter), then breathing recovers
     let missed = createPhaseVerdictState();
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 30; i++) {
       missed = stepPhaseVerdict(missed, {
         active: true,
         phaseKey: '1-1',
@@ -473,7 +503,7 @@ describe('sparklesEngine', () => {
       active: true,
       phaseKey: '1-1',
       plannedPhase: 'exhale',
-      stepElapsedSec: 2.3,
+      stepElapsedSec: 3.3,
       stepDurationSec: 6,
       dt: 0.1,
       liveState: 'quiet',
@@ -485,7 +515,7 @@ describe('sparklesEngine', () => {
         active: true,
         phaseKey: '1-1',
         plannedPhase: 'exhale',
-        stepElapsedSec: 2.5 + 0.1 * i,
+        stepElapsedSec: 3.5 + 0.1 * i,
         stepDurationSec: 6,
         dt: 0.1,
         liveState: 'exhaling',
@@ -493,7 +523,7 @@ describe('sparklesEngine', () => {
     }
     expect(missed.verdict).toBe('aligned');
 
-    // Too-short breath (< minBreathSec) flips to counter past shortCheckSec (55% = 3.3s)
+    // Ultra-short 0.6s breath (< minBreathSec = 1.08s) stays non-counter before shortCheckSec (4.32s) and flips past it
     let tooShort = createPhaseVerdictState();
     for (let i = 0; i < 6; i++) {
       tooShort = stepPhaseVerdict(tooShort, {
@@ -511,7 +541,17 @@ describe('sparklesEngine', () => {
       active: true,
       phaseKey: '1-3',
       plannedPhase: 'inhale',
-      stepElapsedSec: 3.4,
+      stepElapsedSec: 4.0,
+      stepDurationSec: 6,
+      dt: 0.1,
+      liveState: 'quiet',
+    });
+    expect(tooShort.verdict).toBe('neutral');
+    tooShort = stepPhaseVerdict(tooShort, {
+      active: true,
+      phaseKey: '1-3',
+      plannedPhase: 'inhale',
+      stepElapsedSec: 4.4,
       stepDurationSec: 6,
       dt: 0.1,
       liveState: 'quiet',

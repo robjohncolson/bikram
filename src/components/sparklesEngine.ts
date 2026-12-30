@@ -85,9 +85,9 @@ export function stepPhaseVerdict(
 
   // Inhale / exhale phases: trust direction, check presence & timing
   const duration = Math.max(2, input.stepDurationSec ?? 6);
-  const onsetWindow = Math.min(2.2, duration * 0.45);
-  const minBreathSec = Math.max(0.6, duration * 0.3);
-  const shortCheckSec = duration * 0.55;
+  const onsetWindow = Math.min(3.2, duration * 0.55);
+  const minBreathSec = Math.max(0.5, duration * 0.18);
+  const shortCheckSec = duration * 0.72;
 
   if (isBreathing) {
     alignedSec += safeDt;
@@ -221,8 +221,8 @@ export const SPARKLE_MAX_PARTICLES = 160;
 export const SPARKLE_BLOOM_AGE = 0.45;
 export const SPARKLE_MIN_LIFE = 1.6;
 export const SPARKLE_MAX_LIFE = 24.0;
-export const SPARKLE_COUNTER_DECAY_RATE = 2.2;
-export const SPARKLE_COUNTER_LIFE_SHRINK = 2.6;
+export const SPARKLE_COUNTER_DECAY_RATE = 1.15;
+export const SPARKLE_COUNTER_LIFE_SHRINK = 0.85;
 
 const INHALE_COLOR_POOL = [0, 3, 4, 5, 1, 0, 3] as const;
 const EXHALE_COLOR_POOL = [1, 2, 6, 0, 5, 1, 2] as const;

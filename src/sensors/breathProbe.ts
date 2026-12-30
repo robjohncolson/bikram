@@ -627,14 +627,17 @@ export function createBreathDetector(
       }
 
       const snrDb = levelDb - floorDb;
-      let enterDb = floorDb < -85 ? 8.0 : floorDb < QUIET_FLOOR_DB ? QUIET_ENTER_DB : ENTER_DB;
+      const isGatedSilence = floorDb < -85;
+      let enterDb = isGatedSilence ? 8.5 : floorDb < QUIET_FLOOR_DB ? QUIET_ENTER_DB : ENTER_DB;
       if (profile) {
         const minBreathSnr = Math.min(profile.inhaleSnrDb, profile.exhaleSnrDb);
-        enterDb = Math.max(enterDb, Math.min(12.0, minBreathSnr * 0.48));
+        const profileCap = isGatedSilence ? 9.2 : 7.5;
+        const profileScale = isGatedSilence ? 0.45 : 0.34;
+        enterDb = Math.max(enterDb, Math.min(profileCap, minBreathSnr * profileScale));
       }
       const exitDb = Math.max(
         floorDb < QUIET_FLOOR_DB ? QUIET_EXIT_DB : EXIT_DB,
-        enterDb * 0.42,
+        enterDb * 0.35,
       );
       const isTonal =
         spectral?.flatness !== undefined && spectral.flatness < TONAL_FLATNESS_REJECT;
@@ -964,8 +967,12 @@ export function computeBandSpectralFeatures(
     flatBinCount > 0 && meanFlatPower > 0
       ? Math.max(0, Math.min(1, Math.exp(logSum / flatBinCount) / meanFlatPower))
       : undefined;
+  const lowJetExcess = hasFloor
+    ? Math.max(0, rawBandPower[0] - Math.max(1e-9, floorBandPower[0]) * 1.5)
+    : 0;
+  const effectiveTriggerPower = triggerBandPower + lowJetExcess;
   const bandLevelDb =
-    triggerBandPower > 0 ? 10 * Math.log10(triggerBandPower) : undefined;
+    effectiveTriggerPower > 0 ? 10 * Math.log10(effectiveTriggerPower) : undefined;
 
   return {
     spectral: {

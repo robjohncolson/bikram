@@ -532,6 +532,49 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     expect(ex.triggered?.classifierScore).toBeLessThan(0);
     expect(ex.breathCount).toBe(1);
   });
+
+  it('catches soft exhales under loud manual profiles while rejecting Powerbeats 8.3 dB gate chatter', () => {
+    const loudProfile = buildPersonalBreathProfile([
+      { phase: 'inhale', centroidHz: 2400, highLowRatioDb: 5, snrDb: 26, durationSec: 3.0 },
+      { phase: 'exhale', centroidHz: 1100, highLowRatioDb: -2, snrDb: 30, durationSec: 3.0 },
+    ])!;
+
+    // Powerbeats gated silence (-99.9 dB floor): 8.3 dB chatter stays quiet, 10 dB soft exhale triggers
+    const gated = createBreathDetector({ mode: 'standard', calibrationSec: 1, profile: loudProfile });
+    gated.push(0, -99.9);
+    gated.push(1, -99.9);
+    expect(gated.push(2.0, -91.6, { centroidHz: 1800, flatness: 0.4 }).liveState).toBe('quiet');
+    expect(gated.push(3.0, -89.9, { centroidHz: 1100, highLowRatioDb: -2, flatness: 0.4 }).liveState).not.toBe('quiet');
+
+    // Normal mic (-65 dB floor): 8 dB soft exhale triggers cleanly
+    const normal = createBreathDetector({ mode: 'standard', calibrationSec: 1, profile: loudProfile });
+    normal.push(0, -65);
+    normal.push(1, -65);
+    expect(normal.push(2.0, -57, { centroidHz: 1100, highLowRatioDb: -2, flatness: 0.4 }).liveState).not.toBe('quiet');
+  });
+
+  it('adds 60-180 Hz exhale air-jet excess above room floor to bandLevelDb without triggering on steady hum', () => {
+    const sampleRate = 48000;
+    const fftSize = 2048;
+    const binHz = sampleRate / fftSize;
+    const bins = fftSize / 2;
+
+    const humDb = new Float32Array(bins).fill(-85);
+    for (let i = 0; i < bins; i++) {
+      const f = i * binHz;
+      if (f >= 60 && f < 180) humDb[i] = -55;
+    }
+    const floor = computeBandSpectralFeatures(humDb, sampleRate, fftSize).rawBandPower;
+    const steady = computeBandSpectralFeatures(humDb, sampleRate, fftSize, floor);
+
+    const jetDb = new Float32Array(humDb);
+    for (let i = 0; i < bins; i++) {
+      const f = i * binHz;
+      if (f >= 60 && f < 180) jetDb[i] = -40;
+    }
+    const withJet = computeBandSpectralFeatures(jetDb, sampleRate, fftSize, floor);
+    expect(withJet.bandLevelDb!).toBeGreaterThan(steady.bandLevelDb! + 6);
+  });
 });
 
 describe('isLikelyBluetoothMic', () => {
