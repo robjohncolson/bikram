@@ -1,20 +1,21 @@
 import { useState } from 'react';
 import {
-  analyzeSessionSettling,
+  PERSONAL_NORMAL_MIN_OTHER_SESSIONS,
+  analyzeSettlingAcrossSessions,
   buildScatterPair,
   computeMetricDistributions,
+  describeSessionHrDrift,
   formatPValue,
   normalPdf,
   studentTPdf,
 } from '../sensors/statistics';
 import type {
   MetricDistribution,
-  RecentComparisonTest,
   ScatterDataset,
-  SessionSettlingAnalysis,
+  SessionHrDrift,
+  SessionLevelTTest,
 } from '../sensors/statistics';
-import { AGE_DECADE_OPTIONS } from '../storage';
-import type { AgeDecade, CardHit } from '../storage';
+import type { CardHit } from '../storage';
 import './StatsVisuals.css';
 
 const CURVE_W = 240;
@@ -65,20 +66,24 @@ function shadedPath(
   return pts.join(' ');
 }
 
+function formatMetricVal(value: number, unit: string): string {
+  return unit === '%'
+    ? `${Math.round(value)}%`
+    : `${Number.isInteger(value) ? value : value.toFixed(1)} ${unit}`;
+}
+
 export interface NormalCurveSvgProps {
   dist: MetricDistribution;
-  lens: 'personal' | 'age';
   compact?: boolean;
   tone?: 'surface' | 'stage';
 }
 
 export function NormalCurveSvg({
   dist,
-  lens,
   compact = false,
   tone = 'surface',
 }: NormalCurveSvgProps) {
-  const est = lens === 'age' ? dist.ageRef : dist.personal;
+  const est = dist.personal;
   if (!est) return null;
 
   const zClamped = Math.max(-3.1, Math.min(3.1, est.z));
@@ -88,7 +93,17 @@ export function NormalCurveSvg({
   const baseY = compact ? 24 : CURVE_BASE_Y;
   const padTop = compact ? 3 : CURVE_PAD_TOP;
   const padX = compact ? 3 : CURVE_PAD_X;
-  const { line, xAt, yAt } = curvePath(-3.2, 3.2, normalPdf, maxPdf, compact ? 32 : 64, w, baseY, padTop, padX);
+  const { line, xAt, yAt } = curvePath(
+    -3.2,
+    3.2,
+    normalPdf,
+    maxPdf,
+    compact ? 32 : 64,
+    w,
+    baseY,
+    padTop,
+    padX,
+  );
   const fill = shadedPath(-3.2, zClamped, normalPdf, xAt, yAt, baseY, compact ? 18 : 36);
   const pinX = xAt(zClamped);
   const pinY = yAt(normalPdf(zClamped));
@@ -100,7 +115,7 @@ export function NormalCurveSvg({
         data-tone={tone}
         viewBox={`0 0 ${w} ${h}`}
         role="img"
-        aria-label={`${dist.label}: z ${est.z.toFixed(2)}, ${est.percentile}th percentile`}
+        aria-label={`${dist.label}: z ${est.z.toFixed(2)}, ${est.percentile}th percentile of other sits`}
       >
         <path className="sv-shade" d={fill} />
         <path className="sv-curve" d={line} />
@@ -121,7 +136,7 @@ export function NormalCurveSvg({
         <span className="sv-card-title">{dist.label}</span>
         <span className="sv-card-stat">
           z = {est.z >= 0 ? '+' : ''}
-          {est.z.toFixed(2)} · {est.percentile}th pct
+          {est.z.toFixed(2)} · {est.percentile}th pct (n = {est.n} other)
         </span>
       </div>
       <p className="sv-meaning">{dist.plainMeaning}</p>
@@ -129,7 +144,7 @@ export function NormalCurveSvg({
         className="sv-svg"
         viewBox={`0 0 ${w} ${h}`}
         role="img"
-        aria-label={`${dist.label} normal curve: ${est.sentence}`}
+        aria-label={`${dist.label} personal normal curve: ${est.sentence}`}
       >
         <path className="sv-band-2" d={band2} />
         <path className="sv-band-1" d={band1} />
@@ -152,8 +167,89 @@ export function NormalCurveSvg({
   );
 }
 
+export interface PriorDotplotSvgProps {
+  dist: MetricDistribution;
+  tone?: 'surface' | 'stage';
+}
+
+export function PriorDotplotSvg({ dist, tone = 'surface' }: PriorDotplotSvgProps) {
+  const prior = dist.priorRange;
+  if (!prior) return null;
+
+  const w = 240;
+  const h = 38;
+  const padX = 16;
+  const lineY = 17;
+  const allVals = [...prior.values, dist.value];
+  const min = Math.min(...allVals);
+  const max = Math.max(...allVals);
+  const span = Math.max(0.5, max - min);
+  const xAt = (v: number) => padX + ((v - min) / span) * (w - padX * 2);
+
+  return (
+    <div className="sv-card" data-tone={tone}>
+      <div className="sv-card-head">
+        <span className="sv-card-title">{dist.label}</span>
+        <span className="sv-card-stat">
+          {formatMetricVal(dist.value, dist.unit)} · {prior.n} other sit{prior.n === 1 ? '' : 's'}
+        </span>
+      </div>
+      <p className="sv-meaning">{dist.plainMeaning}</p>
+      <svg
+        className="sv-svg sv-svg--dotplot"
+        viewBox={`0 0 ${w} ${h}`}
+        role="img"
+        aria-label={`${dist.label}: ${formatMetricVal(dist.value, dist.unit)} vs ${prior.n} other sits ranging ${prior.min.toFixed(1)} to ${prior.max.toFixed(1)}`}
+      >
+        <line className="sv-axis" x1={padX} y1={lineY} x2={w - padX} y2={lineY} />
+        <line
+          className="sv-tick"
+          x1={xAt(prior.mean)}
+          y1={lineY - 6}
+          x2={xAt(prior.mean)}
+          y2={lineY + 6}
+        />
+        {prior.values.map((v, i) => (
+          <circle key={i} className="sv-scatter-pt" cx={xAt(v)} cy={lineY} r={3} />
+        ))}
+        <circle className="sv-dot" cx={xAt(dist.value)} cy={lineY} r={4} />
+        <text className="sv-tick-label" x={padX} y={h - 3} textAnchor="start">
+          {min.toFixed(1)}
+        </text>
+        <text className="sv-tick-label" x={w - padX} y={h - 3} textAnchor="end">
+          {max.toFixed(1)}
+        </text>
+      </svg>
+      <p className="sv-meta">
+        Other sits mean {prior.mean.toFixed(1)} {dist.unit} (range {prior.min.toFixed(1)}–{prior.max.toFixed(1)}). Normal curve unlocks at {PERSONAL_NORMAL_MIN_OTHER_SESSIONS}+ other sits.
+      </p>
+    </div>
+  );
+}
+
+export interface WithinSessionDriftCardProps {
+  drift: SessionHrDrift;
+  tone?: 'surface' | 'stage';
+}
+
+export function WithinSessionDriftCard({ drift, tone = 'surface' }: WithinSessionDriftCardProps) {
+  const slopeSign = drift.slopeBpmPerMin > 0 ? '+' : '';
+  return (
+    <div className="sv-card" data-tone={tone}>
+      <div className="sv-card-head">
+        <span className="sv-card-title">Within-sit HR drift (descriptive)</span>
+        <span className="sv-card-stat">
+          {drift.earlyMeanBpm.toFixed(0)} → {drift.lateMeanBpm.toFixed(0)} bpm · {slopeSign}
+          {drift.slopeBpmPerMin.toFixed(1)}/min
+        </span>
+      </div>
+      <p className="sv-sentence">{drift.sentence}</p>
+    </div>
+  );
+}
+
 export interface TTestCurveSvgProps {
-  test: SessionSettlingAnalysis | RecentComparisonTest;
+  test: SessionLevelTTest;
   tone?: 'surface' | 'stage';
 }
 
@@ -166,8 +262,6 @@ export function TTestCurveSvg({ test, tone = 'surface' }: TTestCurveSvgProps) {
   const rightTail = shadedPath(tAbs, 3.8, (x) => studentTPdf(x, df), xAt, yAt, CURVE_BASE_Y, 20);
   const pinX = xAt(Math.max(-3.7, Math.min(3.7, test.t)));
   const pinY = yAt(studentTPdf(Math.max(-3.7, Math.min(3.7, test.t)), df));
-  const sign = test.diff > 0 ? '+' : '';
-  const ciStr = `[${test.ciLow > 0 ? '+' : ''}${test.ciLow.toFixed(1)}, ${test.ciHigh > 0 ? '+' : ''}${test.ciHigh.toFixed(1)}]`;
 
   return (
     <div className="sv-card" data-tone={tone}>
@@ -182,15 +276,27 @@ export function TTestCurveSvg({ test, tone = 'surface' }: TTestCurveSvgProps) {
         className="sv-svg"
         viewBox={`0 0 ${CURVE_W} ${CURVE_H}`}
         role="img"
-        aria-label={`Welch t-test: t ${test.t.toFixed(2)}, df ${df.toFixed(1)}, p ${formatPValue(test.pTwoSided)}, 95% CI ${ciStr}`}
+        aria-label={`${test.label}: t ${test.t.toFixed(2)}, df ${df.toFixed(1)}, p ${formatPValue(test.pTwoSided)}`}
       >
         <path className="sv-tail" d={leftTail} />
         <path className="sv-tail" d={rightTail} />
         <path className="sv-curve sv-curve--t" d={line} />
-        <line className="sv-axis" x1={CURVE_PAD_X} y1={CURVE_BASE_Y} x2={CURVE_W - CURVE_PAD_X} y2={CURVE_BASE_Y} />
+        <line
+          className="sv-axis"
+          x1={CURVE_PAD_X}
+          y1={CURVE_BASE_Y}
+          x2={CURVE_W - CURVE_PAD_X}
+          y2={CURVE_BASE_Y}
+        />
         {[-3, -2, -1, 0, 1, 2, 3].map((tk) => (
           <g key={tk}>
-            <line className="sv-tick" x1={xAt(tk)} y1={CURVE_BASE_Y - 2} x2={xAt(tk)} y2={CURVE_BASE_Y + 2} />
+            <line
+              className="sv-tick"
+              x1={xAt(tk)}
+              y1={CURVE_BASE_Y - 2}
+              x2={xAt(tk)}
+              y2={CURVE_BASE_Y + 2}
+            />
             <text className="sv-tick-label" x={xAt(tk)} y={CURVE_H - 3} textAnchor="middle">
               {tk}
             </text>
@@ -199,13 +305,8 @@ export function TTestCurveSvg({ test, tone = 'surface' }: TTestCurveSvgProps) {
         <line className="sv-pin" x1={pinX} y1={CURVE_BASE_Y} x2={pinX} y2={pinY} />
         <circle className="sv-dot" cx={pinX} cy={pinY} r={3} />
       </svg>
-      <p className="sv-sentence">
-        {test.sentence}
-      </p>
-      <p className="sv-meta">
-        Early {test.mean1.toFixed(1)} (n={test.n1}) → Late {test.mean2.toFixed(1)} (n={test.n2}) · Δ {sign}
-        {test.diff.toFixed(1)} {test.unit} · 95% CI {ciStr}
-      </p>
+      <p className="sv-sentence">{test.sentence}</p>
+      <p className="sv-meta">{test.detail}</p>
     </div>
   );
 }
@@ -294,44 +395,36 @@ export function ScatterLsrlSvg({ dataset, tone = 'surface' }: ScatterLsrlSvgProp
 export interface SessionStatsPanelProps {
   hit: CardHit;
   allHits: readonly CardHit[];
-  ageDecade: AgeDecade;
-  onChangeAgeDecade?: (decade: AgeDecade) => void;
   tone?: 'surface' | 'stage';
 }
 
 export function SessionStatsPanel({
   hit,
   allHits,
-  ageDecade,
-  onChangeAgeDecade,
   tone = 'surface',
 }: SessionStatsPanelProps) {
   const [expanded, setExpanded] = useState(false);
-  const [lens, setLens] = useState<'personal' | 'age'>(ageDecade !== 'off' ? 'age' : 'personal');
 
-  const settling = analyzeSessionSettling(hit.hrSamples);
-  const dists = computeMetricDistributions(hit, allHits, ageDecade);
-  const scatter = buildScatterPair(allHits, hit.id);
+  // Strictly pose-pure comparisons: never pool Card 0 with 26 & 2 or mix different postures.
+  const samePoseHits = allHits.filter((h) => h.poseId === hit.poseId);
+  if (!samePoseHits.some((h) => h.id === hit.id)) samePoseHits.push(hit);
 
-  if (!settling && dists.length === 0) return null;
+  const drift = describeSessionHrDrift(hit.hrSamples);
+  const acrossSettling = analyzeSettlingAcrossSessions(samePoseHits);
+  const dists = computeMetricDistributions(hit, samePoseHits);
+  const scatter = buildScatterPair(samePoseHits, hit.id);
 
-  const hasPersonal = dists.some((d) => Boolean(d.personal));
-  const hasAge = dists.some((d) => Boolean(d.ageRef));
-  const effectiveLens: 'personal' | 'age' =
-    lens === 'age' && hasAge ? 'age' : hasPersonal ? 'personal' : 'age';
+  if (!drift && !acrossSettling && dists.length === 0) return null;
 
-  const previewDist =
-    dists.find((d) => (effectiveLens === 'age' ? Boolean(d.ageRef) : Boolean(d.personal))) ?? null;
-  const primarySynthesis = settling?.shortLabel ?? dists[0]?.plainMeaning ?? '';
+  const previewDist = dists.find((d) => Boolean(d.personal)) ?? null;
+  const primarySynthesis = drift?.shortLabel ?? dists[0]?.plainMeaning ?? '';
 
   return (
     <div className="sv-panel" data-tone={tone}>
       <div className="sv-bar">
         <div className="sv-bar-text">
           <span className="sv-bar-summary">{primarySynthesis}</span>
-          {previewDist && (
-            <NormalCurveSvg dist={previewDist} lens={effectiveLens} compact tone={tone} />
-          )}
+          {previewDist && <NormalCurveSvg dist={previewDist} compact tone={tone} />}
         </div>
         <button
           type="button"
@@ -339,75 +432,31 @@ export function SessionStatsPanel({
           aria-expanded={expanded}
           onClick={() => setExpanded((e) => !e)}
         >
-          {expanded ? 'Hide stats ▾' : 'Stats (z · t · CI) ▸'}
+          {expanded ? 'Hide stats ▾' : 'Stats & curves ▸'}
         </button>
       </div>
 
       {expanded && (
         <div className="sv-body">
-          <div className="sv-lens-row">
-            <div className="sv-pills" role="group" aria-label="Comparison baseline">
-              <button
-                type="button"
-                aria-pressed={effectiveLens === 'personal'}
-                onClick={() => setLens('personal')}
-              >
-                Your baseline
-              </button>
-              <button
-                type="button"
-                aria-pressed={effectiveLens === 'age'}
-                onClick={() => setLens('age')}
-              >
-                Age reference{ageDecade !== 'off' ? ` (${ageDecade})` : ''}
-              </button>
-            </div>
-            {onChangeAgeDecade && (
-              <div className="sv-decade-row" role="group" aria-label="Age decade">
-                {AGE_DECADE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={ageDecade === opt.value}
-                    onClick={() => {
-                      onChangeAgeDecade(opt.value);
-                      if (opt.value !== 'off') setLens('age');
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {settling && <TTestCurveSvg test={settling} tone={tone} />}
+          {drift && <WithinSessionDriftCard drift={drift} tone={tone} />}
+          {acrossSettling && <TTestCurveSvg test={acrossSettling} tone={tone} />}
 
           {dists.map((d) => {
-            const hasCurve = effectiveLens === 'age' ? Boolean(d.ageRef) : Boolean(d.personal);
-            if (hasCurve) {
-              return (
-                <NormalCurveSvg
-                  key={`${d.key}-${effectiveLens}`}
-                  dist={d}
-                  lens={effectiveLens}
-                  tone={tone}
-                />
-              );
+            if (d.personal) {
+              return <NormalCurveSvg key={d.key} dist={d} tone={tone} />;
+            }
+            if (d.priorRange) {
+              return <PriorDotplotSvg key={d.key} dist={d} tone={tone} />;
             }
             return (
               <div key={d.key} className="sv-card" data-tone={tone}>
                 <div className="sv-card-head">
                   <span className="sv-card-title">{d.label}</span>
-                  <span className="sv-card-stat">
-                    {d.unit === '%' ? `${Math.round(d.value)}%` : `${Number.isInteger(d.value) ? d.value : d.value.toFixed(1)} ${d.unit}`}
-                  </span>
+                  <span className="sv-card-stat">{formatMetricVal(d.value, d.unit)}</span>
                 </div>
                 <p className="sv-meaning">{d.plainMeaning}</p>
                 <p className="sv-meta">
-                  {effectiveLens === 'personal'
-                    ? 'Needs 3+ sessions of this card for your personal Normal curve.'
-                    : 'Choose an age decade above to overlay an adult reference curve (not medical advice).'}
+                  First recorded sit with this metric — personal comparisons build as you log more sits of this card.
                 </p>
               </div>
             );

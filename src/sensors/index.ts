@@ -74,15 +74,17 @@ export {
 } from './SensorsContext';
 
 export type {
+  OneSampleTTestResult,
   WelchTTestResult,
-  SessionSettlingAnalysis,
+  SessionHrDrift,
+  SessionLevelTTest,
   LinearRegressionResult,
   MetricKey,
-  DistributionEstimate,
+  PersonalBaselineEstimate,
+  PriorRangeSummary,
   MetricDistribution,
   ScatterPoint,
   ScatterDataset,
-  RecentComparisonTest,
 } from './statistics';
 
 export {
@@ -95,10 +97,12 @@ export {
   studentTCritical95,
   formatPValue,
   sampleStats,
+  oneSampleTTest,
   welchTTest,
-  analyzeSessionSettling,
+  describeSessionHrDrift,
+  analyzeSettlingAcrossSessions,
   computeLinearRegression,
-  AGE_METRIC_REFS,
+  PERSONAL_NORMAL_MIN_OTHER_SESSIONS,
   computeMetricDistributions,
   buildScatterPair,
   compareRecentVsEarlier,

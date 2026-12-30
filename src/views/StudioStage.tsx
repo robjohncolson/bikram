@@ -4,6 +4,7 @@ import { useLocation } from 'react-router-dom';
 import type { PoseMotion as Motion } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
 import { BreathSparkles } from '../components/BreathSparkles';
+import { useStudioChrome } from '../components/StudioChromeContext';
 import {
   createBreathWarmthState,
   createPhaseVerdictState,
@@ -120,6 +121,7 @@ export function StudioStage({
   onCheckOut,
 }: StudioStageProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const chrome = useStudioChrome();
   const stageRef = useRef<number>(stageSize());
   const [, bumpStage] = useReducer((n: number) => n + 1, 0);
 
@@ -344,6 +346,20 @@ export function StudioStage({
           <span className="cm-master-clock" aria-label="Elapsed practice time">
             {formatClock(snapshot.seconds)} / {formatClock(snapshot.totalSec)}
           </span>
+          <button
+            type="button"
+            className="cm-tool-btn"
+            onClick={() => chrome.openSheet('sensors')}
+          >
+            Sensors
+          </button>
+          <button
+            type="button"
+            className="cm-tool-btn"
+            onClick={() => chrome.openSheet('stats')}
+          >
+            Stats
+          </button>
           <button
             type="button"
             className="cm-icon-btn"

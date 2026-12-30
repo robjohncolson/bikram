@@ -1,8 +1,8 @@
 import {
-  analyzeSessionSettling,
+  analyzeSettlingAcrossSessions,
   computeMetricDistributions,
+  describeSessionHrDrift,
 } from '../sensors/statistics';
-import type { AgeDecade } from './observatoryPrefs';
 import type { BreathSummary, CardHit, HeartRateSummary } from './types';
 
 export interface ReflectSessionSummary {
@@ -19,25 +19,34 @@ export interface ReflectSessionSummary {
 }
 
 export interface ReflectStatsContext {
-  settlingTest?: {
+  withinSessionDrift?: {
+    sampleCount: number;
+    earlyMeanBpm: number;
+    lateMeanBpm: number;
     diffBpm: number;
+    slopeBpmPerMin: number;
+  };
+  acrossSessionsSettlingTest?: {
+    n: number;
+    meanBpm: number;
     t: number;
     df: number;
     pTwoSided: number;
     ciLow: number;
     ciHigh: number;
-    verdict: string;
   };
   distributions: Array<{
     label: string;
     value: number;
     unit: string;
     plainMeaning: string;
-    personalZ?: number;
-    personalPct?: number;
-    personalN?: number;
-    ageDecade?: string;
-    agePct?: number;
+    otherSessionsN: number;
+    otherMean?: number;
+    otherSd?: number;
+    otherMin?: number;
+    otherMax?: number;
+    z?: number;
+    percentile?: number;
   }>;
 }
 
@@ -71,31 +80,41 @@ export function buildReflectPayload(
   hit: CardHit,
   recentHits: readonly CardHit[],
   label: string,
-  ageDecade: AgeDecade = 'off',
 ): ReflectRequestPayload {
-  const recent = recentHits
+  const samePoseOthers = recentHits
     .filter((h) => h.poseId === hit.poseId && h.id !== hit.id)
-    .sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt)
-    .slice(-5)
-    .map((h) => summarizeHitForReflect(h, label));
+    .sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt);
+  const recent = samePoseOthers.slice(-5).map((h) => summarizeHitForReflect(h, label));
 
-  const settling = analyzeSessionSettling(hit.hrSamples);
-  const allForDist = recentHits.some((h) => h.id === hit.id) ? recentHits : [...recentHits, hit];
-  const dists = computeMetricDistributions(hit, allForDist, ageDecade);
+  const samePoseAll = [...samePoseOthers, hit];
+  const drift = describeSessionHrDrift(hit.hrSamples);
+  const settlingAcross = analyzeSettlingAcrossSessions(samePoseAll);
+  const dists = computeMetricDistributions(hit, samePoseAll);
 
   const statsContext: ReflectStatsContext | undefined =
-    settling || dists.length > 0
+    drift || settlingAcross || dists.length > 0
       ? {
-          ...(settling
+          ...(drift
             ? {
-                settlingTest: {
-                  diffBpm: Number(settling.diff.toFixed(1)),
-                  t: Number(settling.t.toFixed(2)),
-                  df: settling.df,
-                  pTwoSided: Number(settling.pTwoSided.toFixed(4)),
-                  ciLow: Number(settling.ciLow.toFixed(1)),
-                  ciHigh: Number(settling.ciHigh.toFixed(1)),
-                  verdict: settling.verdict,
+                withinSessionDrift: {
+                  sampleCount: drift.sampleCount,
+                  earlyMeanBpm: Number(drift.earlyMeanBpm.toFixed(1)),
+                  lateMeanBpm: Number(drift.lateMeanBpm.toFixed(1)),
+                  diffBpm: Number(drift.diffBpm.toFixed(1)),
+                  slopeBpmPerMin: Number(drift.slopeBpmPerMin.toFixed(1)),
+                },
+              }
+            : {}),
+          ...(settlingAcross
+            ? {
+                acrossSessionsSettlingTest: {
+                  n: settlingAcross.n,
+                  meanBpm: Number(settlingAcross.diff.toFixed(1)),
+                  t: Number(settlingAcross.t.toFixed(2)),
+                  df: settlingAcross.df,
+                  pTwoSided: Number(settlingAcross.pTwoSided.toFixed(4)),
+                  ciLow: Number(settlingAcross.ciLow.toFixed(1)),
+                  ciHigh: Number(settlingAcross.ciHigh.toFixed(1)),
                 },
               }
             : {}),
@@ -104,19 +123,23 @@ export function buildReflectPayload(
             value: d.value,
             unit: d.unit,
             plainMeaning: d.plainMeaning,
+            otherSessionsN: d.personal?.n ?? d.priorRange?.n ?? 0,
             ...(d.personal
               ? {
-                  personalZ: Number(d.personal.z.toFixed(2)),
-                  personalPct: d.personal.percentile,
-                  personalN: d.personal.n,
+                  otherMean: Number(d.personal.mean.toFixed(1)),
+                  otherSd: Number(d.personal.sd.toFixed(1)),
+                  otherMin: Number(d.personal.min.toFixed(1)),
+                  otherMax: Number(d.personal.max.toFixed(1)),
+                  z: Number(d.personal.z.toFixed(2)),
+                  percentile: d.personal.percentile,
                 }
-              : {}),
-            ...(d.ageRef
-              ? {
-                  ageDecade: d.ageRef.decade,
-                  agePct: d.ageRef.percentile,
-                }
-              : {}),
+              : d.priorRange
+                ? {
+                    otherMean: Number(d.priorRange.mean.toFixed(1)),
+                    otherMin: Number(d.priorRange.min.toFixed(1)),
+                    otherMax: Number(d.priorRange.max.toFixed(1)),
+                  }
+                : {}),
           })),
         }
       : undefined;
@@ -136,9 +159,8 @@ export async function requestSessionReflection(
   recentHits: readonly CardHit[],
   label: string,
   fetchImpl: typeof fetch = fetch,
-  ageDecade: AgeDecade = 'off',
 ): Promise<ReflectResponseBody> {
-  const payload = buildReflectPayload(hit, recentHits, label, ageDecade);
+  const payload = buildReflectPayload(hit, recentHits, label);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 16_000);
   try {

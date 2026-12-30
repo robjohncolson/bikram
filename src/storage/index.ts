@@ -44,10 +44,3 @@ export {
   buildReflectPayload,
   requestSessionReflection,
 } from './reflect';
-
-export type { AgeDecade } from './observatoryPrefs';
-export {
-  AGE_DECADE_OPTIONS,
-  loadAgeDecade,
-  saveAgeDecade,
-} from './observatoryPrefs';

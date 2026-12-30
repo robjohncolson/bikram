@@ -59,7 +59,6 @@ import './NadiShodhana.css';
 type NadiAudioMode = 'chimes' | 'swell' | 'silent';
 type NadiPaceMode = 'fixed' | 'heart';
 type NadiTargetMode = 'auto' | 'manual' | 'open';
-type NadiDrawer = 'none' | 'settings';
 
 const STORAGE_KEY = 'bikram-nadi-v1';
 const IMMERSE_DELAY_MS = 3200;
@@ -161,7 +160,8 @@ interface ActiveCalibAccum {
 
 export function NadiShodhana() {
   const sensors = useSensors();
-  const chrome = useStudioChrome();
+  const { activeSheet, openSheet, closeSheet, upsertHit } = useStudioChrome();
+  const settingsOpen = activeSheet === 'nadi-settings';
   const {
     subscribeHrPackets,
     subscribeBreathFrames,
@@ -178,7 +178,6 @@ export function NadiShodhana() {
     stepDurationSec: restorePrefs().countSec,
     totalElapsedSec: 0,
   }));
-  const [openDrawer, setOpenDrawer] = useState<NadiDrawer>('none');
   const [immersed, setImmersed] = useState(false);
   const [sessionTrace, setSessionTrace] = useState<CardHit | null>(null);
   const [nadiHits, setNadiHits] = useState<CardHit[]>([]);
@@ -570,7 +569,7 @@ export function NadiShodhana() {
 
   // Trataka fade-chrome mode: dim UI chrome after stillness while running
   useEffect(() => {
-    if (!running || openDrawer !== 'none') {
+    if (!running || settingsOpen) {
       setImmersed(false);
       if (typeof document !== 'undefined') document.body.dataset.trataka = '';
       return;
@@ -601,7 +600,7 @@ export function NadiShodhana() {
       window.removeEventListener('touchstart', arm);
       if (typeof document !== 'undefined') document.body.dataset.trataka = '';
     };
-  }, [running, openDrawer]);
+  }, [running, settingsOpen]);
 
   const finishSessionRef = useRef<(opts: { completedRounds: number; naturalFinish: boolean }) => void>(() => {});
 
@@ -816,7 +815,7 @@ export function NadiShodhana() {
       if (trace) {
         void recordCardHit(trace).catch(() => {});
         setSessionTrace(trace);
-        chrome.upsertHit(trace);
+        upsertHit(trace);
         setNadiHits((prev) => {
           const next = [...prev, trace];
           nadiHitsRef.current = next;
@@ -858,7 +857,7 @@ export function NadiShodhana() {
         }
       }
     },
-    [buildSessionTrace, flushCalibSample, playClosingChime, resetSession],
+    [buildSessionTrace, flushCalibSample, playClosingChime, resetSession, upsertHit],
   );
   finishSessionRef.current = finishSession;
 
@@ -894,9 +893,9 @@ export function NadiShodhana() {
     stepRunRef.current = continued;
     setStepRun(continued);
     lastStepKeyRef.current = '';
-    setOpenDrawer('none');
+    closeSheet();
     setRunning(true);
-  }, [latchStepDuration]);
+  }, [latchStepDuration, closeSheet]);
 
   const toggleRun = useCallback(() => {
     if (runningRef.current) {
@@ -940,10 +939,10 @@ export function NadiShodhana() {
         }
       }
       setSessionTrace(null);
-      setOpenDrawer('none');
+      closeSheet();
       setRunning(true);
     }
-  }, [completedSummary, flushCalibSample, latchStepDuration]);
+  }, [completedSummary, flushCalibSample, latchStepDuration, closeSheet]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -1049,16 +1048,10 @@ export function NadiShodhana() {
     });
     try {
       const label = hit.segments[0]?.label || 'Nadi Shodhana';
-      const { note } = await requestSessionReflection(
-        hit,
-        nadiHitsRef.current,
-        label,
-        fetch,
-        chrome.ageDecade,
-      );
+      const { note } = await requestSessionReflection(hit, nadiHitsRef.current, label);
       const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
       await recordCardHit(updated).catch(() => {});
-      chrome.upsertHit(updated);
+      upsertHit(updated);
       setNadiHits((prev) => {
         const next = prev.map((h) => (h.id === hit.id ? updated : h));
         nadiHitsRef.current = next;
@@ -1072,7 +1065,7 @@ export function NadiShodhana() {
     } finally {
       setReflectingId((prev) => (prev === hit.id ? null : prev));
     }
-  }, [chrome]);
+  }, [upsertHit]);
 
   const twilightOpacity = Math.sin(Math.min(1, kumbhakaRadiance) * Math.PI) * 0.9;
   const invertOpacity = Math.max(0, Math.min(1, (kumbhakaRadiance - 0.16) / 0.84));
@@ -1161,7 +1154,7 @@ export function NadiShodhana() {
               <button
                 type="button"
                 className="ns-sensor-prompt"
-                onClick={() => chrome.openSheet('sensors')}
+                onClick={() => openSheet('sensors')}
               >
                 <span className="ns-sensor-dot" aria-hidden="true" />
                 {missingSensors.join(' · ')}
@@ -1170,8 +1163,8 @@ export function NadiShodhana() {
             <button
               type="button"
               className="ns-toggle"
-              aria-expanded={openDrawer === 'settings'}
-              onClick={() => setOpenDrawer((d) => (d === 'settings' ? 'none' : 'settings'))}
+              aria-expanded={settingsOpen}
+              onClick={() => (settingsOpen ? closeSheet() : openSheet('nadi-settings'))}
             >
               Settings
             </button>
@@ -1179,11 +1172,11 @@ export function NadiShodhana() {
         </header>
 
         <DrawerSheet
-          open={openDrawer === 'settings'}
+          open={settingsOpen}
           title="Nadi Shodhana · pace & cues"
           subtitle="Card 0 · Esc to close"
           tone="stage"
-          onClose={() => setOpenDrawer('none')}
+          onClose={closeSheet}
         >
           <div className="ns-panel-inline">
 
@@ -1430,8 +1423,6 @@ export function NadiShodhana() {
                   hit={sessionTrace}
                   previousHit={previousHitById.get(sessionTrace.id)}
                   allHits={nadiHits}
-                  ageDecade={chrome.ageDecade}
-                  onChangeAgeDecade={chrome.setAgeDecade}
                   tone="stage"
                   label={`Nadi Shodhana · ${completedSummary?.completedRounds ?? snap.round} round${(completedSummary?.completedRounds ?? snap.round) === 1 ? '' : 's'}`}
                   onReflect={() => void handleReflectHit(sessionTrace)}

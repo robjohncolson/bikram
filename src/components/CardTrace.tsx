@@ -1,4 +1,4 @@
-import type { AgeDecade, CardHit } from '../storage';
+import type { CardHit } from '../storage';
 import { SessionStatsPanel } from './StatsVisuals';
 import './CardTrace.css';
 
@@ -6,8 +6,6 @@ export interface CardTraceProps {
   hit: CardHit;
   previousHit?: CardHit;
   allHits?: readonly CardHit[];
-  ageDecade?: AgeDecade;
-  onChangeAgeDecade?: (decade: AgeDecade) => void;
   tone?: 'surface' | 'stage';
   label?: string;
   showDate?: boolean;
@@ -45,8 +43,6 @@ export function CardTrace({
   hit,
   previousHit,
   allHits,
-  ageDecade = 'off',
-  onChangeAgeDecade,
   tone = 'surface',
   label,
   showDate = false,
@@ -299,8 +295,6 @@ export function CardTrace({
         <SessionStatsPanel
           hit={hit}
           allHits={allHits ?? (previousHit ? [previousHit, hit] : [hit])}
-          ageDecade={ageDecade}
-          onChangeAgeDecade={onChangeAgeDecade}
           tone={tone}
         />
       )}

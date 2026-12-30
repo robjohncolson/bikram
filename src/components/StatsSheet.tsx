@@ -1,8 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { poses } from '../data';
-import { buildScatterPair, compareRecentVsEarlier } from '../sensors/statistics';
 import {
-  AGE_DECADE_OPTIONS,
+  analyzeSettlingAcrossSessions,
+  buildScatterPair,
+  compareRecentVsEarlier,
+} from '../sensors/statistics';
+import {
   exportCardHitsJson,
   importCardHitsJson,
   localDateKey,
@@ -28,8 +31,8 @@ function hitLabel(hit: CardHit): string {
 }
 
 export function StatsSheet() {
-  const chrome = useStudioChrome();
-  const open = chrome.activeSheet === 'stats';
+  const { activeSheet, closeSheet, allHits, refreshHits, upsertHit } = useStudioChrome();
+  const open = activeSheet === 'stats';
   const [filter, setFilter] = useState<FilterMode>('all');
   const [reflectingId, setReflectingId] = useState<string | null>(null);
   const [reflectErrors, setReflectErrors] = useState<Record<string, string>>({});
@@ -39,16 +42,16 @@ export function StatsSheet() {
   const filtered = useMemo(() => {
     const base =
       filter === 'breath'
-        ? chrome.allHits.filter((h) => h.poseOrder === 0 || h.poseId === 'nadi-shodhana')
+        ? allHits.filter((h) => h.poseOrder === 0 || h.poseId === 'nadi-shodhana')
         : filter === 'poses'
-          ? chrome.allHits.filter((h) => h.poseOrder > 0 && h.poseId !== 'nadi-shodhana')
-          : chrome.allHits;
+          ? allHits.filter((h) => h.poseOrder > 0 && h.poseId !== 'nadi-shodhana')
+          : allHits;
     return [...base].sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt);
-  }, [chrome.allHits, filter]);
+  }, [allHits, filter]);
 
   const previousHitById = useMemo(() => {
     const byPose = new Map<string, CardHit[]>();
-    for (const hit of chrome.allHits) {
+    for (const hit of allHits) {
       const list = byPose.get(hit.poseId);
       if (list) list.push(hit);
       else byPose.set(hit.poseId, [hit]);
@@ -59,10 +62,21 @@ export function StatsSheet() {
       for (let i = 1; i < list.length; i++) map.set(list[i].id, list[i - 1]);
     }
     return map;
-  }, [chrome.allHits]);
+  }, [allHits]);
 
-  const scatter = useMemo(() => buildScatterPair(filtered), [filtered]);
-  const recentTest = useMemo(() => compareRecentVsEarlier(filtered), [filtered]);
+  // Never pool resting breath (Card 0) and hot-room postures (1–26) into one test or scatter.
+  const canAggregate = filter === 'breath' || filter === 'poses';
+  const scatter = useMemo(
+    () => (canAggregate ? buildScatterPair(filtered) : null),
+    [canAggregate, filtered],
+  );
+  const sessionTest = useMemo(
+    () =>
+      canAggregate
+        ? (compareRecentVsEarlier(filtered) ?? analyzeSettlingAcrossSessions(filtered))
+        : null,
+    [canAggregate, filtered],
+  );
   const displayHits = useMemo(() => [...filtered].reverse().slice(0, 24), [filtered]);
 
   const handleReflect = useCallback(
@@ -75,16 +89,10 @@ export function StatsSheet() {
         return next;
       });
       try {
-        const { note } = await requestSessionReflection(
-          hit,
-          chrome.allHits,
-          hitLabel(hit),
-          fetch,
-          chrome.ageDecade,
-        );
+        const { note } = await requestSessionReflection(hit, allHits, hitLabel(hit));
         const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
         await recordCardHit(updated).catch(() => {});
-        chrome.upsertHit(updated);
+        upsertHit(updated);
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Could not reach field-note reflection right now.';
@@ -93,7 +101,7 @@ export function StatsSheet() {
         setReflectingId((prev) => (prev === hit.id ? null : prev));
       }
     },
-    [chrome],
+    [allHits, upsertHit],
   );
 
   const handleExport = useCallback(async () => {
@@ -118,7 +126,7 @@ export function StatsSheet() {
       try {
         const raw = await file.text();
         const { imported } = await importCardHitsJson(raw);
-        await chrome.refreshHits();
+        await refreshHits();
         setTransferMsg(`Imported ${imported} session${imported === 1 ? '' : 's'}.`);
       } catch (err) {
         setTransferMsg(err instanceof Error ? err.message : 'Import failed.');
@@ -126,15 +134,15 @@ export function StatsSheet() {
         if (fileInputRef.current) fileInputRef.current.value = '';
       }
     },
-    [chrome],
+    [refreshHits],
   );
 
   return (
     <DrawerSheet
       open={open}
       title="Observatory & log"
-      subtitle={`${chrome.allHits.length} saved session${chrome.allHits.length === 1 ? '' : 's'} · Esc to close`}
-      onClose={chrome.closeSheet}
+      subtitle={`${allHits.length} saved session${allHits.length === 1 ? '' : 's'} · personal only · Esc to close`}
+      onClose={closeSheet}
     >
       <div className="st-controls">
         <div className="st-pills" role="group" aria-label="Filter sessions">
@@ -148,31 +156,23 @@ export function StatsSheet() {
             26 &amp; 2 (1–26)
           </button>
         </div>
-
-        <div className="st-age-row">
-          <span className="st-label">Age reference (optional)</span>
-          <div className="st-pills" role="group" aria-label="Age decade reference">
-            {AGE_DECADE_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={chrome.ageDecade === opt.value}
-                onClick={() => chrome.setAgeDecade(opt.value)}
-              >
-                {opt.label === 'Off' ? 'Personal only' : opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
 
       {filtered.length === 0 ? (
-        <p className="st-empty">Completed sessions, distributions, and field notes collect here.</p>
+        <p className="st-empty">Completed sessions, personal baselines, and field notes collect here.</p>
       ) : (
         <>
-          <TrendSparklines hits={filtered.slice(-14)} tone="surface" />
-          {recentTest && <TTestCurveSvg test={recentTest} tone="surface" />}
-          {scatter && <ScatterLsrlSvg dataset={scatter} tone="surface" />}
+          {filter === 'all' ? (
+            <p className="st-note">
+              Select <strong>Breath (Card 0)</strong> or <strong>26 &amp; 2</strong> above for trends, t-tests, and scatterplots so resting breath and hot-room poses stay separate.
+            </p>
+          ) : (
+            <>
+              <TrendSparklines hits={filtered.slice(-14)} tone="surface" />
+              {sessionTest && <TTestCurveSvg test={sessionTest} tone="surface" />}
+              {scatter && <ScatterLsrlSvg dataset={scatter} tone="surface" />}
+            </>
+          )}
 
           <div className="st-list">
             {displayHits.map((hit) => (
@@ -180,9 +180,7 @@ export function StatsSheet() {
                 key={hit.id}
                 hit={hit}
                 previousHit={previousHitById.get(hit.id)}
-                allHits={chrome.allHits}
-                ageDecade={chrome.ageDecade}
-                onChangeAgeDecade={chrome.setAgeDecade}
+                allHits={allHits}
                 label={hitLabel(hit)}
                 showDate
                 onReflect={() => void handleReflect(hit)}

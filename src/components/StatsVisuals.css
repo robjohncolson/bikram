@@ -194,6 +194,11 @@
   flex: none;
 }
 
+.sv-svg--dotplot {
+  width: 100%;
+  height: 38px;
+}
+
 .sv-band-2 {
   fill: color-mix(in srgb, var(--stretches) 8%, transparent);
 }

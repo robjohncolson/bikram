@@ -75,6 +75,21 @@
   white-space: nowrap;
 }
 
+.cm-tool-btn {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cm-line);
+  color: var(--cm-soft);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.cm-tool-btn:hover {
+  color: var(--cm-text);
+  border-color: var(--cm-ember);
+}
+
 .cm-icon-btn {
   display: inline-flex;
   align-items: center;

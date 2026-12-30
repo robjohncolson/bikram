@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { CardHit } from '../storage';
 import {
-  analyzeSessionSettling,
+  PERSONAL_NORMAL_MIN_OTHER_SESSIONS,
+  analyzeSettlingAcrossSessions,
   buildScatterPair,
   compareRecentVsEarlier,
   computeLinearRegression,
   computeMetricDistributions,
+  describeSessionHrDrift,
   normalCdf,
+  oneSampleTTest,
   studentTCdf,
   studentTCritical95,
   studentTTwoSidedP,
@@ -35,7 +38,7 @@ function makeHit(
   };
 }
 
-describe('statistics engine', () => {
+describe('statistics engine (personal-only & session-level rigor)', () => {
   it('computes accurate normal and Student t CDF/critical values', () => {
     expect(normalCdf(0)).toBeCloseTo(0.5, 5);
     expect(normalCdf(1.96)).toBeCloseTo(0.975, 3);
@@ -47,102 +50,174 @@ describe('statistics engine', () => {
     expect(studentTCritical95(10)).toBeCloseTo(2.228, 2);
   });
 
-  it('runs Welch t-test and detects settling vs steady pulse', () => {
-    const sig = welchTTest([80, 81, 79, 82, 80, 81], [72, 71, 73, 72, 70, 72])!;
-    expect(sig.diff).toBeLessThan(-7);
-    expect(sig.pTwoSided).toBeLessThan(0.001);
-    expect(sig.ciLow).toBeLessThan(sig.diff);
-    expect(sig.ciHigh).toBeGreaterThan(sig.diff);
-
-    const settling = analyzeSessionSettling([
-      { tSec: 0, bpm: 84 },
-      { tSec: 5, bpm: 82 },
-      { tSec: 10, bpm: 83 },
-      { tSec: 15, bpm: 81 },
-      { tSec: 20, bpm: 75 },
-      { tSec: 25, bpm: 74 },
-      { tSec: 30, bpm: 73 },
-      { tSec: 35, bpm: 72 },
-    ])!;
-    expect(settling.verdict).toBe('convincing-settling');
-    expect(settling.pTwoSided).toBeLessThan(0.01);
-    expect(settling.sentence).toContain('Convincing evidence');
-
-    const flat = analyzeSessionSettling([
-      { tSec: 0, bpm: 78 },
-      { tSec: 5, bpm: 80 },
-      { tSec: 10, bpm: 77 },
-      { tSec: 15, bpm: 79 },
-      { tSec: 20, bpm: 78 },
-      { tSec: 25, bpm: 79 },
-      { tSec: 30, bpm: 78 },
-      { tSec: 35, bpm: 79 },
-    ])!;
-    expect(flat.verdict).toBe('steady');
-    expect(flat.pTwoSided).toBeGreaterThan(0.2);
+  it('reports within-session HR drift strictly as descriptive (no p-value or t-stat)', () => {
+    const samples = Array.from({ length: 160 }, (_, i) => ({
+      tSec: i,
+      bpm: 78 + (9 * i) / 159,
+    }));
+    const drift = describeSessionHrDrift(samples)!;
+    expect(drift.sampleCount).toBe(160);
+    expect(drift.diffBpm).toBeGreaterThan(4);
+    expect(drift.slopeBpmPerMin).toBeGreaterThan(3);
+    expect(drift).not.toHaveProperty('pTwoSided');
+    expect(drift).not.toHaveProperty('t');
+    expect(drift.sentence).toContain('Descriptive within one sit');
+    expect(drift.sentence).toContain('correlated');
   });
 
-  it('computes exact linear regression and scatter pairs', () => {
-    const pos = computeLinearRegression([
-      { x: 1, y: 2 },
-      { x: 2, y: 4 },
-      { x: 3, y: 6 },
-      { x: 4, y: 8 },
-    ])!;
-    expect(pos.slope).toBeCloseTo(2, 5);
-    expect(pos.intercept).toBeCloseTo(0, 5);
-    expect(pos.r).toBeCloseTo(1, 5);
-    expect(pos.r2).toBeCloseTo(1, 5);
+  it('runs session-level one-sample t-test (n >= 4) and two-sample Welch t-test', () => {
+    expect(oneSampleTTest([4, 5, 6], 0)).toBeNull();
+    const one = oneSampleTTest([4, 5, 6, 5, 7], 0)!;
+    expect(one.n).toBe(5);
+    expect(one.df).toBe(4);
+    expect(one.mean).toBeCloseTo(5.4, 5);
+    expect(one.pTwoSided).toBeLessThan(0.001);
+    expect(one.ciLow).toBeGreaterThan(0);
 
-    const hits = [
-      makeHit('a', 1000, {
-        hrSummary: { startBpm: 76, peakBpm: 78, minBpm: 68, endBpm: 72, rsaAmplitudeBpm: 3.0, sampleCount: 20, hasRrIntervals: true, contactQuality: 'good' },
-        breathSummary: { heardCount: 8, recommendedCount: 8, confidence: 'clear', micSource: 'earbud', cueGated: false, breathsPerMin: 6.8 },
-      }),
-      makeHit('b', 2000, {
-        hrSummary: { startBpm: 76, peakBpm: 78, minBpm: 68, endBpm: 70, rsaAmplitudeBpm: 5.5, sampleCount: 20, hasRrIntervals: true, contactQuality: 'good' },
-        breathSummary: { heardCount: 8, recommendedCount: 8, confidence: 'clear', micSource: 'earbud', cueGated: false, breathsPerMin: 5.6 },
-      }),
-      makeHit('c', 3000, {
-        hrSummary: { startBpm: 76, peakBpm: 78, minBpm: 68, endBpm: 68, rsaAmplitudeBpm: 8.0, sampleCount: 20, hasRrIntervals: true, contactQuality: 'good' },
-        breathSummary: { heardCount: 8, recommendedCount: 8, confidence: 'clear', micSource: 'earbud', cueGated: false, breathsPerMin: 4.5 },
-      }),
-    ];
-    const scatter = buildScatterPair(hits, 'c')!;
-    expect(scatter.xLabel).toBe('Breath rate');
-    expect(scatter.yLabel).toBe('RSA amplitude');
-    expect(scatter.regression.r).toBeLessThan(-0.99);
-    expect(scatter.points.find((p) => p.id === 'c')?.isCurrent).toBe(true);
-  });
-
-  it('builds personal and age-decade normal distributions and recent-vs-earlier comparisons', () => {
-    const hits = [25, 28, 30, 42, 45, 48].map((rmssdMs, i) =>
-      makeHit(`h-${i}`, (i + 1) * 1000, {
+    const settlingHits = [4, 5, 6, 7].map((delta, i) =>
+      makeHit(`s-${i}`, (i + 1) * 1000, {
         hrSummary: {
           startBpm: 78,
-          peakBpm: 82,
+          peakBpm: 80,
           minBpm: 68,
-          endBpm: 72,
-          rsaAmplitudeBpm: 2.5 + i,
-          rmssdMs,
-          coherence: 0.2 + i * 0.1,
+          endBpm: 78 - delta,
+          settlingDeltaBpm: delta,
           sampleCount: 30,
           hasRrIntervals: true,
           contactQuality: 'good',
         },
       }),
     );
+    const across = analyzeSettlingAcrossSessions(settlingHits)!;
+    expect(across.kind).toBe('one-sample');
+    expect(across.n).toBe(4);
+    expect(across.pTwoSided).toBeLessThan(0.01);
 
-    const dists = computeMetricDistributions(hits[0], hits, '40s');
-    const rsa = dists.find((d) => d.key === 'rsaAmplitudeBpm')!;
-    expect(rsa.plainMeaning).toContain('Heart–breath wave');
-    expect(rsa.personal?.n).toBe(6);
-    expect(rsa.personal?.z).toBeLessThan(0);
-    expect(rsa.ageRef?.decade).toBe('40s');
-    expect(rsa.ageRef?.percentile).toBeLessThan(10);
+    const two = welchTTest([80, 81, 79, 82, 80, 81], [72, 71, 73, 72, 70, 72])!;
+    expect(two.diff).toBeLessThan(-7);
+    expect(two.pTwoSided).toBeLessThan(0.001);
+  });
+
+  it('uses leave-one-out personal baselines and unlocks Normal curve only at 5+ other same-pose sits', () => {
+    expect(PERSONAL_NORMAL_MIN_OTHER_SESSIONS).toBe(5);
+
+    // 4, 4, and current 10 -> only 2 OTHER sits, so NO Normal curve / z-score!
+    const smallSet = [4, 4, 10].map((rsa, i) =>
+      makeHit(`sm-${i}`, (i + 1) * 1000, {
+        hrSummary: {
+          startBpm: 76,
+          peakBpm: 78,
+          minBpm: 68,
+          endBpm: 70,
+          rsaAmplitudeBpm: rsa,
+          sampleCount: 20,
+          hasRrIntervals: true,
+          contactQuality: 'good',
+        },
+      }),
+    );
+    const smallDists = computeMetricDistributions(smallSet[2], smallSet);
+    const smallRsa = smallDists.find((d) => d.key === 'rsaAmplitudeBpm')!;
+    expect(smallRsa.personal).toBeUndefined();
+    expect(smallRsa.priorRange).toEqual({ n: 2, mean: 4, min: 4, max: 4, values: [4, 4] });
+    expect(smallRsa).not.toHaveProperty('ageRef');
+
+    // Add 5 other sits with RSA [4, 5, 6, 7, 8] (mean 6.0, sd ~1.581) plus current 10.0
+    // Also add a DIFFERENT poseId hit with huge RSA 99 to prove strict pose purity!
+    const bigSet = [
+      ...[4, 5, 6, 7, 8].map((rsa, i) =>
+        makeHit(`p-${i}`, (i + 1) * 1000, {
+          hrSummary: {
+            startBpm: 76,
+            peakBpm: 78,
+            minBpm: 68,
+            endBpm: 70,
+            rsaAmplitudeBpm: rsa,
+            rmssdMs: 25 + i * 2,
+            sampleCount: 20,
+            hasRrIntervals: true,
+            contactQuality: 'good',
+          },
+        }),
+      ),
+      makeHit('other-pose', 9000, {
+        poseId: 'half-moon',
+        poseOrder: 2,
+        hrSummary: {
+          startBpm: 110,
+          peakBpm: 145,
+          minBpm: 95,
+          endBpm: 120,
+          rsaAmplitudeBpm: 99,
+          sampleCount: 20,
+          hasRrIntervals: true,
+          contactQuality: 'good',
+        },
+      }),
+      makeHit('cur', 10000, {
+        hrSummary: {
+          startBpm: 76,
+          peakBpm: 78,
+          minBpm: 68,
+          endBpm: 70,
+          rsaAmplitudeBpm: 10,
+          rmssdMs: 48,
+          sampleCount: 20,
+          hasRrIntervals: true,
+          contactQuality: 'good',
+        },
+      }),
+    ];
+
+    const bigRsa = computeMetricDistributions(bigSet[bigSet.length - 1], bigSet).find(
+      (d) => d.key === 'rsaAmplitudeBpm',
+    )!;
+    expect(bigRsa.personal).toBeDefined();
+    expect(bigRsa.personal!.n).toBe(5);
+    expect(bigRsa.personal!.mean).toBeCloseTo(6.0, 5); // excludes current 10 AND half-moon 99
+    expect(bigRsa.personal!.z).toBeCloseTo((10 - 6) / Math.sqrt(2.5), 4);
+    expect(bigRsa.priorRange).toBeUndefined();
+  });
+
+  it('computes exact linear regression, scatter pairs, and recent-vs-earlier comparison', () => {
+    const pos = computeLinearRegression([
+      { x: 1, y: 2 },
+      { x: 2, y: 4 },
+      { x: 3, y: 6 },
+      { x: 4, y: 8 },
+    ])!;
+    expect(pos.r).toBeCloseTo(1, 5);
+
+    const hits = [25, 28, 30, 42, 45, 48].map((rmssdMs, i) =>
+      makeHit(`c-${i}`, (i + 1) * 1000, {
+        hrSummary: {
+          startBpm: 78,
+          peakBpm: 80,
+          minBpm: 68,
+          endBpm: 72 - i,
+          rsaAmplitudeBpm: 3 + i,
+          rmssdMs,
+          sampleCount: 30,
+          hasRrIntervals: true,
+          contactQuality: 'good',
+        },
+        breathSummary: {
+          heardCount: 8,
+          recommendedCount: 8,
+          confidence: 'clear',
+          micSource: 'earbud',
+          cueGated: false,
+          breathsPerMin: 6.5 - i * 0.3,
+        },
+      }),
+    );
+
+    const scatter = buildScatterPair(hits, 'c-5')!;
+    expect(scatter.regression.r).toBeLessThan(-0.99);
+    expect(scatter.points.find((p) => p.id === 'c-5')?.isCurrent).toBe(true);
 
     const cmp = compareRecentVsEarlier(hits)!;
-    expect(cmp.label).toContain('HRV (RMSSD)');
+    expect(cmp.kind).toBe('two-sample');
     expect(cmp.diff).toBeGreaterThan(15);
     expect(cmp.pTwoSided).toBeLessThan(0.01);
   });

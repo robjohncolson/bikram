@@ -1,16 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { getAllCardHits, loadAgeDecade, saveAgeDecade } from '../storage';
-import type { AgeDecade, CardHit } from '../storage';
+import { getAllCardHits } from '../storage';
+import type { CardHit } from '../storage';
 
-export type StudioSheetKind = 'none' | 'sensors' | 'stats';
+export type StudioSheetKind =
+  | 'none'
+  | 'sensors'
+  | 'stats'
+  | 'nadi-settings'
+  | 'practice-settings';
 
 export interface StudioChromeContextValue {
   activeSheet: StudioSheetKind;
-  openSheet: (sheet: 'sensors' | 'stats') => void;
+  openSheet: (sheet: Exclude<StudioSheetKind, 'none'>) => void;
   closeSheet: () => void;
-  ageDecade: AgeDecade;
-  setAgeDecade: (decade: AgeDecade) => void;
   allHits: CardHit[];
   refreshHits: () => Promise<void>;
   upsertHit: (hit: CardHit) => void;
@@ -22,8 +25,6 @@ const DEFAULT_VALUE: StudioChromeContextValue = {
   activeSheet: 'none',
   openSheet: () => {},
   closeSheet: () => {},
-  ageDecade: 'off',
-  setAgeDecade: () => {},
   allHits: [],
   refreshHits: async () => {},
   upsertHit: () => {},
@@ -35,7 +36,6 @@ const StudioChromeContext = createContext<StudioChromeContextValue>(DEFAULT_VALU
 
 export function StudioChromeProvider({ children }: { children: ReactNode }) {
   const [activeSheet, setActiveSheet] = useState<StudioSheetKind>('none');
-  const [ageDecade, setAgeDecadeState] = useState<AgeDecade>(loadAgeDecade);
   const [allHits, setAllHits] = useState<CardHit[]>([]);
   const [cueGateMic, setCueGateMic] = useState(false);
 
@@ -54,17 +54,12 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
     void refreshHits();
   }, [refreshHits]);
 
-  const openSheet = useCallback((sheet: 'sensors' | 'stats') => {
+  const openSheet = useCallback((sheet: Exclude<StudioSheetKind, 'none'>) => {
     setActiveSheet(sheet);
   }, []);
 
   const closeSheet = useCallback(() => {
     setActiveSheet('none');
-  }, []);
-
-  const setAgeDecade = useCallback((decade: AgeDecade) => {
-    setAgeDecadeState(decade);
-    saveAgeDecade(decade);
   }, []);
 
   const upsertHit = useCallback((hit: CardHit) => {
@@ -84,15 +79,13 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
       activeSheet,
       openSheet,
       closeSheet,
-      ageDecade,
-      setAgeDecade,
       allHits,
       refreshHits,
       upsertHit,
       cueGateMic,
       setCueGateMic,
     }),
-    [activeSheet, openSheet, closeSheet, ageDecade, setAgeDecade, allHits, refreshHits, upsertHit, cueGateMic],
+    [activeSheet, openSheet, closeSheet, allHits, refreshHits, upsertHit, cueGateMic],
   );
 
   return <StudioChromeContext.Provider value={value}>{children}</StudioChromeContext.Provider>;

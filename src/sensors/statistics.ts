@@ -1,4 +1,3 @@
-import type { AgeDecade } from '../storage/observatoryPrefs';
 import type { CardHit, HeartRateSample } from '../storage/types';
 
 /** Abramowitz & Stegun 7.1.26 error function approximation (max |err| < 1.5e-7). */
@@ -25,25 +24,25 @@ export function normalPdf(z: number): number {
   return Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI);
 }
 
-/** Lanczos approximation of ln(Gamma(z)). */
+/** Lanczos approximation of ln(Gamma(z)) with IEEE-754 safe literals. */
 function logGamma(z: number): number {
   const c = [
-    76.18009172947146,
-    -86.50532032941677,
-    24.01409824083091,
-    -1.231739572450155,
-    0.001208650973866179,
-    -0.000005395239384953,
+    76.1800917294715,
+    -86.5053203294168,
+    24.0140982408309,
+    -1.23173957245016,
+    0.001208650973866,
+    -0.000005395239385,
   ];
   let y = z;
   let tmp = z + 5.5;
   tmp -= (z + 0.5) * Math.log(tmp);
-  let ser = 1.000000000190015;
+  let ser = 1.00000000019;
   for (let j = 0; j < c.length; j++) {
     y += 1;
     ser += c[j] / y;
   }
-  return -tmp + Math.log((2.5066282746310005 * ser) / z);
+  return -tmp + Math.log((2.506628274631 * ser) / z);
 }
 
 function betacf(a: number, b: number, x: number): number {
@@ -151,6 +150,57 @@ export function sampleStats(values: readonly number[]): { n: number; mean: numbe
   return { n, mean, sd: Math.sqrt(sq / (n - 1)) };
 }
 
+export interface OneSampleTTestResult {
+  n: number;
+  mean: number;
+  sd: number;
+  se: number;
+  t: number;
+  df: number;
+  pTwoSided: number;
+  ciLow: number;
+  ciHigh: number;
+}
+
+/** One-sample Student t-test on independent session-level summaries (requires n >= 4). */
+export function oneSampleTTest(
+  values: readonly number[],
+  mu0 = 0,
+): OneSampleTTestResult | null {
+  const stats = sampleStats(values);
+  if (!stats || stats.n < 4) return null;
+  const df = stats.n - 1;
+  const se = stats.sd / Math.sqrt(stats.n);
+  const diff = stats.mean - mu0;
+  if (se === 0 || !Number.isFinite(se)) {
+    return {
+      n: stats.n,
+      mean: stats.mean,
+      sd: stats.sd,
+      se: 0,
+      t: 0,
+      df,
+      pTwoSided: diff === 0 ? 1 : 0,
+      ciLow: stats.mean,
+      ciHigh: stats.mean,
+    };
+  }
+  const t = diff / se;
+  const pTwoSided = studentTTwoSidedP(t, df);
+  const tCrit = studentTCritical95(df);
+  return {
+    n: stats.n,
+    mean: stats.mean,
+    sd: stats.sd,
+    se,
+    t,
+    df,
+    pTwoSided,
+    ciLow: stats.mean - tCrit * se,
+    ciHigh: stats.mean + tCrit * se,
+  };
+}
+
 export interface WelchTTestResult {
   n1: number;
   mean1: number;
@@ -158,7 +208,7 @@ export interface WelchTTestResult {
   n2: number;
   mean2: number;
   sd2: number;
-  /** Group 2 minus Group 1 (late minus early). */
+  /** Group 2 minus Group 1 (recent minus earlier). */
   diff: number;
   se: number;
   t: number;
@@ -168,7 +218,7 @@ export interface WelchTTestResult {
   ciHigh: number;
 }
 
-/** Two-sample Welch t-test comparing group 1 (early) vs. group 2 (late). */
+/** Two-sample Welch t-test for independent session-level groups (never 1 Hz time-series points). */
 export function welchTTest(early: readonly number[], late: readonly number[]): WelchTTestResult | null {
   const s1 = sampleStats(early);
   const s2 = sampleStats(late);
@@ -220,18 +270,25 @@ export function welchTTest(early: readonly number[], late: readonly number[]): W
   };
 }
 
-export interface SessionSettlingAnalysis extends WelchTTestResult {
-  label: string;
-  unit: string;
-  verdict: 'convincing-settling' | 'convincing-rise' | 'steady';
+export interface SessionHrDrift {
+  sampleCount: number;
+  earlyMeanBpm: number;
+  lateMeanBpm: number;
+  /** Late half mean minus early half mean (descriptive only). */
+  diffBpm: number;
+  slopeBpmPerMin: number;
   shortLabel: string;
   sentence: string;
 }
 
-/** Split a session's 1 Hz heart-rate trace into early vs. late halves and run Welch's t-test. */
-export function analyzeSessionSettling(
+/**
+ * Purely descriptive within-session heart-rate drift.
+ * Because ~1 Hz samples from one sit are autocorrelated, we intentionally do NOT
+ * attach a t-statistic or p-value to a single session's trace.
+ */
+export function describeSessionHrDrift(
   hrSamples?: readonly HeartRateSample[],
-): SessionSettlingAnalysis | null {
+): SessionHrDrift | null {
   if (!hrSamples || hrSamples.length < 8) return null;
   const valid = hrSamples
     .filter((s) => Number.isFinite(s.bpm) && s.bpm > 0 && Number.isFinite(s.tSec))
@@ -239,38 +296,91 @@ export function analyzeSessionSettling(
   if (valid.length < 8) return null;
 
   const mid = Math.floor(valid.length / 2);
-  const early = valid.slice(0, mid).map((s) => s.bpm);
-  const late = valid.slice(mid).map((s) => s.bpm);
-  const res = welchTTest(early, late);
+  const early = sampleStats(valid.slice(0, mid).map((s) => s.bpm));
+  const late = sampleStats(valid.slice(mid).map((s) => s.bpm));
+  if (!early || !late) return null;
+
+  const diffBpm = late.mean - early.mean;
+  const timesMin = valid.map((s) => s.tSec / 60);
+  const meanT = timesMin.reduce((a, b) => a + b, 0) / timesMin.length;
+  const meanY = valid.reduce((a, s) => a + s.bpm, 0) / valid.length;
+  let stt = 0;
+  let sty = 0;
+  for (let i = 0; i < valid.length; i++) {
+    const dt = timesMin[i] - meanT;
+    stt += dt * dt;
+    sty += dt * (valid[i].bpm - meanY);
+  }
+  const slopeBpmPerMin = stt > 0 ? sty / stt : 0;
+
+  const sign = diffBpm > 0 ? '+' : '';
+  const slopeSign = slopeBpmPerMin > 0 ? '+' : '';
+  const shortLabel = `Within-sit HR: ${early.mean.toFixed(0)} → ${late.mean.toFixed(0)} bpm (${sign}${diffBpm.toFixed(1)})`;
+  const sentence = `Descriptive within one sit (${valid.length} samples): early half averaged ${early.mean.toFixed(1)} bpm, late half ${late.mean.toFixed(1)} bpm (${slopeSign}${slopeBpmPerMin.toFixed(1)} bpm/min). No single-session p-value is computed because successive beats are correlated; inference runs across independent sits.`;
+
+  return {
+    sampleCount: valid.length,
+    earlyMeanBpm: early.mean,
+    lateMeanBpm: late.mean,
+    diffBpm,
+    slopeBpmPerMin,
+    shortLabel,
+    sentence,
+  };
+}
+
+export interface SessionLevelTTest {
+  kind: 'one-sample' | 'two-sample';
+  label: string;
+  unit: string;
+  n: number;
+  diff: number;
+  t: number;
+  df: number;
+  pTwoSided: number;
+  ciLow: number;
+  ciHigh: number;
+  detail: string;
+  sentence: string;
+}
+
+/**
+ * One-sample t-test across independent sessions of a homogeneous list testing
+ * whether mean session settling delta (opening quarter − closing quarter) differs from 0.
+ */
+export function analyzeSettlingAcrossSessions(
+  hits: readonly CardHit[],
+  label = 'Mean settling across sits',
+): SessionLevelTTest | null {
+  const deltas = hits
+    .map((h) => h.hrSummary?.settlingDeltaBpm)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const res = oneSampleTTest(deltas, 0);
   if (!res) return null;
 
-  const sign = res.diff > 0 ? '+' : '';
-  const diffStr = `${sign}${res.diff.toFixed(1)} bpm`;
+  const sign = res.mean > 0 ? '+' : '';
   const ciStr = `[${res.ciLow > 0 ? '+' : ''}${res.ciLow.toFixed(1)}, ${res.ciHigh > 0 ? '+' : ''}${res.ciHigh.toFixed(1)}]`;
-
-  let verdict: SessionSettlingAnalysis['verdict'];
-  let shortLabel: string;
   let sentence: string;
-  if (res.pTwoSided < 0.05 && res.diff < 0) {
-    verdict = 'convincing-settling';
-    shortLabel = `Settled ${res.diff.toFixed(1)} bpm (p ${formatPValue(res.pTwoSided)})`;
-    sentence = `Convincing evidence your pulse settled during this session (${diffStr}, 95% CI ${ciStr}, p ${formatPValue(res.pTwoSided)}).`;
-  } else if (res.pTwoSided < 0.05 && res.diff > 0) {
-    verdict = 'convincing-rise';
-    shortLabel = `Rose +${res.diff.toFixed(1)} bpm (p ${formatPValue(res.pTwoSided)})`;
-    sentence = `Convincing evidence your pulse rose in the second half (${diffStr}, 95% CI ${ciStr}, p ${formatPValue(res.pTwoSided)}) — common during warming or exertion.`;
+  if (res.pTwoSided < 0.05 && res.mean > 0) {
+    sentence = `Across ${res.n} independent sits, convincing evidence your pulse tends to settle (mean ${sign}${res.mean.toFixed(1)} bpm, 95% CI ${ciStr}, p ${formatPValue(res.pTwoSided)}).`;
+  } else if (res.pTwoSided < 0.05 && res.mean < 0) {
+    sentence = `Across ${res.n} independent sits, convincing evidence your pulse tends to rise by the close (mean ${res.mean.toFixed(1)} bpm, 95% CI ${ciStr}, p ${formatPValue(res.pTwoSided)}).`;
   } else {
-    verdict = 'steady';
-    shortLabel = `Steady pulse (${diffStr}, p ${formatPValue(res.pTwoSided)})`;
-    sentence = `Not convincing evidence of a shift between halves (${diffStr}, 95% CI ${ciStr}, p ${formatPValue(res.pTwoSided)}); your heart held a steady baseline.`;
+    sentence = `Across ${res.n} independent sits, not convincing evidence of a consistent settling shift yet (mean ${sign}${res.mean.toFixed(1)} bpm, 95% CI ${ciStr}, p ${formatPValue(res.pTwoSided)}).`;
   }
 
   return {
-    ...res,
-    label: 'Early vs. late half HR',
+    kind: 'one-sample',
+    label,
     unit: 'bpm',
-    verdict,
-    shortLabel,
+    n: res.n,
+    diff: res.mean,
+    t: res.t,
+    df: res.df,
+    pTwoSided: res.pTwoSided,
+    ciLow: res.ciLow,
+    ciHigh: res.ciHigh,
+    detail: `n = ${res.n} sits · mean ${sign}${res.mean.toFixed(1)} bpm · s = ${res.sd.toFixed(1)} · 95% CI ${ciStr}`,
     sentence,
   };
 }
@@ -334,54 +444,25 @@ export type MetricKey =
   | 'breathsPerMin'
   | 'endBpm';
 
-interface AgeRefSpec {
+export const PERSONAL_NORMAL_MIN_OTHER_SESSIONS = 5;
+
+export interface PersonalBaselineEstimate {
+  n: number;
   mean: number;
   sd: number;
-  context: string;
-}
-
-/** Approximate adult reference distributions for calm slow-breathing orientation (not clinical). */
-export const AGE_METRIC_REFS: Partial<
-  Record<MetricKey, Partial<Record<Exclude<AgeDecade, 'off'>, AgeRefSpec>>>
-> = {
-  rsaAmplitudeBpm: {
-    '20s': { mean: 13.0, sd: 4.5, context: '20s slow-breathing reference' },
-    '30s': { mean: 11.0, sd: 4.0, context: '30s slow-breathing reference' },
-    '40s': { mean: 9.0, sd: 3.5, context: '40s slow-breathing reference' },
-    '50s': { mean: 7.2, sd: 3.0, context: '50s slow-breathing reference' },
-    '60s+': { mean: 5.6, sd: 2.5, context: '60s+ slow-breathing reference' },
-  },
-  rmssdMs: {
-    '20s': { mean: 52, sd: 20, context: '20s resting HRV reference' },
-    '30s': { mean: 43, sd: 17, context: '30s resting HRV reference' },
-    '40s': { mean: 36, sd: 15, context: '40s resting HRV reference' },
-    '50s': { mean: 30, sd: 13, context: '50s resting HRV reference' },
-    '60s+': { mean: 25, sd: 11, context: '60s+ resting HRV reference' },
-  },
-  endBpm: {
-    '20s': { mean: 71, sd: 10, context: 'adult resting HR reference' },
-    '30s': { mean: 72, sd: 10, context: 'adult resting HR reference' },
-    '40s': { mean: 72, sd: 10, context: 'adult resting HR reference' },
-    '50s': { mean: 72, sd: 10, context: 'adult resting HR reference' },
-    '60s+': { mean: 71, sd: 10, context: 'adult resting HR reference' },
-  },
-  breathsPerMin: {
-    '20s': { mean: 5.5, sd: 1.2, context: 'resonance breath pace reference' },
-    '30s': { mean: 5.5, sd: 1.2, context: 'resonance breath pace reference' },
-    '40s': { mean: 5.5, sd: 1.2, context: 'resonance breath pace reference' },
-    '50s': { mean: 5.5, sd: 1.2, context: 'resonance breath pace reference' },
-    '60s+': { mean: 5.5, sd: 1.2, context: 'resonance breath pace reference' },
-  },
-};
-
-export interface DistributionEstimate {
-  n?: number;
-  decade?: Exclude<AgeDecade, 'off'>;
-  mean: number;
-  sd: number;
+  min: number;
+  max: number;
   z: number;
   percentile: number;
   sentence: string;
+}
+
+export interface PriorRangeSummary {
+  n: number;
+  mean: number;
+  min: number;
+  max: number;
+  values: number[];
 }
 
 export interface MetricDistribution {
@@ -390,8 +471,10 @@ export interface MetricDistribution {
   unit: string;
   value: number;
   plainMeaning: string;
-  personal?: DistributionEstimate;
-  ageRef?: DistributionEstimate;
+  /** Leave-one-out personal Normal curve when >= 5 other same-pose sessions exist. */
+  personal?: PersonalBaselineEstimate;
+  /** Honest dotplot range when 1–4 other same-pose sessions exist (no premature bell curve). */
+  priorRange?: PriorRangeSummary;
 }
 
 function readMetricFromHit(hit: CardHit, key: MetricKey): number | undefined {
@@ -417,7 +500,7 @@ function plainMeaningFor(key: MetricKey, value: number): string {
   switch (key) {
     case 'rsaAmplitudeBpm':
       if (value < 4) {
-        return `Heart–breath wave: your pulse swung ${value.toFixed(1)} bpm per breath — modest coupling, so your heart stayed fairly steady rather than riding each breath.`;
+        return `Heart–breath wave: your pulse swung ${value.toFixed(1)} bpm per breath — modest coupling, so your heart stayed fairly independent of the breath cycle.`;
       }
       if (value < 8) {
         return `Heart–breath wave: your pulse swung ${value.toFixed(1)} bpm per breath — a gentle vagal wave tracking your breathing.`;
@@ -442,17 +525,10 @@ function plainMeaningFor(key: MetricKey, value: number): string {
       }
       return `Breath–heart lock: ${Math.round(value)}% of your HR variation moved in step with your breathing — strong coherence.`;
     case 'breathsPerMin':
-      return `Average pace: about ${value.toFixed(1)} breaths per minute across the session (classic resonance pace sits around 5–6 br/min).`;
+      return `Average pace: about ${value.toFixed(1)} breaths per minute across this sit.`;
     case 'endBpm':
-      return `Closing pulse: your heart finished around ${Math.round(value)} bpm at the end of the session.`;
+      return `Closing pulse: your heart finished around ${Math.round(value)} bpm at the end of this sit.`;
   }
-}
-
-function buildSentence(value: number, unit: string, mean: number, sd: number, z: number, pct: number, sourceText: string): string {
-  const dir = z >= 0 ? 'above' : 'below';
-  const valStr = unit === '%' ? `${Math.round(value)}%` : `${Number.isInteger(value) ? value : value.toFixed(1)} ${unit}`;
-  const meanStr = unit === '%' ? `${Math.round(mean)}%` : `${mean.toFixed(1)} ${unit}`;
-  return `${valStr} is ${Math.abs(z).toFixed(2)} SD ${dir} the mean of ${meanStr} (≈ ${pct}th pct of ${sourceText}; s = ${sd.toFixed(1)}).`;
 }
 
 const METRIC_META: readonly { key: MetricKey; label: string; unit: string }[] = [
@@ -464,65 +540,60 @@ const METRIC_META: readonly { key: MetricKey; label: string; unit: string }[] = 
   { key: 'endBpm', label: 'Closing HR', unit: 'bpm' },
 ];
 
+/**
+ * Pure personal, leave-one-out distribution comparisons against OTHER sessions
+ * of the exact same `poseId`. Never includes `hit` in its own baseline, and
+ * never fits a Normal bell curve until at least 5 other sits exist.
+ */
 export function computeMetricDistributions(
   hit: CardHit,
   allHits: readonly CardHit[],
-  ageDecade: AgeDecade = 'off',
 ): MetricDistribution[] {
-  const peers = allHits.filter((h) => h.poseId === hit.poseId);
+  const otherSamePose = allHits.filter((h) => h.poseId === hit.poseId && h.id !== hit.id);
   const out: MetricDistribution[] = [];
 
   for (const meta of METRIC_META) {
     const val = readMetricFromHit(hit, meta.key);
     if (val === undefined || !Number.isFinite(val)) continue;
 
-    const peerVals = peers
+    const otherVals = otherSamePose
       .map((h) => readMetricFromHit(h, meta.key))
       .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-    const stats = sampleStats(peerVals);
-    let personal: DistributionEstimate | undefined;
-    if (stats && stats.n >= 3 && stats.sd > 0.001) {
-      const z = (val - stats.mean) / stats.sd;
-      const percentile = Math.round(normalCdf(z) * 100);
-      personal = {
-        n: stats.n,
-        mean: stats.mean,
-        sd: stats.sd,
-        z,
-        percentile,
-        sentence: buildSentence(
-          val,
-          meta.unit,
-          stats.mean,
-          stats.sd,
-          z,
-          percentile,
-          `your ${stats.n} sessions`,
-        ),
-      };
-    }
 
-    let ageRef: DistributionEstimate | undefined;
-    if (ageDecade !== 'off') {
-      const spec = AGE_METRIC_REFS[meta.key]?.[ageDecade];
-      if (spec) {
-        const z = (val - spec.mean) / spec.sd;
+    let personal: PersonalBaselineEstimate | undefined;
+    let priorRange: PriorRangeSummary | undefined;
+
+    if (otherVals.length > 0) {
+      const stats = sampleStats(otherVals)!;
+      const min = Math.min(...otherVals);
+      const max = Math.max(...otherVals);
+      if (stats.n >= PERSONAL_NORMAL_MIN_OTHER_SESSIONS && stats.sd > 0.001) {
+        const z = (val - stats.mean) / stats.sd;
         const percentile = Math.round(normalCdf(z) * 100);
-        ageRef = {
-          decade: ageDecade,
-          mean: spec.mean,
-          sd: spec.sd,
+        const dir = z >= 0 ? 'above' : 'below';
+        const valStr =
+          meta.unit === '%'
+            ? `${Math.round(val)}%`
+            : `${Number.isInteger(val) ? val : val.toFixed(1)} ${meta.unit}`;
+        const meanStr =
+          meta.unit === '%' ? `${Math.round(stats.mean)}%` : `${stats.mean.toFixed(1)} ${meta.unit}`;
+        personal = {
+          n: stats.n,
+          mean: stats.mean,
+          sd: stats.sd,
+          min,
+          max,
           z,
           percentile,
-          sentence: buildSentence(
-            val,
-            meta.unit,
-            spec.mean,
-            spec.sd,
-            z,
-            percentile,
-            spec.context,
-          ),
+          sentence: `${valStr} is ${Math.abs(z).toFixed(2)} SD ${dir} your other ${stats.n} sits (mean ${meanStr}, s = ${stats.sd.toFixed(1)}; ≈ ${percentile}th pct).`,
+        };
+      } else {
+        priorRange = {
+          n: stats.n,
+          mean: stats.mean,
+          min,
+          max,
+          values: otherVals,
         };
       }
     }
@@ -534,7 +605,7 @@ export function computeMetricDistributions(
       value: val,
       plainMeaning: plainMeaningFor(meta.key, val),
       ...(personal ? { personal } : {}),
-      ...(ageRef ? { ageRef } : {}),
+      ...(priorRange ? { priorRange } : {}),
     });
   }
 
@@ -557,8 +628,9 @@ export interface ScatterDataset {
   regression: LinearRegressionResult;
 }
 
+/** Build an LSRL scatterplot from the caller's homogeneous list of sessions. */
 export function buildScatterPair(
-  allHits: readonly CardHit[],
+  hits: readonly CardHit[],
   currentHitId?: string,
 ): ScatterDataset | null {
   const candidates: readonly {
@@ -605,7 +677,7 @@ export function buildScatterPair(
 
   for (const c of candidates) {
     const pts: ScatterPoint[] = [];
-    for (const h of allHits) {
+    for (const h of hits) {
       const x = c.xOf(h);
       const y = c.yOf(h);
       if (typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y)) {
@@ -627,20 +699,17 @@ export function buildScatterPair(
   return null;
 }
 
-export interface RecentComparisonTest extends WelchTTestResult {
-  label: string;
-  unit: string;
-  sentence: string;
-}
-
-/** Compare the earlier half vs. recent half of sessions across the richest available metric. */
-export function compareRecentVsEarlier(hits: readonly CardHit[]): RecentComparisonTest | null {
+/**
+ * Compare the earlier half vs. recent half of independent sessions from a
+ * homogeneous list (same pose or category) using Welch's two-sample t-test.
+ */
+export function compareRecentVsEarlier(hits: readonly CardHit[]): SessionLevelTTest | null {
   const sorted = [...hits].sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt);
   const candidates: readonly { key: MetricKey; label: string; unit: string }[] = [
-    { key: 'rmssdMs', label: 'HRV (RMSSD) · recent vs. earlier', unit: 'ms' },
-    { key: 'rsaAmplitudeBpm', label: 'RSA amplitude · recent vs. earlier', unit: 'bpm' },
-    { key: 'settlingDeltaBpm', label: 'Settling delta · recent vs. earlier', unit: 'bpm' },
-    { key: 'endBpm', label: 'Closing HR · recent vs. earlier', unit: 'bpm' },
+    { key: 'rmssdMs', label: 'HRV (RMSSD) · recent vs. earlier sits', unit: 'ms' },
+    { key: 'rsaAmplitudeBpm', label: 'RSA amplitude · recent vs. earlier sits', unit: 'bpm' },
+    { key: 'settlingDeltaBpm', label: 'Settling delta · recent vs. earlier sits', unit: 'bpm' },
+    { key: 'endBpm', label: 'Closing HR · recent vs. earlier sits', unit: 'bpm' },
   ];
 
   for (const c of candidates) {
@@ -652,15 +721,24 @@ export function compareRecentVsEarlier(hits: readonly CardHit[]): RecentComparis
     const res = welchTTest(vals.slice(0, mid), vals.slice(mid));
     if (!res) continue;
     const sign = res.diff > 0 ? '+' : '';
-    const verdict =
+    const ciStr = `[${res.ciLow > 0 ? '+' : ''}${res.ciLow.toFixed(1)}, ${res.ciHigh > 0 ? '+' : ''}${res.ciHigh.toFixed(1)}]`;
+    const sentence =
       res.pTwoSided < 0.05
-        ? `Convincing evidence of a shift (${sign}${res.diff.toFixed(1)} ${c.unit}, p ${formatPValue(res.pTwoSided)}).`
-        : `No convincing shift yet (${sign}${res.diff.toFixed(1)} ${c.unit}, p ${formatPValue(res.pTwoSided)}).`;
+        ? `Convincing evidence of a shift across sits (${sign}${res.diff.toFixed(1)} ${c.unit}, 95% CI ${ciStr}, p ${formatPValue(res.pTwoSided)}).`
+        : `Not convincing evidence of a shift across sits yet (${sign}${res.diff.toFixed(1)} ${c.unit}, 95% CI ${ciStr}, p ${formatPValue(res.pTwoSided)}).`;
     return {
-      ...res,
+      kind: 'two-sample',
       label: c.label,
       unit: c.unit,
-      sentence: verdict,
+      n: res.n1 + res.n2,
+      diff: res.diff,
+      t: res.t,
+      df: res.df,
+      pTwoSided: res.pTwoSided,
+      ciLow: res.ciLow,
+      ciHigh: res.ciHigh,
+      detail: `Earlier ${res.mean1.toFixed(1)} (n=${res.n1}) → Recent ${res.mean2.toFixed(1)} (n=${res.n2}) · 95% CI ${ciStr}`,
+      sentence,
     };
   }
   return null;

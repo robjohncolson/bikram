@@ -214,8 +214,8 @@ function ClassNavigationGuard({ active, onLeave }: { active: boolean; onLeave: (
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (blocker.state === 'blocked') dialog.current?.showModal?.();
-    else dialog.current?.close?.();
   }, [blocker.state]);
+  if (blocker.state !== 'blocked') return null;
   return createPortal(
     <dialog
       ref={dialog}
@@ -253,7 +253,8 @@ export function Practice() {
   const navigate = useNavigate();
   const dataRouter = useContext(UNSAFE_DataRouterContext);
   const sensors = useSensors();
-  const chrome = useStudioChrome();
+  const { activeSheet, openSheet, closeSheet, upsertHit, cueGateMic } = useStudioChrome();
+  const settingsOpen = activeSheet === 'practice-settings';
   const {
     subscribeHrPackets,
     subscribeBreathFrames,
@@ -263,7 +264,6 @@ export function Practice() {
 
   const [prefs, setPrefs] = useState<PracticePrefs>(restorePrefs);
   const [state, setState] = useState<PracticeState>('threshold');
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [cardHits, setCardHits] = useState<CardHit[]>([]);
   const [lastCheckoutRunId, setLastCheckoutRunId] = useState<string | null>(null);
@@ -300,8 +300,8 @@ export function Practice() {
     return () => window.removeEventListener('keydown', onEsc);
   }, [pickerOpen]);
 
-  const cueGateRef = useRef(chrome.cueGateMic);
-  cueGateRef.current = chrome.cueGateMic;
+  const cueGateRef = useRef(cueGateMic);
+  cueGateRef.current = cueGateMic;
 
   // Load persisted card hits from IndexedDB (client-only; safe during SSR)
   useEffect(() => {
@@ -496,14 +496,14 @@ export function Practice() {
             ...(hadMic ? { breathEvents: breathEvents ?? [], breathSummary } : {}),
           };
           void recordCardHit(hit).catch(() => {});
-          chrome.upsertHit(hit);
+          upsertHit(hit);
           setCardHits((prev) => [...prev, hit]);
           setRunLoggedCount(loggedPoseIdxRef.current.size);
           showLoggedToast(`Logged #${tPose.pose.order} ${shortPoseName(tPose.pose)}`);
         }
       }
     },
-    [showLoggedToast],
+    [showLoggedToast, upsertHit],
   );
 
   const completeRun = useCallback(
@@ -670,7 +670,7 @@ export function Practice() {
       clearToastTimer();
       setLoggedToast(null);
       setClockSec(0);
-      setSettingsOpen(false);
+      closeSheet();
       setPickerOpen(false);
       setCompletedNextOrder(null);
 
@@ -802,7 +802,7 @@ export function Practice() {
             ...(hadMic ? { breathEvents: breathEvents ?? [], breathSummary } : {}),
           };
           void recordCardHit(partialHit).catch(() => {});
-          chrome.upsertHit(partialHit);
+          upsertHit(partialHit);
           setCardHits((prev) => [...prev, partialHit]);
           setExpandedHitIds(new Set([partialHit.id]));
         }
@@ -818,7 +818,7 @@ export function Practice() {
     ladderEndOrderRef.current = null;
     setCompletedNextOrder(null);
     setState('threshold');
-  }, [logCompletedPosesAt, clearToastTimer]);
+  }, [logCompletedPosesAt, clearToastTimer, upsertHit]);
 
   const snapshot = useMemo(() => snapshotAt(activeTimeline, clockSec), [activeTimeline, clockSec]);
 
@@ -934,16 +934,10 @@ export function Practice() {
       return next;
     });
     try {
-      const { note } = await requestSessionReflection(
-        hit,
-        cardHitsRef.current,
-        label,
-        fetch,
-        chrome.ageDecade,
-      );
+      const { note } = await requestSessionReflection(hit, cardHitsRef.current, label);
       const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
       await recordCardHit(updated).catch(() => {});
-      chrome.upsertHit(updated);
+      upsertHit(updated);
       setCardHits((prev) => prev.map((h) => (h.id === hit.id ? updated : h)));
     } catch (err) {
       const message =
@@ -952,7 +946,7 @@ export function Practice() {
     } finally {
       setReflectingId((prev) => (prev === hit.id ? null : prev));
     }
-  }, [chrome]);
+  }, [upsertHit]);
 
   useEffect(() => {
     if (!inSession) return;
@@ -1174,7 +1168,7 @@ export function Practice() {
               aria-expanded={pickerOpen}
               onClick={() => {
                 setPickerOpen((v) => !v);
-                setSettingsOpen(false);
+                if (settingsOpen) closeSheet();
               }}
             >
               Jump to pose
@@ -1184,8 +1178,9 @@ export function Practice() {
               className="pr-quiet-toggle"
               aria-expanded={settingsOpen}
               onClick={() => {
-                setSettingsOpen((v) => !v);
                 setPickerOpen(false);
+                if (settingsOpen) closeSheet();
+                else openSheet('practice-settings');
               }}
             >
               Audio &amp; pace
@@ -1271,7 +1266,7 @@ export function Practice() {
           open={settingsOpen}
           title="26 & 2 · Audio & pace"
           subtitle="Esc to close"
-          onClose={() => setSettingsOpen(false)}
+          onClose={closeSheet}
         >
           <div className="pr-sheet-stack">
             <div className="pr-field">
@@ -1479,19 +1474,13 @@ export function Practice() {
               <div className="pr-pills">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    chrome.openSheet('sensors');
-                  }}
+                  onClick={() => openSheet('sensors')}
                 >
                   Open Sensors &amp; calibration
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    chrome.openSheet('stats');
-                  }}
+                  onClick={() => openSheet('stats')}
                 >
                   Open Observatory &amp; log
                 </button>
@@ -1576,8 +1565,6 @@ export function Practice() {
                         hit={hit}
                         previousHit={previousHitById.get(hit.id)}
                         allHits={cardHits}
-                        ageDecade={chrome.ageDecade}
-                        onChangeAgeDecade={chrome.setAgeDecade}
                         label={label}
                         showDate={prefs.coverageWindow === '7d'}
                         onReflect={() => void handleReflectHit(hit, label)}

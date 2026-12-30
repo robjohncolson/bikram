@@ -85,6 +85,8 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('Previous posture');
     expect(html).toContain('Next posture');
     expect(html).toContain('Check out');
+    expect(html).toContain('Sensors');
+    expect(html).toContain('Stats');
     expect(html).toContain('cm-master-clock');
     expect(html).not.toContain('Flagged');
     expect(html).not.toContain('Tap stage to mark difficult');

@@ -20,24 +20,25 @@ function makeHit(id: string, poseId: string, completedAt: number, extra: Partial
     poseId,
     poseOrder: poseId === 'nadi-shodhana' ? 0 : 1,
     segments: [],
-    hrSamples: [{ tSec: 0, bpm: 72 }, { tSec: 30, bpm: 68 }],
+    hrSamples: Array.from({ length: 10 }, (_, i) => ({ tSec: i * 5, bpm: 78 - i * 0.5 })),
     breathEvents: [{ tSec: 4, segmentIndex: 0, kind: 'cycle', confidence: 'clear' }],
     ...extra,
   };
 }
 
 describe('reflect helpers', () => {
-  it('strips raw hrSamples and breathEvents arrays and caps recent hits to 5 for the same pose', () => {
+  it('strips raw arrays, uses descriptive within-session drift (no 1 Hz p-value), and stays pose-pure with LOO baselines', () => {
     const current = makeHit('cur', 'nadi-shodhana', 10_000, {
       completed: false,
       plannedDurationSec: 240,
       hrSummary: {
-        startBpm: 72,
-        peakBpm: 74,
-        minBpm: 66,
-        endBpm: 68,
-        settlingDeltaBpm: 4,
-        sampleCount: 20,
+        startBpm: 78,
+        peakBpm: 78,
+        minBpm: 72,
+        endBpm: 73,
+        settlingDeltaBpm: 5,
+        rsaAmplitudeBpm: 2.5,
+        sampleCount: 10,
         hasRrIntervals: true,
         contactQuality: 'good',
       },
@@ -49,29 +50,59 @@ describe('reflect helpers', () => {
     expect(summary.plannedDurationSec).toBe(240);
 
     const history = [
-      makeHit('other', 'half-moon', 9_000),
-      ...Array.from({ length: 7 }, (_, i) => makeHit(`h-${i}`, 'nadi-shodhana', (i + 1) * 1000)),
+      makeHit('other', 'half-moon', 9_000, {
+        hrSummary: {
+          startBpm: 120,
+          peakBpm: 145,
+          minBpm: 110,
+          endBpm: 125,
+          rsaAmplitudeBpm: 99,
+          sampleCount: 10,
+          hasRrIntervals: true,
+          contactQuality: 'good',
+        },
+      }),
+      ...Array.from({ length: 6 }, (_, i) =>
+        makeHit(`h-${i}`, 'nadi-shodhana', (i + 1) * 1000, {
+          hrSummary: {
+            startBpm: 76,
+            peakBpm: 78,
+            minBpm: 68,
+            endBpm: 71,
+            settlingDeltaBpm: 4 + (i % 2),
+            rsaAmplitudeBpm: 4 + i,
+            sampleCount: 10,
+            hasRrIntervals: true,
+            contactQuality: 'good',
+          },
+        }),
+      ),
       current,
     ];
-    const payload = buildReflectPayload(current, history, 'Nadi Shodhana', '40s');
+    const payload = buildReflectPayload(current, history, 'Nadi Shodhana');
     expect(payload.recent).toHaveLength(5);
     expect(payload.recent.every((r) => r.poseId === 'nadi-shodhana')).toBe(true);
-    expect(payload.session.label).toBe('Nadi Shodhana');
-    expect(payload.statsContext?.distributions.length).toBeGreaterThan(0);
+    expect(payload.statsContext?.withinSessionDrift).toBeDefined();
+    expect(payload.statsContext?.withinSessionDrift).not.toHaveProperty('pTwoSided');
+    expect(payload.statsContext?.acrossSessionsSettlingTest?.n).toBe(7);
+    const rsaDist = payload.statsContext?.distributions.find((d) => d.label === 'RSA amplitude')!;
+    expect(rsaDist.otherSessionsN).toBe(6); // excludes current AND half-moon
+    expect(rsaDist.otherMean).toBeCloseTo(6.5, 1);
+    expect(rsaDist.z).toBeDefined();
   });
 
   it('handles 200 success, 503 unconfigured, and network errors calmly', async () => {
     const hit = makeHit('h1', 'nadi-shodhana', 5000);
 
     const okFetch = vi.fn<typeof fetch>(async () =>
-      new Response(JSON.stringify({ note: 'Your pulse eased steadily across these rounds.', model: 'deepseek-chat' }), {
+      new Response(JSON.stringify({ note: 'Your pulse stayed near its opening pace.', model: 'deepseek-chat' }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       }),
     );
     const res = await requestSessionReflection(hit, [], 'Nadi Shodhana', okFetch);
     expect(res).toEqual({
-      note: 'Your pulse eased steadily across these rounds.',
+      note: 'Your pulse stayed near its opening pace.',
       model: 'deepseek-chat',
     });
 
