@@ -301,6 +301,8 @@ export function StudioStage({
         intensity={breathDraft}
         warmth={breathWarmth}
         iridescence={starIridescence}
+        phaseKey={warmthPhaseKey}
+        paused={paused}
         size={Math.round(stage * 1.2)}
       />
       <header className="cm-top">

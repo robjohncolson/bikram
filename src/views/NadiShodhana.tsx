@@ -1053,6 +1053,8 @@ export function NadiShodhana() {
         warmth={breathWarmth}
         iridescence={kumbhakaRadiance}
         solarize={kumbhakaRadiance}
+        phaseKey={warmthPhaseKey}
+        paused={!running && elapsedSec > 0}
         size={380}
       />
       <div className="ns-shell">

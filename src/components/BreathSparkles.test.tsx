@@ -5,6 +5,8 @@ import {
   SPARKLE_BLOOM_AGE,
   SPARKLE_COUNTER_DECAY_RATE,
   SPARKLE_COUNTER_LIFE_SHRINK,
+  SPARKLE_DISSOLVE_DURATION_SEC,
+  SPARKLE_FLIGHT_DURATION_SEC,
   SPARKLE_MAX_LIFE,
   SPARKLE_MAX_PARTICLES,
   SPARKLE_MIN_LIFE,
@@ -12,6 +14,8 @@ import {
   createBreathWarmthState,
   createKumbhakaRadianceState,
   createPhaseVerdictState,
+  deterministicPranaSeat,
+  fnv1a32,
   stepBreathWarmth,
   stepKumbhakaRadiance,
   stepPhaseVerdict,
@@ -713,6 +717,156 @@ describe('sparklesEngine', () => {
       liveState: null,
     });
     expect(k).toEqual(createKumbhakaRadianceState());
+  });
+
+  it('places deterministic FNV-1a constellation seats outside the central exclusion zone', () => {
+    expect(fnv1a32('seat-a')).toBe(fnv1a32('seat-a'));
+    expect(fnv1a32('seat-a')).not.toBe(fnv1a32('seat-b'));
+
+    const opts = {
+      width: 1000,
+      height: 700,
+      size: 340,
+      wanderBounds: 'viewport' as const,
+      kind: 'inhale' as const,
+    };
+    const s1 = deterministicPranaSeat('prana:1-0:4', opts);
+    const s2 = deterministicPranaSeat('prana:1-0:4', opts);
+    expect(s1).toEqual(s2);
+    expect(s1.twinkleFreq).toBeGreaterThanOrEqual(0.25);
+    expect(s1.twinkleFreq).toBeLessThanOrEqual(0.5);
+
+    const exclusionR = Math.min(opts.width, opts.height) * 0.25;
+    for (let i = 0; i < 30; i++) {
+      const s = deterministicPranaSeat(`prana:test:${i}`, opts);
+      expect(s.x).toBeGreaterThanOrEqual(28);
+      expect(s.x).toBeLessThanOrEqual(opts.width - 28);
+      expect(s.y).toBeGreaterThanOrEqual(28);
+      expect(s.y).toBeLessThanOrEqual(opts.height - 28);
+      expect(Math.hypot(s.x - opts.width / 2, s.y - opts.height / 2)).toBeGreaterThanOrEqual(
+        exclusionR - 1,
+      );
+    }
+  });
+
+  it('emits live breath-channel dust, 760 ms arrival flights, 420 ms dissolves, and freezes when paused', () => {
+    // 1. Live breath-channel dust spawns during aligned breath and fades out when quiet
+    let st = stepSparkles({
+      particles: [],
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
+      active: true,
+      plannedPhase: 'inhale',
+      breathSync: 'aligned',
+      intensity: 0.6,
+      phaseKey: '1-0',
+      random: () => 0.5,
+    });
+    expect(st.dust.length).toBeGreaterThan(10);
+    expect(st.lastAlignedPhaseKey).toBe('1-0');
+
+    // 2. Completing an aligned phase triggers an OG 760 ms 8-pixel arrival flight & morphed seat
+    st = stepSparkles({
+      ...st,
+      dt: 0.08,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
+      active: true,
+      plannedPhase: 'exhale',
+      breathSync: 'neutral',
+      intensity: 0,
+      phaseKey: '1-1',
+      random: () => 0.5,
+    });
+    expect(st.flights.length).toBe(1);
+    expect(st.flights[0].durationSec).toBe(SPARKLE_FLIGHT_DURATION_SEC);
+    expect(st.dust.every((d) => d.dyingAge !== null)).toBe(true);
+
+    // 3. Paused freezes particles, dust, flights, and dissolves with motionFactor 0
+    const frozen = stepSparkles({
+      ...st,
+      dt: 0.1,
+      size: 340,
+      width: 800,
+      height: 600,
+      wanderBounds: 'viewport',
+      active: true,
+      plannedPhase: 'exhale',
+      breathSync: 'aligned',
+      intensity: 0.5,
+      phaseKey: '1-1',
+      paused: true,
+      random: () => 0.5,
+    });
+    expect(frozen.motionFactor).toBe(0);
+    expect(frozen.flights[0].elapsedSec).toBe(st.flights[0].elapsedSec);
+    expect(frozen.particles.length).toBe(st.particles.length);
+
+    // Flight completes after 760 ms; dust fades away after 1000 ms
+    let after = st;
+    for (let i = 0; i < 12; i++) {
+      after = stepSparkles({
+        ...after,
+        dt: 0.1,
+        size: 340,
+        width: 800,
+        height: 600,
+        wanderBounds: 'viewport',
+        active: true,
+        plannedPhase: 'exhale',
+        breathSync: 'neutral',
+        intensity: 0,
+        phaseKey: '1-1',
+        random: () => 0.5,
+      });
+    }
+    expect(after.flights.length).toBe(0);
+    expect(after.dust.length).toBe(0);
+
+    // 4. Expiring counter star emits a 420 ms pixel-fragment dissolve and clears after 420 ms
+    const dying = stepSparkles({
+      particles: [
+        {
+          ...st.particles[0],
+          age: 1.9,
+          life: 1.95,
+          nurtured: 0.8,
+        },
+      ],
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 340,
+      active: true,
+      plannedPhase: 'exhale',
+      breathSync: 'counter',
+      intensity: 0,
+      random: () => 0.5,
+    });
+    expect(dying.particles.length).toBe(0);
+    expect(dying.dissolves.length).toBe(1);
+    expect(dying.dissolves[0].durationSec).toBe(SPARKLE_DISSOLVE_DURATION_SEC);
+    expect(dying.dissolves[0].scale).toBe(3);
+
+    let cleared = dying;
+    for (let i = 0; i < 6; i++) {
+      cleared = stepSparkles({
+        ...cleared,
+        dt: 0.1,
+        size: 340,
+        active: true,
+        plannedPhase: 'exhale',
+        breathSync: 'neutral',
+        intensity: 0,
+        random: () => 0.5,
+      });
+    }
+    expect(cleared.dissolves.length).toBe(0);
   });
 });
 
