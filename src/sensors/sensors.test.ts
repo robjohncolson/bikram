@@ -360,7 +360,7 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
       else if (f >= 1200 && f <= 4500) breathOnFan[i] = -52;
     }
     const cleaned = computeBandSpectralFeatures(breathOnFan, sampleRate, fftSize, floor);
-    expect(cleaned.spectral.bandProfileDb).toHaveLength(6);
+    expect(cleaned.spectral.bandProfileDb).toHaveLength(7);
     expect(cleaned.spectral.highLowRatioDb).toBeGreaterThan(2);
     expect(cleaned.spectral.flatness).toBeGreaterThan(0.06);
 
@@ -371,17 +371,39 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     expect(tonal.spectral.flatness).toBeLessThan(0.06);
   });
 
-  it('uses gain-invariant 6-band Fisher classification to catch intentional double-inhales', () => {
-    const inhaleBands = [-4, -3, -1, 2, 4, 2];
-    const exhaleBands = [3, 4, 1, -2, -3, -3];
+  it('keeps dead Bluetooth high bands smooth near 0 dB instead of jumping to a subtraction cliff', () => {
+    const sampleRate = 48000;
+    const fftSize = 2048;
+    const binHz = sampleRate / fftSize;
+    const bins = fftSize / 2;
+
+    const makeSpec = (highDb: number) => {
+      const arr = new Float32Array(bins).fill(-85);
+      for (let i = 0; i < bins; i++) {
+        const f = i * binHz;
+        if (f >= 4000 && f <= 6500) arr[i] = highDb;
+      }
+      return arr;
+    };
+
+    const floor = computeBandSpectralFeatures(makeSpec(-85), sampleRate, fftSize).rawBandPower;
+    const below = computeBandSpectralFeatures(makeSpec(-85.7), sampleRate, fftSize, floor);
+    const above = computeBandSpectralFeatures(makeSpec(-84.8), sampleRate, fftSize, floor);
+    expect(Math.abs(above.spectral.bandProfileDb![6] - below.spectral.bandProfileDb![6])).toBeLessThan(0.5);
+  });
+
+  it('uses gain-invariant 7-band Fisher classification to catch intentional double-inhales', () => {
+    const inhaleBands = [-2, -4, -3, -1, 2, 4, 2];
+    const exhaleBands = [4, 3, 4, 1, -2, -3, -3];
     const profile = buildPersonalBreathProfile([
       { phase: 'inhale', bandProfileDb: inhaleBands, centroidHz: 2200, highLowRatioDb: 4, snrDb: 16, durationSec: 3 },
       { phase: 'exhale', bandProfileDb: exhaleBands, centroidHz: 900, highLowRatioDb: -3, snrDb: 22, durationSec: 3 },
     ])!;
     expect(profile.bandSeparationDb).toBeGreaterThan(10);
+    expect(profile.source).toBe('manual');
 
-    // Orthogonal nostril-width shift (+1 in bands 1&2, -1 in bands 1&2?) stays solidly classified
-    const shiftedInhale = [-4, -3, 1, 2, 4, 0];
+    // Orthogonal nostril-width shift stays solidly classified
+    const shiftedInhale = [-2, -4, -3, 1, 2, 4, 0];
     const res = classifyWithProfileConfidence(
       { bandProfileDb: shiftedInhale, snrDb: 12 },
       profile,
@@ -402,6 +424,29 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     d.push(5.0, -64, { bandProfileDb: shiftedInhale, flatness: 0.4 });
     d.push(7.0, -64, { bandProfileDb: shiftedInhale, flatness: 0.4 });
     expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+  });
+
+  it('clears prior flipPolarity override when setProfile installs a fresh calibrated profile', () => {
+    const inhaleBands = [-2, -4, -3, -1, 2, 4, 2];
+    const exhaleBands = [4, 3, 4, 1, -2, -3, -3];
+    const profile = buildPersonalBreathProfile([
+      { phase: 'inhale', bandProfileDb: inhaleBands, centroidHz: 2200, highLowRatioDb: 4, snrDb: 16, durationSec: 3 },
+      { phase: 'exhale', bandProfileDb: exhaleBands, centroidHz: 900, highLowRatioDb: -3, snrDb: 22, durationSec: 3 },
+    ])!;
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 1 });
+    d.push(0, -80);
+    d.push(1, -80);
+    d.flipPolarity();
+
+    // Installing a new profile clears userFlipped so live Fisher classification works immediately
+    d.setProfile(profile);
+    d.push(2.0, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
+    d.push(3.0, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
+    d.push(3.5, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
+    expect(d.push(3.9, -80).triggered?.phase).toBe('inhale');
+    d.push(4.2, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
+    d.push(5.5, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
+    expect(d.push(5.9, -80).triggered?.phase).toBe('inhale');
   });
 
   it('splits continuous breathing at energy valleys (>= 0.22s dip then swell)', () => {

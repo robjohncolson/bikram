@@ -257,6 +257,7 @@ export function SensorsWorkbench() {
         selectedDeviceId: selectedMicId || null,
         activeTrack: sensors.activeTrack,
         mode: probeMode,
+        profile: sensors.breathProfile,
         lastFrame: frame,
         recentEvents: breathEvents,
       },
@@ -281,6 +282,7 @@ export function SensorsWorkbench() {
     packets,
     selectedMicId,
     probeMode,
+    sensors.breathProfile,
     frame,
     breathEvents,
   ]);
@@ -543,7 +545,7 @@ export function SensorsWorkbench() {
 
           <div className="sw-meter-block">
             <div className="sw-meter-head">
-              <span>Breath band (220–3800 Hz)</span>
+              <span>Breath band (180–6500 Hz · +60–180 Hz jet)</span>
               <span>
                 {frame
                   ? `${frame.levelDb.toFixed(1)} dBFS · floor ${frame.floorDb.toFixed(1)} · SNR +${frame.snrDb.toFixed(1)} dB`
@@ -555,6 +557,17 @@ export function SensorsWorkbench() {
               <div className="sw-meter-floor" style={{ left: `${floorPct.toFixed(1)}%` }} />
             </div>
           </div>
+
+          {(sensors.breathProfile || frame?.classifierScore !== undefined) && (
+            <p className="sw-detail">
+              {sensors.breathProfile
+                ? `Profile (${sensors.breathProfile.source ?? 'saved'}): sep ${sensors.breathProfile.bandSeparationDb ?? '—'} dB`
+                : 'Profile: none'}
+              {frame?.classifierScore !== undefined
+                ? ` · Fisher score ${frame.classifierScore >= 0 ? '+' : ''}${frame.classifierScore.toFixed(2)}`
+                : ''}
+            </p>
+          )}
 
           <div className="sw-metrics">
             <div className="sw-metric">

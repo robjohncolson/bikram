@@ -20,6 +20,7 @@ import type {
   ParsedHeartRatePacket,
 } from './heartRate';
 import {
+  BREATH_BAND_COUNT,
   createMicBreathProbe,
   isLikelyBluetoothMic,
   listAudioInputs,
@@ -154,7 +155,9 @@ function loadBreathProfile(): PersonalBreathProfile | null {
       typeof p.calibratedAt === 'number'
     ) {
       const validVec = (v: unknown): v is number[] =>
-        Array.isArray(v) && v.length === 6 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+        Array.isArray(v) &&
+        v.length === BREATH_BAND_COUNT &&
+        v.every((n) => typeof n === 'number' && Number.isFinite(n));
       return {
         inhaleCentroidHz: p.inhaleCentroidHz,
         exhaleCentroidHz: p.exhaleCentroidHz,
@@ -169,6 +172,7 @@ function loadBreathProfile(): PersonalBreathProfile | null {
                 : {}),
             }
           : {}),
+        ...(p.source === 'manual' || p.source === 'passive' ? { source: p.source } : {}),
         inhaleSnrDb: p.inhaleSnrDb,
         exhaleSnrDb: p.exhaleSnrDb,
         inhaleDurationSec: p.inhaleDurationSec,

@@ -167,6 +167,7 @@ export function NadiShodhana() {
   const flushCalibSample = useCallback(() => {
     const acc = calibAccumRef.current;
     calibAccumRef.current = null;
+    if (breathProfileRef.current?.source === 'manual') return;
     if (!acc || acc.activeSec < 0.35 || acc.peakSnrDb < 5.5) return;
 
     const sample: CalibrationSample = {
@@ -312,9 +313,12 @@ export function NadiShodhana() {
       const curStep = stepsRef.current[sr.stepIndex];
 
       // Passively collect labeled inhale/exhale acoustic samples during Nadi Shodhana
+      // (never overwrites a user's manual Learn my breath profile; skips initial transition grace)
       if (
+        breathProfileRef.current?.source !== 'manual' &&
         curStep &&
         (curStep.phase === 'inhale' || curStep.phase === 'exhale') &&
+        sr.stepElapsedSec >= 0.65 &&
         !frame.calibrating &&
         frame.snrDb >= 4.0
       ) {
