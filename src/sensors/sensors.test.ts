@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPersonalBreathProfile,
+  buildProfileFromLabeledSamples,
   classifyWithProfile,
   createBreathDetector,
   createPhysicalEntropySource,
@@ -211,6 +212,26 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     d.push(3.0, -52, { centroidHz: 1120, highLowRatioDb: -1.8 });
     d.push(5.8, -52, { centroidHz: 1120, highLowRatioDb: -1.8 });
     expect(d.push(6.2, -80).triggered?.phase).toBe('exhale');
+  });
+
+  it('builds a profile from passively labeled samples only with >=2 qualifying inhales and exhales', () => {
+    expect(
+      buildProfileFromLabeledSamples([
+        { phase: 'inhale', centroidHz: 1800, highLowRatioDb: 3, snrDb: 14, durationSec: 3.0 },
+        { phase: 'exhale', centroidHz: 1100, highLowRatioDb: -1, snrDb: 20, durationSec: 3.0 },
+      ]),
+    ).toBeNull();
+
+    const ok = buildProfileFromLabeledSamples([
+      { phase: 'inhale', centroidHz: 1800, highLowRatioDb: 3, snrDb: 14, durationSec: 3.0 },
+      { phase: 'inhale', centroidHz: 1700, highLowRatioDb: 2, snrDb: 16, durationSec: 3.2 },
+      { phase: 'inhale', centroidHz: 900, highLowRatioDb: -5, snrDb: 2.0, durationSec: 3.0 }, // filtered (low SNR)
+      { phase: 'exhale', centroidHz: 1100, highLowRatioDb: -1, snrDb: 20, durationSec: 3.0 },
+      { phase: 'exhale', centroidHz: 1050, highLowRatioDb: -2, snrDb: 22, durationSec: 2.8 },
+    ]);
+    expect(ok).not.toBeNull();
+    expect(ok!.inhaleCentroidHz).toBe(1750);
+    expect(ok!.exhaleCentroidHz).toBe(1075);
   });
 
   it('counts rapid bursts in pulse (Kapalbhati) mode', () => {

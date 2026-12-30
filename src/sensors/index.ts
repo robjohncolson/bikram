@@ -33,6 +33,7 @@ export type {
 export {
   isLikelyBluetoothMic,
   buildPersonalBreathProfile,
+  buildProfileFromLabeledSamples,
   classifyWithProfile,
   createBreathDetector,
   listAudioInputs,

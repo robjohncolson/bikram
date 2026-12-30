@@ -166,6 +166,18 @@ export function buildPersonalBreathProfile(
   };
 }
 
+/** Build a profile from passively collected labeled samples (e.g., Nadi Shodhana), requiring ≥2 inhale & ≥2 exhale. */
+export function buildProfileFromLabeledSamples(
+  samples: readonly CalibrationSample[],
+  now: number = Date.now(),
+): PersonalBreathProfile | null {
+  const qualifying = samples.filter((s) => s.durationSec >= 0.35 && s.snrDb >= 5.5);
+  const ins = qualifying.filter((s) => s.phase === 'inhale');
+  const outs = qualifying.filter((s) => s.phase === 'exhale');
+  if (ins.length < 2 || outs.length < 2) return null;
+  return buildPersonalBreathProfile(qualifying, now);
+}
+
 /** Classify a breath phase against the user's calibrated inhale vs. exhale prototypes. */
 export function classifyWithProfile(
   features: { centroidHz?: number; highLowRatioDb?: number; snrDb: number },

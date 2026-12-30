@@ -1,0 +1,8 @@
+.breath-sparkles {
+  position: absolute;
+  inset: -10%;
+  width: 120%;
+  height: 120%;
+  pointer-events: none;
+  z-index: 2;
+}

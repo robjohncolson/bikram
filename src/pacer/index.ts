@@ -78,6 +78,20 @@ export type {
   TimelineOverrides,
   TimelineOverlap,
 } from './overrides';
+export {
+  HEART_PACE_WINDOW,
+  HEART_PACE_MIN_PHASE_SEC,
+  HEART_PACE_MAX_PHASE_SEC,
+  HEART_PACE_STALE_MS,
+  createHeartPaceTracker,
+} from './heartPace';
+export type {
+  HeartBeatsPerPhase,
+  PaceMode,
+  HeartPhaseEstimate,
+  HeartPacePacket,
+  HeartPaceTracker,
+} from './heartPace';
 export { buildNadiSteps, nadiSnapshotAt } from './nadiShodhana';
 export type {
   NadiPhase,

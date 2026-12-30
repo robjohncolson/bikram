@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { PoseMotion as Motion } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
+import { BreathSparkles } from '../components/BreathSparkles';
 import { PoseMotion } from '../components/PoseMotion';
 import { holdUntilLoaded } from '../components/rigFallback';
 import type { ClassSnapshot } from '../pacer';
@@ -17,6 +18,8 @@ export interface StudioStageProps {
   loggedToast?: string | null;
   liveBpm?: number | null;
   breathLiveState?: BreathLiveState | null;
+  breathDraft?: number;
+  heartPaceLabel?: string | null;
   onTogglePause: () => void;
   onToggleMute: () => void;
   onBack: () => void;
@@ -101,6 +104,8 @@ export function StudioStage({
   loggedToast = null,
   liveBpm = null,
   breathLiveState = null,
+  breathDraft = 0,
+  heartPaceLabel = null,
   onTogglePause,
   onToggleMute,
   onBack,
@@ -208,7 +213,6 @@ export function StudioStage({
       }
       tabIndex={-1}
     >
-      <div className="cm-sync-wash" data-sync={breathSync} aria-hidden="true" />
       <header className="cm-top">
         <div className="cm-top-spacer" aria-hidden="true" />
         <div className="cm-top-title">
@@ -237,6 +241,11 @@ export function StudioStage({
           {liveBpm !== null && (
             <span className="cm-sensor-bpm" aria-label="Live heart rate">
               {liveBpm} bpm
+            </span>
+          )}
+          {heartPaceLabel && (
+            <span className="cm-pace-pill" aria-label="Heart-paced breath duration">
+              {heartPaceLabel}
             </span>
           )}
           <span className="cm-master-clock" aria-label="Elapsed practice time">
@@ -286,6 +295,13 @@ export function StudioStage({
             data-phase={paused ? 'idle' : seg.phase}
             style={ringStyle}
             aria-hidden="true"
+          />
+          <BreathSparkles
+            active={!paused && !isClosing && breathLiveState !== null}
+            plannedPhase={seg.phase}
+            breathSync={breathSync}
+            intensity={breathDraft}
+            size={Math.round(stage * 1.2)}
           />
           {shown.motion && figSize > 0 && (
             <div className="cm-figure">

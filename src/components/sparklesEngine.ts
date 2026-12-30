@@ -1,0 +1,112 @@
+export type SparklePhase = 'inhale' | 'exhale' | 'hold' | 'pulse' | 'rest';
+export type SparkleSync = 'neutral' | 'aligned' | 'counter';
+
+export interface SparkleParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  age: number;
+  life: number;
+  radius: number;
+  twinklePhase: number;
+  kind: 'inhale' | 'exhale';
+}
+
+export interface SparkleStepInput {
+  particles: SparkleParticle[];
+  spawnCarry: number;
+  dt: number;
+  size: number;
+  active: boolean;
+  plannedPhase: SparklePhase;
+  breathSync: SparkleSync;
+  intensity: number;
+  random?: () => number;
+}
+
+export interface SparkleStepOutput {
+  particles: SparkleParticle[];
+  spawnCarry: number;
+}
+
+export const SPARKLE_MAX_PARTICLES = 90;
+export const SPARKLE_COUNTER_DECAY_RATE = 4.8;
+
+export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
+  const {
+    dt,
+    size,
+    active,
+    plannedPhase,
+    breathSync,
+    intensity,
+    random = Math.random,
+  } = input;
+
+  const safeDt = Math.max(0, Math.min(0.1, dt));
+  const decayMult = breathSync === 'counter' ? SPARKLE_COUNTER_DECAY_RATE : 1;
+  const velDamp = breathSync === 'counter' ? Math.pow(0.25, safeDt) : 1;
+
+  const next: SparkleParticle[] = [];
+  for (const p of input.particles) {
+    const age = p.age + safeDt * decayMult;
+    if (age >= p.life) continue;
+    const vx = p.vx * velDamp;
+    const vy = p.vy * velDamp;
+    next.push({
+      ...p,
+      x: p.x + vx * safeDt,
+      y: p.y + vy * safeDt,
+      vx,
+      vy,
+      age,
+    });
+  }
+
+  let spawnCarry = input.spawnCarry;
+  const canSpawn =
+    active &&
+    breathSync === 'aligned' &&
+    (plannedPhase === 'inhale' || plannedPhase === 'exhale');
+
+  if (canSpawn) {
+    const clampedIntensity = Math.max(0, Math.min(1, intensity));
+    const spawnRate = 20 + clampedIntensity * 8;
+    spawnCarry += spawnRate * safeDt;
+    const count = Math.floor(spawnCarry);
+    spawnCarry -= count;
+
+    const cx = size / 2;
+    const cy = size / 2;
+    for (let i = 0; i < count && next.length < SPARKLE_MAX_PARTICLES; i++) {
+      const angle = random() * Math.PI * 2;
+      const isInhale = plannedPhase === 'inhale';
+      const dist = isInhale
+        ? size * (0.42 + random() * 0.07)
+        : size * (0.26 + random() * 0.12);
+      const speed = isInhale
+        ? size * (0.045 + random() * 0.045)
+        : size * (0.04 + random() * 0.05);
+      const dir = isInhale ? -1 : 1;
+      const tangent = (random() - 0.5) * size * 0.015;
+      const life = 1.4 + random() * 0.7;
+
+      next.push({
+        x: cx + Math.cos(angle) * dist,
+        y: cy + Math.sin(angle) * dist,
+        vx: Math.cos(angle) * speed * dir - Math.sin(angle) * tangent,
+        vy: Math.sin(angle) * speed * dir + Math.cos(angle) * tangent - size * 0.012,
+        age: 0,
+        life,
+        radius: 1.8 + random() * 2.4 + clampedIntensity * 0.8,
+        twinklePhase: random() * Math.PI * 2,
+        kind: isInhale ? 'inhale' : 'exhale',
+      });
+    }
+  } else {
+    spawnCarry = 0;
+  }
+
+  return { particles: next, spawnCarry };
+}

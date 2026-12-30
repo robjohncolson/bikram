@@ -169,4 +169,41 @@ describe('createClassAudioEngine', () => {
     expect(fake.startedBuffers.length).toBeGreaterThan(0);
     engine.dispose();
   });
+
+  it('maintains clock continuity across live setTempoRate changes', () => {
+    const fake = createFakeAudio();
+    let wall = 20;
+    const timeline = compileClassTimeline(SHORT_CLASS, { beatsPerBar: 6 });
+
+    const engine = createClassAudioEngine({
+      wallNow: () => wall,
+      createContext: () => fake.ctx,
+      fetchClip: async () => new ArrayBuffer(8),
+    });
+
+    engine.start(timeline, 0);
+    expect(engine.getTempoRate()).toBe(1);
+
+    // Run 4 real seconds at 1.0× -> 4.0 timeline sec
+    fake.advance(4);
+    wall += 4;
+    expect(engine.currentSeconds()).toBeCloseTo(4, 3);
+
+    // Speed up to 1.5× -> 4 real seconds advance 6.0 timeline sec (total 10.0)
+    engine.setTempoRate(1.5);
+    expect(engine.getTempoRate()).toBeCloseTo(1.5, 3);
+    expect(engine.currentSeconds()).toBeCloseTo(4, 3);
+    fake.advance(4);
+    wall += 4;
+    expect(engine.currentSeconds()).toBeCloseTo(10, 3);
+
+    // Slow down to 0.75× -> 4 real seconds advance 3.0 timeline sec (total 13.0)
+    engine.setTempoRate(0.75);
+    expect(engine.currentSeconds()).toBeCloseTo(10, 3);
+    fake.advance(4);
+    wall += 4;
+    expect(engine.currentSeconds()).toBeCloseTo(13, 3);
+
+    engine.dispose();
+  });
 });

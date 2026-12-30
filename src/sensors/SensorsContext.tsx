@@ -8,6 +8,8 @@ import {
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
+import { createHeartPaceTracker } from '../pacer';
+import type { HeartPhaseEstimate } from '../pacer';
 import {
   createHeartRateClient,
   isWebBluetoothSupported,
@@ -75,6 +77,7 @@ export interface SensorsContextValue {
 
   subscribeHrPackets(listener: (pkt: ParsedHeartRatePacket) => void): () => void;
   subscribeBreathFrames(listener: (frame: BreathDetectorFrame) => void): () => void;
+  getHeartPhaseSec(beatsPerPhase: number, fallbackSec: number): HeartPhaseEstimate;
 }
 
 const FALLBACK_ENTROPY = createPhysicalEntropySource();
@@ -113,6 +116,12 @@ const DEFAULT_VALUE: SensorsContextValue = {
   activeEntropySources: ['crypto'],
   subscribeHrPackets: () => NOOP_UNSUB,
   subscribeBreathFrames: () => NOOP_UNSUB,
+  getHeartPhaseSec: (_beatsPerPhase, fallbackSec) => ({
+    phaseSec: fallbackSec,
+    live: false,
+    avgBpm: null,
+    beatCount: 0,
+  }),
 };
 
 const SensorsContext = createContext<SensorsContextValue>(DEFAULT_VALUE);
@@ -181,6 +190,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
   const entropy = entropyRef.current;
 
   const hrClientRef = useRef<HeartRateClient | null>(null);
+  const heartPaceRef = useRef(createHeartPaceTracker());
   const micProbeRef = useRef<MicBreathProbe | null>(null);
   const micActiveRef = useRef(false);
   micActiveRef.current = micActive;
@@ -217,10 +227,12 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
           setHrError('');
         }
         if (status === 'idle' || status === 'disconnected') {
+          heartPaceRef.current.reset();
           setLiveBpm(null);
         }
       },
       onPacket: (pkt) => {
+        heartPaceRef.current.pushPacket(pkt);
         setLiveBpm(pkt.bpm);
         entropy.pushTimingEntropy(pkt.receivedAt, pkt.bpm);
         for (const fn of hrListenersRef.current) fn(pkt);
@@ -273,6 +285,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
 
   const disconnectHr = useCallback(() => {
     setHadHrConnection(false);
+    heartPaceRef.current.reset();
     hrClientRef.current?.disconnect();
     setHrDeviceName('');
     setLiveBpm(null);
@@ -405,6 +418,12 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const getHeartPhaseSec = useCallback(
+    (beatsPerPhase: number, fallbackSec: number): HeartPhaseEstimate =>
+      heartPaceRef.current.phaseSec(beatsPerPhase, fallbackSec, Date.now()),
+    [],
+  );
+
   const subscribeBreathFrames = useCallback((listener: (frame: BreathDetectorFrame) => void) => {
     breathListenersRef.current.add(listener);
     return () => {
@@ -446,6 +465,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       activeEntropySources,
       subscribeHrPackets,
       subscribeBreathFrames,
+      getHeartPhaseSec,
     }),
     [
       btSupported,
@@ -480,6 +500,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       activeEntropySources,
       subscribeHrPackets,
       subscribeBreathFrames,
+      getHeartPhaseSec,
     ],
   );
 

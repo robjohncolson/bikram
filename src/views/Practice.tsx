@@ -15,7 +15,15 @@ import {
   sequenceFromProgram,
   snapshotAt,
 } from '../pacer';
-import type { BreathAudioStyle, ClassAudioEngine, ClassProgram, ClassTimeline, WakeLock } from '../pacer';
+import type {
+  BreathAudioStyle,
+  ClassAudioEngine,
+  ClassProgram,
+  ClassTimeline,
+  HeartBeatsPerPhase,
+  PaceMode,
+  WakeLock,
+} from '../pacer';
 import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
 import { BreathCalibration } from '../components/BreathCalibration';
@@ -63,6 +71,8 @@ interface PracticePrefs {
   sets: 1 | 2;
   coverageWindow: CoverageWindow;
   pace: 6 | 4;
+  paceMode: PaceMode;
+  heartBeatsPerPhase: HeartBeatsPerPhase;
   breathAudio: BreathAudioStyle;
   voiceEnabled: boolean;
   volume: number;
@@ -74,6 +84,8 @@ const DEFAULT_PREFS: PracticePrefs = {
   sets: 2,
   coverageWindow: 'today',
   pace: 6,
+  paceMode: '6',
+  heartBeatsPerPhase: 6,
   breathAudio: DEFAULT_AUDIO_PREFS.breathAudio,
   voiceEnabled: DEFAULT_AUDIO_PREFS.voiceEnabled,
   volume: DEFAULT_AUDIO_PREFS.volume,
@@ -86,10 +98,21 @@ function restorePrefs(): PracticePrefs {
     const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS };
     const p = JSON.parse(raw) as Partial<PracticePrefs>;
+    const pace: 6 | 4 = p.pace === 4 ? 4 : 6;
+    const paceMode: PaceMode =
+      p.paceMode === '6' || p.paceMode === '4' || p.paceMode === 'heart'
+        ? p.paceMode
+        : pace === 4
+          ? '4'
+          : '6';
+    const heartBeatsPerPhase: HeartBeatsPerPhase =
+      p.heartBeatsPerPhase === 4 || p.heartBeatsPerPhase === 8 ? p.heartBeatsPerPhase : 6;
     return {
       sets: p.sets === 1 ? 1 : 2,
       coverageWindow: p.coverageWindow === '7d' ? '7d' : 'today',
-      pace: p.pace === 4 ? 4 : 6,
+      pace,
+      paceMode,
+      heartBeatsPerPhase,
       breathAudio:
         p.breathAudio === 'ticks' || p.breathAudio === 'swell' || p.breathAudio === 'off'
           ? p.breathAudio
@@ -105,6 +128,34 @@ function restorePrefs(): PracticePrefs {
   } catch {
     return { ...DEFAULT_PREFS };
   }
+}
+
+function formatCardTime(epochMs: number, showDate: boolean): string {
+  const d = new Date(epochMs);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (!showDate) return time;
+  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${time}`;
+}
+
+function formatCardDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function compactHitSummary(hit: CardHit): string {
+  const parts: string[] = [];
+  if (hit.hrSummary) {
+    parts.push(`${hit.hrSummary.startBpm}→${hit.hrSummary.peakBpm}→${hit.hrSummary.endBpm} bpm`);
+  }
+  if (hit.breathSummary) {
+    parts.push(`~${hit.breathSummary.heardCount}/${hit.breathSummary.recommendedCount} br`);
+  }
+  if (parts.length === 0) {
+    parts.push(formatCardDuration(hit.durationSec));
+  }
+  return parts.join(' · ');
 }
 
 function dayIndex(): number {
@@ -203,16 +254,20 @@ export function Practice() {
     subscribeHrPackets,
     subscribeBreathFrames,
     setMicMode,
+    getHeartPhaseSec,
   } = sensors;
 
   const [prefs, setPrefs] = useState<PracticePrefs>(restorePrefs);
   const [state, setState] = useState<PracticeState>('threshold');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [logOpen, setLogOpen] = useState(false);
   const [cardHits, setCardHits] = useState<CardHit[]>([]);
+  const [lastCheckoutRunId, setLastCheckoutRunId] = useState<string | null>(null);
+  const [expandedHitIds, setExpandedHitIds] = useState<Set<string>>(() => new Set());
+  const [heartPaceLabel, setHeartPaceLabel] = useState<string | null>(null);
   const [transferMsg, setTransferMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cardRailRef = useRef<HTMLElement>(null);
 
   const micActiveRef = useRef(sensors.micActive);
   micActiveRef.current = sensors.micActive;
@@ -299,6 +354,7 @@ export function Practice() {
   const poseHrSamplesRef = useRef<Map<number, HeartRateSample[]>>(new Map());
   const poseBreathEventsRef = useRef<Map<number, BreathEvent[]>>(new Map());
   const poseMicSeenRef = useRef<Set<number>>(new Set());
+  const lastBreathLatchKeyRef = useRef<string>('');
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Subscribe to shared observatory sensors while mounted (never disconnects on page change)
@@ -437,6 +493,7 @@ export function Practice() {
       const atSec = finalSec ?? tl.totalSec;
       logCompletedPosesAt(tl, atSec);
       setClockSec(atSec);
+      if (runIdRef.current) setLastCheckoutRunId(runIdRef.current);
       const isPartialLadder =
         runModeRef.current === 'ladder' &&
         ladderEndOrderRef.current !== null &&
@@ -501,7 +558,7 @@ export function Practice() {
     return () => window.removeEventListener('beforeunload', onUnload);
   }, [inSession]);
 
-  // Single continuous rAF loop driving clock, auto-logging, pose-aware mic mode, and partial-ladder stop
+  // Single continuous rAF loop driving clock, auto-logging, heart-paced tempo latching, pose-aware mic mode, and partial-ladder stop
   useEffect(() => {
     if (state !== 'active' && state !== 'closing') return;
     let raf = 0;
@@ -512,6 +569,27 @@ export function Practice() {
         const sec = engine.currentSeconds();
         setClockSec(sec);
         logCompletedPosesAt(tl, sec);
+
+        if (stateRef.current === 'active') {
+          const snapNow = snapshotAt(tl, sec);
+          const latchKey = `${snapNow.poseIdx}-${snapNow.segment.index}-${snapNow.segment.breathIndex}`;
+          if (latchKey !== lastBreathLatchKeyRef.current) {
+            lastBreathLatchKeyRef.current = latchKey;
+            const p = prefsRef.current;
+            if (p.paceMode === 'heart' && snapNow.segment.barSec > 1) {
+              const est = getHeartPhaseSec(p.heartBeatsPerPhase, snapNow.segment.barSec);
+              engine.setTempoRate(snapNow.segment.barSec / est.phaseSec);
+              setHeartPaceLabel(
+                est.live
+                  ? `${est.phaseSec.toFixed(1)}s · ${p.heartBeatsPerPhase}♥`
+                  : `${snapNow.segment.barSec}s · fallback`,
+              );
+            } else {
+              engine.setTempoRate(1);
+              if (p.paceMode !== 'heart') setHeartPaceLabel(null);
+            }
+          }
+        }
 
         if (micActiveRef.current && stateRef.current === 'active') {
           const loc = segmentAtGlobalSec(tl, sec);
@@ -540,7 +618,7 @@ export function Practice() {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [state, logCompletedPosesAt, setMicMode]);
+  }, [state, logCompletedPosesAt, setMicMode, getHeartPhaseSec]);
 
   const launchProgram = useCallback(
     (
@@ -550,13 +628,14 @@ export function Practice() {
       const engine = engineRef.current;
       if (!engine) return;
       const p = prefsRef.current;
-      const tl = compileClassTimeline(prog, { beatsPerBar: p.pace, rotation });
+      const basePace: 6 | 4 = p.paceMode === '4' ? 4 : 6;
+      const tl = compileClassTimeline(prog, { beatsPerBar: basePace, rotation });
       void preloadRigData([...tl.poses.map((tp) => tp.pose.id), ...rigBridgeIds()]);
 
       runIdRef.current = makeRunId();
       runModeRef.current = opts.mode;
       runSetsRef.current = opts.sets;
-      runPaceRef.current = p.pace;
+      runPaceRef.current = basePace;
       ladderEndOrderRef.current = opts.ladderEndOrder ?? null;
       loggedPoseIdxRef.current = new Set();
       skippedPoseIdxRef.current = new Set();
@@ -564,6 +643,7 @@ export function Practice() {
       poseHrSamplesRef.current = new Map();
       poseBreathEventsRef.current = new Map();
       poseMicSeenRef.current = micActiveRef.current ? new Set([0]) : new Set();
+      lastBreathLatchKeyRef.current = '';
 
       setActiveTimeline(tl);
       activeTimelineRef.current = tl;
@@ -573,7 +653,6 @@ export function Practice() {
       setClockSec(0);
       setSettingsOpen(false);
       setPickerOpen(false);
-      setLogOpen(false);
       setCompletedNextOrder(null);
 
       engine.updatePrefs({
@@ -583,9 +662,22 @@ export function Practice() {
         muted: p.muted,
       });
       engine.start(tl, 0);
+      const firstSeg = tl.poses[0]?.segments[0];
+      if (p.paceMode === 'heart' && firstSeg && firstSeg.barSec > 1) {
+        const est = getHeartPhaseSec(p.heartBeatsPerPhase, firstSeg.barSec);
+        engine.setTempoRate(firstSeg.barSec / est.phaseSec);
+        setHeartPaceLabel(
+          est.live
+            ? `${est.phaseSec.toFixed(1)}s · ${p.heartBeatsPerPhase}♥`
+            : `${firstSeg.barSec}s · fallback`,
+        );
+      } else {
+        engine.setTempoRate(1);
+        setHeartPaceLabel(null);
+      }
       setState('active');
     },
-    [rotation, clearToastTimer],
+    [rotation, clearToastTimer, getHeartPhaseSec],
   );
 
   const startFromCard = useCallback(
@@ -697,9 +789,11 @@ export function Practice() {
 
       engine.stop();
     }
+    if (runIdRef.current) setLastCheckoutRunId(runIdRef.current);
     clearToastTimer();
     setLoggedToast(null);
     setClockSec(0);
+    setHeartPaceLabel(null);
     ladderEndOrderRef.current = null;
     setCompletedNextOrder(null);
     setState('threshold');
@@ -844,8 +938,23 @@ export function Practice() {
     sensors.hadHrConnection &&
     (sensors.hrStatus === 'disconnected' || sensors.hrStatus === 'error');
 
+  const liveHeartPreview =
+    prefs.paceMode === 'heart' ? getHeartPhaseSec(prefs.heartBeatsPerPhase, 6) : null;
+
+  const hasCards = recentWindowHits.length > 0;
+
+  const toggleExpandedHit = useCallback((id: string) => {
+    setExpandedHitIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
   return (
     <div className="page pr-page">
+      <div className="pr-layout" data-has-cards={hasCards ? 'true' : undefined}>
       <div className="pr-threshold">
         <div className="pr-disc" aria-hidden="true">
           <div className="pr-disc-ring" data-breath={restingBreath.phase} />
@@ -872,11 +981,11 @@ export function Practice() {
             <button
               type="button"
               className="pr-meta pr-meta-btn"
-              aria-expanded={logOpen}
               onClick={() => {
-                setLogOpen((v) => !v);
-                setSettingsOpen(false);
-                setPickerOpen(false);
+                cardRailRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+                if (expandedHitIds.size === 0 && recentWindowHits[0]) {
+                  setExpandedHitIds(new Set([recentWindowHits[0].id]));
+                }
               }}
             >
               {`${prefs.coverageWindow === '7d' ? '7 days' : 'Today'} · ${windowTotalHits} hit${windowTotalHits === 1 ? '' : 's'} across ${windowUniqueCards} card${windowUniqueCards === 1 ? '' : 's'}`}
@@ -947,7 +1056,6 @@ export function Practice() {
               onClick={() => {
                 setPickerOpen((v) => !v);
                 setSettingsOpen(false);
-                setLogOpen(false);
               }}
             >
               Jump to pose
@@ -959,40 +1067,12 @@ export function Practice() {
               onClick={() => {
                 setSettingsOpen((v) => !v);
                 setPickerOpen(false);
-                setLogOpen(false);
               }}
             >
               Audio &amp; pace
             </button>
           </div>
         </div>
-
-        {logOpen && recentWindowHits.length > 0 && (
-          <section className="pr-popover pr-log-drawer" aria-label="Observatory card log">
-            <div className="pr-field-head">
-              <span>{prefs.coverageWindow === '7d' ? 'Last 7 days' : 'Today'}</span>
-              <span className="pr-field-val">
-                {recentWindowHits.length} recent hit{recentWindowHits.length === 1 ? '' : 's'}
-              </span>
-            </div>
-            <div className="pr-trace-list">
-              {recentWindowHits.map((hit) => {
-                const pose = poses.find((p) => p.id === hit.poseId);
-                const label = pose
-                  ? `#${pose.order} ${shortPoseName(pose)}`
-                  : `#${hit.poseOrder}`;
-                return (
-                  <CardTrace
-                    key={hit.id}
-                    hit={hit}
-                    label={label}
-                    showDate={prefs.coverageWindow === '7d'}
-                  />
-                );
-              })}
-            </div>
-          </section>
-        )}
 
         {pickerOpen && (
           <section className="pr-popover pr-picker" aria-label="Jump to pose or ladder">
@@ -1097,25 +1177,57 @@ export function Practice() {
               <div className="pr-field-head">
                 <span>Breath pace</span>
                 <span className="pr-field-val">
-                  {prefs.pace} in · {prefs.pace} out
+                  {prefs.paceMode === 'heart'
+                    ? `${prefs.heartBeatsPerPhase} ♥ / phase`
+                    : `${prefs.pace} in · ${prefs.pace} out`}
                 </span>
               </div>
               <div className="pr-pills" role="group" aria-label="Breath pace">
                 <button
                   type="button"
-                  aria-pressed={prefs.pace === 6}
-                  onClick={() => setPrefs((p) => ({ ...p, pace: 6 }))}
+                  aria-pressed={prefs.paceMode === '6'}
+                  onClick={() => setPrefs((p) => ({ ...p, paceMode: '6', pace: 6 }))}
                 >
                   6 · 6 Classic
                 </button>
                 <button
                   type="button"
-                  aria-pressed={prefs.pace === 4}
-                  onClick={() => setPrefs((p) => ({ ...p, pace: 4 }))}
+                  aria-pressed={prefs.paceMode === '4'}
+                  onClick={() => setPrefs((p) => ({ ...p, paceMode: '4', pace: 4 }))}
                 >
                   4 · 4 Gentle
                 </button>
+                <button
+                  type="button"
+                  aria-pressed={prefs.paceMode === 'heart'}
+                  onClick={() => setPrefs((p) => ({ ...p, paceMode: 'heart', pace: 6 }))}
+                >
+                  Heart-paced
+                </button>
               </div>
+              {prefs.paceMode === 'heart' && (
+                <>
+                  <div className="pr-pills" role="group" aria-label="Beats per phase">
+                    {([4, 6, 8] as const).map((b) => (
+                      <button
+                        key={b}
+                        type="button"
+                        aria-pressed={prefs.heartBeatsPerPhase === b}
+                        onClick={() => setPrefs((p) => ({ ...p, heartBeatsPerPhase: b }))}
+                      >
+                        {b} ♥
+                      </button>
+                    ))}
+                  </div>
+                  {liveHeartPreview && (
+                    <p className="pr-transfer-msg">
+                      {liveHeartPreview.live
+                        ? `~${liveHeartPreview.phaseSec.toFixed(1)}s per phase at ${liveHeartPreview.avgBpm} bpm (last ${liveHeartPreview.beatCount} beats)`
+                        : 'Connect HR · falls back to 6·6 pace'}
+                    </p>
+                  )}
+                </>
+              )}
             </div>
 
             <div className="pr-field">
@@ -1308,6 +1420,85 @@ export function Practice() {
         )}
       </div>
 
+      {hasCards && (
+        <aside ref={cardRailRef} className="pr-card-rail" aria-label="Completed pose cards">
+          <div className="pr-rail-head">
+            <span className="pr-rail-title">
+              {prefs.coverageWindow === '7d' ? 'Last 7 days' : 'Today'}
+            </span>
+            <span className="pr-rail-count">
+              {recentWindowHits.length} card{recentWindowHits.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          <div className="pr-rail-list">
+            {recentWindowHits.map((hit) => {
+              const pose = poses.find((p) => p.id === hit.poseId);
+              const name = pose ? shortPoseName(pose) : `Card ${hit.poseOrder}`;
+              const label = `#${hit.poseOrder} ${name}`;
+              const isExpanded = expandedHitIds.has(hit.id);
+              const isJustLogged = lastCheckoutRunId !== null && hit.runId === lastCheckoutRunId;
+              const statusText =
+                hit.completed === false
+                  ? `Partial · ${formatCardDuration(hit.durationSec)}`
+                  : 'Complete';
+
+              return (
+                <article
+                  key={hit.id}
+                  className="pr-hit-card"
+                  data-just-logged={isJustLogged ? 'true' : undefined}
+                >
+                  <button
+                    type="button"
+                    className="pr-hit-card-btn"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleExpandedHit(hit.id)}
+                  >
+                    <div className="pr-hit-card-top">
+                      <span className="pr-hit-card-left">
+                        <span className="pr-hit-order">{String(hit.poseOrder).padStart(2, '0')}</span>
+                        <span className="pr-hit-name">{name}</span>
+                      </span>
+                      <span className="pr-hit-status" data-partial={hit.completed === false ? 'true' : undefined}>
+                        {statusText}
+                      </span>
+                    </div>
+                    <div className="pr-hit-card-sub">
+                      <span className="pr-hit-metrics">{compactHitSummary(hit)}</span>
+                      <span className="pr-hit-time">
+                        {formatCardTime(hit.completedAt, prefs.coverageWindow === '7d')} {isExpanded ? '▾' : '▸'}
+                      </span>
+                    </div>
+                  </button>
+                  {isExpanded && (
+                    <div className="pr-hit-card-body">
+                      <CardTrace
+                        hit={hit}
+                        label={label}
+                        showDate={prefs.coverageWindow === '7d'}
+                      />
+                      <div className="pr-hit-actions">
+                        <button
+                          type="button"
+                          className="pr-hit-action-btn"
+                          onClick={() => startFromCard(hit.poseOrder, hit.sets)}
+                        >
+                          Redo
+                        </button>
+                        <Link className="pr-hit-action-link" to={`/pose/${hit.poseId}`}>
+                          Guide
+                        </Link>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </aside>
+      )}
+      </div>
+
       {inSession &&
         createPortal(
           <StudioStage
@@ -1318,6 +1509,8 @@ export function Practice() {
             loggedToast={loggedToast}
             liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
             breathLiveState={sensors.micActive ? sensors.breathLiveState : null}
+            breathDraft={sensors.micActive ? sensors.breathDraft : 0}
+            heartPaceLabel={prefs.paceMode === 'heart' ? heartPaceLabel : null}
             onTogglePause={togglePause}
             onToggleMute={toggleMute}
             onBack={() => skipPose(-1)}

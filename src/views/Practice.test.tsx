@@ -119,7 +119,7 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('--hr-period:0.714s');
   });
 
-  it('shifts StudioStage backdrop to counter wash when observed breath reverses planned phase', () => {
+  it('renders BreathSparkles overlay and heartPaceLabel without legacy cm-sync-wash', () => {
     const timeline = compileClassTimeline(FULL_CLASS, { beatsPerBar: 6 });
     const snap = snapshotAt(timeline, 5);
     const html = renderToStaticMarkup(
@@ -129,6 +129,7 @@ describe('Practice serene threshold & StudioStage', () => {
           paused={false}
           muted={false}
           breathLiveState="exhaling"
+          heartPaceLabel="4.0s · 6♥"
           onTogglePause={vi.fn()}
           onToggleMute={vi.fn()}
           onBack={vi.fn()}
@@ -139,6 +140,9 @@ describe('Practice serene threshold & StudioStage', () => {
     );
 
     expect(html).toContain('data-sync="counter"');
+    expect(html).toContain('breath-sparkles');
+    expect(html).toContain('4.0s · 6♥');
+    expect(html).not.toContain('cm-sync-wash');
     expect(html).not.toContain('cm-hr-pulse');
   });
 

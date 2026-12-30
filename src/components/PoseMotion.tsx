@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useId, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { PoseMotion as Motion, RigData } from '../data';
 import { loadRigData, motionId, rigDataIfLoaded } from '../data';
@@ -282,7 +282,6 @@ export function PoseMotion({
   const discRef = useRef<HTMLDivElement>(null);
   const orbitable = rigShown && interactive;
   const orbit = useOrbit(discRef, { enabled: orbitable, reduced });
-  const hintId = useId();
 
   const current = useRig
     ? rigBlend.t >= 0.5
@@ -300,7 +299,6 @@ export function PoseMotion({
               tabIndex: 0,
               role: 'group',
               'aria-label': 'Figure view',
-              'aria-describedby': hintId,
               'data-orbit': orbit.dragging ? 'dragging' : 'ready',
             }
           : { 'aria-hidden': true })}
@@ -428,11 +426,6 @@ export function PoseMotion({
       {interactive && showStages && (guides || ghost) && (
         <p className="pose-motion-caption">
           Blue lines mark the alignment the cue asks for · orange is the common mistake
-        </p>
-      )}
-      {orbitable && (
-        <p id={hintId} className="pose-motion-hint text-faint">
-          Drag to turn · arrows to orbit
         </p>
       )}
     </div>

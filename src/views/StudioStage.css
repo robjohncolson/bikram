@@ -517,6 +517,16 @@
   white-space: nowrap;
 }
 
+.cm-pace-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cm-ember) 45%, transparent);
+  color: var(--cm-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .cm-sensor-mic {
   width: 8px;
   height: 8px;
@@ -527,7 +537,7 @@
 }
 
 .cm-sensor-mic[data-state='inhaling'] {
-  background: var(--stretches);
+  background: var(--cm-ember);
   transform: scale(1.3);
 }
 
@@ -535,46 +545,6 @@
 .cm-sensor-mic[data-state='pulse'] {
   background: var(--cm-ember);
   transform: scale(1.3);
-}
-
-.cm-sync-wash {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.6s ease, background 0.6s ease;
-}
-
-.cm-sync-wash[data-sync='aligned'] {
-  opacity: 1;
-  background: radial-gradient(
-    115% 90% at 50% 38%,
-    color-mix(in srgb, var(--cm-ember) 36%, transparent) 0%,
-    transparent 74%
-  );
-}
-
-.cm-sync-wash[data-sync='counter'] {
-  opacity: 1;
-  background: radial-gradient(
-    115% 90% at 50% 38%,
-    color-mix(in srgb, var(--stretches) 44%, transparent) 0%,
-    transparent 74%
-  );
-}
-
-.cm[data-sync='aligned'] .cm-ring {
-  border-color: color-mix(in srgb, var(--cm-ember) 80%, transparent);
-}
-
-.cm[data-sync='counter'] .cm-ring {
-  border-color: color-mix(in srgb, var(--stretches) 85%, transparent);
-  background: radial-gradient(
-    circle at 50% 48%,
-    color-mix(in srgb, var(--stretches) 22%, transparent),
-    transparent 72%
-  );
 }
 
 .cm-top,
@@ -605,10 +575,6 @@
   border: 2px solid color-mix(in srgb, var(--cm-ember) 52%, transparent);
   pointer-events: none;
   animation: cm-hr-expand var(--hr-period, 0.85s) ease-out infinite;
-}
-
-.cm[data-sync='counter'] .cm-hr-wave {
-  border-color: color-mix(in srgb, var(--stretches) 58%, transparent);
 }
 
 .cm-hr-pulse[data-paused='true'],
@@ -651,9 +617,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cm-sync-wash {
-    transition: none;
-  }
   .cm-hr-pulse {
     animation: none;
     opacity: 0.35;

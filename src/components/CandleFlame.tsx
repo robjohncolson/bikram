@@ -132,7 +132,7 @@ export function CandleFlame({
           ? { draftX: 0, flicker: 0.5, tipCurl: 0, shimmer: 0.5, activeSources: [] }
           : entropy.step(dt, p.breathDraft);
 
-      // 1. Atmospheric halo — warmly amber when aligned, unmistakably cool blue when reversed
+      // 1. Atmospheric halo — naturally warm amber, pulsing subtly with breath & heart rate
       const haloRadius = p.size * (0.34 + breathSwell * 0.16 + beatFlash * 0.045);
       const halo = ctx.createRadialGradient(
         cx,
@@ -142,18 +142,11 @@ export function CandleFlame({
         flameCenterY,
         haloRadius,
       );
-      if (syncBlend < -0.05) {
-        const k = Math.abs(syncBlend);
-        halo.addColorStop(0, `rgba(92, 168, 232, ${(0.28 + 0.22 * k).toFixed(3)})`);
-        halo.addColorStop(0.45, `rgba(60, 118, 188, ${(0.18 + 0.18 * k).toFixed(3)})`);
-        halo.addColorStop(1, 'rgba(30, 62, 110, 0)');
-      } else {
-        const k = Math.max(0, syncBlend);
-        const alphaBase = 0.24 + breathSwell * 0.16 + k * 0.14 + beatFlash * 0.08;
-        halo.addColorStop(0, `rgba(255, 198, 108, ${alphaBase.toFixed(3)})`);
-        halo.addColorStop(0.42, `rgba(226, 118, 52, ${(alphaBase * 0.52).toFixed(3)})`);
-        halo.addColorStop(1, 'rgba(120, 48, 18, 0)');
-      }
+      const k = Math.max(0, syncBlend);
+      const alphaBase = 0.24 + breathSwell * 0.16 + k * 0.14 + beatFlash * 0.08;
+      halo.addColorStop(0, `rgba(255, 198, 108, ${alphaBase.toFixed(3)})`);
+      halo.addColorStop(0.42, `rgba(226, 118, 52, ${(alphaBase * 0.52).toFixed(3)})`);
+      halo.addColorStop(1, 'rgba(120, 48, 18, 0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(cx, flameCenterY, haloRadius, 0, Math.PI * 2);
@@ -161,7 +154,7 @@ export function CandleFlame({
 
       // 2. Strong expanding Heart-Rate Pulse Rings radiating from the flame core
       if (validBpm !== null) {
-        const ringColor = syncBlend < -0.25 ? '92, 168, 232' : '240, 145, 86';
+        const ringColor = '240, 145, 86';
         for (const offset of [0, 0.5]) {
           const ph = (beatPhase + offset) % 1;
           const r = p.size * (0.1 + ph * 0.36);
@@ -268,18 +261,10 @@ export function CandleFlame({
         baseY - 12 - flameH * 0.45,
         flameH * 0.72,
       );
-      if (syncBlend < -0.35) {
-        // Gentle cool tint along the outer rim when breath is reversed
-        outerGrad.addColorStop(0, 'rgba(255, 242, 214, 0.98)');
-        outerGrad.addColorStop(0.32, 'rgba(255, 196, 118, 0.9)');
-        outerGrad.addColorStop(0.66, 'rgba(116, 174, 232, 0.65)');
-        outerGrad.addColorStop(1, 'rgba(56, 112, 184, 0)');
-      } else {
-        outerGrad.addColorStop(0, 'rgba(255, 246, 216, 0.98)');
-        outerGrad.addColorStop(0.3, 'rgba(255, 198, 92, 0.94)');
-        outerGrad.addColorStop(0.66, 'rgba(232, 108, 38, 0.78)');
-        outerGrad.addColorStop(1, 'rgba(190, 56, 16, 0)');
-      }
+      outerGrad.addColorStop(0, 'rgba(255, 246, 216, 0.98)');
+      outerGrad.addColorStop(0.3, 'rgba(255, 198, 92, 0.94)');
+      outerGrad.addColorStop(0.66, 'rgba(232, 108, 38, 0.78)');
+      outerGrad.addColorStop(1, 'rgba(190, 56, 16, 0)');
       ctx.fillStyle = outerGrad;
       ctx.beginPath();
       ctx.moveTo(cx, baseY - 4);

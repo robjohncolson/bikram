@@ -44,6 +44,8 @@ export interface ClassAudioEngine {
   seek(targetSec: number): void;
   stop(): void;
   updatePrefs(partial: Partial<AudioPrefs>): void;
+  setTempoRate(rate: number): void;
+  getTempoRate(): number;
   currentSeconds(): number;
   dispose(): void;
 }
@@ -71,12 +73,18 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
   let timeline: ClassTimeline | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  let originAudioTime = 0;
-  let originWallTime = 0;
+  let anchorAudioTime = 0;
+  let anchorWallTime = 0;
+  let anchorTimelineSec = 0;
+  let tempoRate = 1;
   let pausedAtSec = 0;
   let nextBeatSec = 0;
   let nextEventIdx = 0;
   let completed = false;
+
+  function whenForTimelineSec(tlSec: number): number {
+    return anchorAudioTime + (tlSec - anchorTimelineSec) / tempoRate;
+  }
 
   const activeNodes = new Set<{ stop: (when?: number) => void }>();
   const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -226,7 +234,7 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
     if (!loc) return;
     const { segment } = loc;
     const inSeg = beatSec - segment.startSec;
-    const when = originAudioTime + beatSec;
+    const when = whenForTimelineSec(beatSec);
 
     if (segment.barSec <= 1) {
       const entryOffset = segment.entryEndSec - segment.startSec;
@@ -237,7 +245,7 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
       for (let sub = 0; sub < ppb; sub++) {
         const pulseIdx = pulseStartBeat * ppb + sub;
         if (pulses !== undefined && pulseIdx >= pulses) break;
-        blip(when + sub / ppb, 560, 0.85, 0.09, breathGain);
+        blip(when + (sub / ppb) / tempoRate, 560, 0.85, 0.09, breathGain);
       }
       return;
     }
@@ -248,7 +256,7 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
 
     if (prefs.breathAudio === 'swell') {
       if (beatInBar === 0) {
-        swellSound(when, inhale, segment.barSec, segment.cadence === '80-20');
+        swellSound(when, inhale, segment.barSec / tempoRate, segment.cadence === '80-20');
       }
       return;
     }
@@ -354,14 +362,20 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
     if (ctx.state && ctx.state !== 'running') return;
 
     const now = ctx.currentTime;
-    const wallElapsed = wallNow() - originWallTime;
-    const audioElapsed = now - originAudioTime;
+    const nowWall = wallNow();
+    const wallElapsed = nowWall - anchorWallTime;
+    const audioElapsed = now - anchorAudioTime;
 
     // Stall recovery after background tab / phone lock: advance clock silently
     if (wallElapsed - audioElapsed > STALL_THRESHOLD_S) {
-      const prevPose = segmentAtGlobalSec(timeline, audioElapsed)?.pose.index;
-      originAudioTime = now - wallElapsed;
-      const newElapsed = Math.min(timeline.totalSec, wallElapsed);
+      const prevPose = segmentAtGlobalSec(
+        timeline,
+        anchorTimelineSec + audioElapsed * tempoRate,
+      )?.pose.index;
+      const newElapsed = Math.min(timeline.totalSec, anchorTimelineSec + wallElapsed * tempoRate);
+      anchorTimelineSec = newElapsed;
+      anchorAudioTime = now;
+      anchorWallTime = nowWall;
       const nextPose = segmentAtGlobalSec(timeline, newElapsed)?.pose.index;
       alignIndicesTo(newElapsed);
       if (
@@ -387,7 +401,7 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
       }
     }
 
-    const curSec = now - originAudioTime;
+    const curSec = anchorTimelineSec + (now - anchorAudioTime) * tempoRate;
     if (curSec >= timeline.totalSec && nextEventIdx >= timeline.events.length) {
       if (!completed) {
         completed = true;
@@ -397,10 +411,10 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
       return;
     }
 
-    const horizonSec = Math.min(timeline.totalSec, curSec + LOOKAHEAD_S);
+    const horizonSec = Math.min(timeline.totalSec, curSec + LOOKAHEAD_S * tempoRate);
 
     while (nextBeatSec <= Math.floor(horizonSec) && nextBeatSec < timeline.closingStartSec) {
-      if (nextBeatSec >= curSec - 0.05) {
+      if (nextBeatSec >= curSec - 0.05 * tempoRate) {
         scheduleBeatAudio(nextBeatSec);
       }
       nextBeatSec += 1;
@@ -409,7 +423,7 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
     while (nextEventIdx < timeline.events.length) {
       const ev = timeline.events[nextEventIdx];
       if (ev.atSec > horizonSec) break;
-      const when = Math.max(now + 0.005, originAudioTime + ev.atSec);
+      const when = Math.max(now + 0.005, whenForTimelineSec(ev.atSec));
       if (ev.kind === 'warn') {
         playChime(when, 'warn');
       } else {
@@ -439,7 +453,10 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
     if (!timeline || state === 'idle') return 0;
     if (state === 'paused' || state === 'stopped') return pausedAtSec;
     if (!ctx) return pausedAtSec;
-    return Math.max(0, Math.min(timeline.totalSec, ctx.currentTime - originAudioTime));
+    return Math.max(
+      0,
+      Math.min(timeline.totalSec, anchorTimelineSec + (ctx.currentTime - anchorAudioTime) * tempoRate),
+    );
   }
 
   function stop() {
@@ -467,9 +484,11 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
       timeline = tl;
       completed = false;
       const clamped = Math.max(0, Math.min(tl.totalSec, startSec));
+      tempoRate = 1;
       pausedAtSec = clamped;
-      originAudioTime = ctx.currentTime - clamped;
-      originWallTime = wallNow() - clamped;
+      anchorTimelineSec = clamped;
+      anchorAudioTime = ctx.currentTime;
+      anchorWallTime = wallNow();
       alignIndicesTo(clamped);
       state = 'running';
       prefetchAround(clamped);
@@ -488,8 +507,9 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
       void ctx.resume?.().catch(() => {});
       const resumeSec = breathStartAt(timeline, pausedAtSec);
       pausedAtSec = resumeSec;
-      originAudioTime = ctx.currentTime - resumeSec;
-      originWallTime = wallNow() - resumeSec;
+      anchorTimelineSec = resumeSec;
+      anchorAudioTime = ctx.currentTime;
+      anchorWallTime = wallNow();
       alignIndicesTo(resumeSec);
       state = 'running';
       prefetchAround(resumeSec);
@@ -503,8 +523,9 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
       pausedAtSec = clamped;
       alignIndicesTo(clamped);
       if (state === 'running' && ctx) {
-        originAudioTime = ctx.currentTime - clamped;
-        originWallTime = wallNow() - clamped;
+        anchorTimelineSec = clamped;
+        anchorAudioTime = ctx.currentTime;
+        anchorWallTime = wallNow();
         prefetchAround(clamped);
         schedule();
       }
@@ -521,6 +542,20 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
         }
       }
       if (state === 'running' && timeline) prefetchAround(currentSeconds());
+    },
+    setTempoRate(rate) {
+      if (!Number.isFinite(rate)) return;
+      const nextRate = Math.max(0.5, Math.min(2.5, rate));
+      if (Math.abs(nextRate - tempoRate) < 0.001) return;
+      if (state === 'running' && ctx && timeline) {
+        anchorTimelineSec = currentSeconds();
+        anchorAudioTime = ctx.currentTime;
+        anchorWallTime = wallNow();
+      }
+      tempoRate = nextRate;
+    },
+    getTempoRate() {
+      return tempoRate;
     },
     currentSeconds,
     dispose() {
