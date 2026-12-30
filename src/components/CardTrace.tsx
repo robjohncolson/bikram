@@ -142,6 +142,45 @@ export function CardTrace({ hit, previousHit, label, showDate = false }: CardTra
     prevNote = `Prev · ${prevParts.join(' · ')}`;
   }
 
+  const hrSummary = hit.hrSummary;
+  const breathSummary = hit.breathSummary;
+  const insightParts: string[] = [];
+  if (hrSummary?.settlingDeltaBpm !== undefined && hrSummary.settlingDeltaBpm >= 2) {
+    insightParts.push(`Settled −${hrSummary.settlingDeltaBpm} bpm`);
+  }
+  if (
+    hrSummary?.rsaAmplitudeBpm !== undefined &&
+    hrSummary.rsaAmplitudeBpm >= 1.5 &&
+    hrSummary.coherence !== undefined
+  ) {
+    insightParts.push(
+      `RSA ${hrSummary.rsaAmplitudeBpm} bpm · ${Math.round(hrSummary.coherence * 100)}% coherent`,
+    );
+  }
+  if (hrSummary?.rmssdEarlyMs !== undefined && hrSummary?.rmssdLateMs !== undefined) {
+    insightParts.push(`HRV ${hrSummary.rmssdEarlyMs} → ${hrSummary.rmssdLateMs} ms`);
+  } else if (hrSummary?.rmssdMs !== undefined) {
+    insightParts.push(`HRV ${hrSummary.rmssdMs} ms`);
+  }
+  if (hrSummary?.recoveryRateBpmPerMin !== undefined && hrSummary.recoveryRateBpmPerMin >= 4) {
+    insightParts.push(`${hrSummary.recoveryRateBpmPerMin} bpm/min recovery`);
+  }
+  if (breathSummary?.breathsPerMin !== undefined) {
+    insightParts.push(`${breathSummary.breathsPerMin} br/min`);
+  }
+  if (breathSummary?.nostrilBalance === 'balanced') {
+    insightParts.push('Nostrils balanced');
+  } else if (breathSummary?.nostrilBalance === 'left-open') {
+    insightParts.push('Left nostril clearer');
+  } else if (breathSummary?.nostrilBalance === 'right-open') {
+    insightParts.push('Right nostril clearer');
+  }
+  if (breathSummary?.holdGapCount && breathSummary.longestGapSec) {
+    insightParts.push(
+      `${breathSummary.holdGapCount} breath pause${breathSummary.holdGapCount === 1 ? '' : 's'} (${breathSummary.longestGapSec}s)`,
+    );
+  }
+
   return (
     <article className="ct">
       <div className="ct-head">
@@ -153,6 +192,7 @@ export function CardTrace({ hit, previousHit, label, showDate = false }: CardTra
       </div>
 
       <p className="ct-summary">{summaryParts.join(' · ')}</p>
+      {insightParts.length > 0 && <p className="ct-insights">{insightParts.join(' · ')}</p>}
       {prevNote && <p className="ct-prev-note">{prevNote}</p>}
 
       {hasTrace && (

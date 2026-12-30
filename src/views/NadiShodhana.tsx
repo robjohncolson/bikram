@@ -52,10 +52,12 @@ type NadiDrawer = 'none' | 'sensors' | 'settings';
 const STORAGE_KEY = 'bikram-nadi-v1';
 const IMMERSE_DELAY_MS = 3200;
 const MANUAL_ROUND_PRESETS = [5, 8, 10, 12] as const;
+const HOLD_SEC_OPTIONS = [0, 2, 4, 6, 8] as const;
+type NadiHoldSec = (typeof HOLD_SEC_OPTIONS)[number];
 
 interface NadiPrefs {
   countSec: 4 | 6 | 8;
-  holdSec: 0 | 2 | 4;
+  holdSec: NadiHoldSec;
   audioMode: NadiAudioMode;
   paceMode: NadiPaceMode;
   targetMode: NadiTargetMode;
@@ -108,7 +110,8 @@ function restorePrefs(): NadiPrefs {
     const p = JSON.parse(raw) as Partial<NadiPrefs>;
     return {
       countSec: p.countSec === 4 || p.countSec === 8 ? p.countSec : 6,
-      holdSec: p.holdSec === 2 || p.holdSec === 4 ? p.holdSec : 0,
+      holdSec:
+        p.holdSec === 2 || p.holdSec === 4 || p.holdSec === 6 || p.holdSec === 8 ? p.holdSec : 0,
       audioMode: p.audioMode === 'swell' || p.audioMode === 'silent' ? p.audioMode : 'chimes',
       paceMode: p.paceMode === 'heart' ? 'heart' : 'fixed',
       targetMode: p.targetMode === 'manual' || p.targetMode === 'open' ? p.targetMode : 'auto',
@@ -200,6 +203,12 @@ export function NadiShodhana() {
   const sessionStartedAtRef = useRef<number>(0);
   const sessionHrRef = useRef<HeartRateSample[]>([]);
   const sessionBreathRef = useRef<BreathEvent[]>([]);
+  const nostrilStatsRef = useRef({
+    leftSnrSum: 0,
+    leftCount: 0,
+    rightSnrSum: 0,
+    rightCount: 0,
+  });
   const micSourceRef = useRef(sensors.micSource);
   micSourceRef.current = sensors.micSource;
   const micActiveRef = useRef(sensors.micActive);
@@ -244,7 +253,7 @@ export function NadiShodhana() {
       );
       if (step.phase === 'hold') {
         const scaled = step.durationSec * (est.phaseSec / p.countSec);
-        return Math.round(Math.max(1.5, Math.min(6.0, scaled)) * 100) / 100;
+        return Math.round(Math.max(1.2, Math.min(10.0, scaled)) * 100) / 100;
       }
       return est.phaseSec;
     },
@@ -452,6 +461,23 @@ export function NadiShodhana() {
       if (!runningRef.current) return;
       const sr = stepRunRef.current;
       const curStep = stepsRef.current[sr.stepIndex];
+
+      // Track left vs. right nostril acoustic balance during active breathing phases
+      if (
+        curStep &&
+        (curStep.phase === 'inhale' || curStep.phase === 'exhale') &&
+        sr.stepElapsedSec >= 0.5 &&
+        !frame.calibrating &&
+        (frame.liveState === 'inhaling' || frame.liveState === 'exhaling')
+      ) {
+        if (curStep.nostril === 'left') {
+          nostrilStatsRef.current.leftSnrSum += frame.snrDb;
+          nostrilStatsRef.current.leftCount += 1;
+        } else if (curStep.nostril === 'right') {
+          nostrilStatsRef.current.rightSnrSum += frame.snrDb;
+          nostrilStatsRef.current.rightCount += 1;
+        }
+      }
 
       // Passively collect labeled inhale/exhale acoustic samples during Nadi Shodhana
       // (never overwrites a user's manual Learn my breath profile; skips initial transition grace)
@@ -678,6 +704,7 @@ export function NadiShodhana() {
           ? summarizeBreaths(breathEvents, segments, {
               micSource: micSourceRef.current,
               cueGated: false,
+              nostrilStats: { ...nostrilStatsRef.current },
             })
           : undefined;
       const runId = `nadi-${completedAt}-${Math.random().toString(36).slice(2, 7)}`;
@@ -706,7 +733,7 @@ export function NadiShodhana() {
     [],
   );
 
-  const resetSession = useCallback(() => {
+  const resetSession = useCallback((overridePrefs?: NadiPrefs) => {
     setRunning(false);
     calibAccumRef.current = null;
     nadiSamplesRef.current = [];
@@ -714,12 +741,19 @@ export function NadiShodhana() {
     lastStepKeyRef.current = '';
     sessionHrRef.current = [];
     sessionBreathRef.current = [];
+    nostrilStatsRef.current = { leftSnrSum: 0, leftCount: 0, rightSnrSum: 0, rightCount: 0 };
     verdictRef.current = createPhaseVerdictState();
     setPhaseVerdict('neutral');
     setSessionTrace(null);
     setCompletedSummary(null);
     setHeartPaceNote(null);
-    const p = prefsRef.current;
+    const p = overridePrefs ?? prefsRef.current;
+    if (overridePrefs) {
+      prefsRef.current = overridePrefs;
+      setPrefs(overridePrefs);
+    }
+    const nextSteps = buildNadiSteps({ countSec: p.countSec, holdSec: p.holdSec });
+    stepsRef.current = nextSteps;
     const nextTarget =
       p.targetMode === 'open'
         ? null
@@ -732,7 +766,7 @@ export function NadiShodhana() {
       round: 1,
       stepIndex: 0,
       stepElapsedSec: 0,
-      stepDurationSec: p.countSec,
+      stepDurationSec: nextSteps[0]?.durationSec ?? p.countSec,
       totalElapsedSec: 0,
     };
     stepRunRef.current = fresh;
@@ -763,10 +797,20 @@ export function NadiShodhana() {
         opts.completedRounds,
         target,
       );
-      setPrefs((prev) => ({
-        ...prev,
+      const nextPrefs: NadiPrefs = {
+        ...prefsRef.current,
         progression: outcome.next,
-      }));
+      };
+      prefsRef.current = nextPrefs;
+      setPrefs(nextPrefs);
+      const nextEffectiveTarget =
+        nextPrefs.targetMode === 'open'
+          ? null
+          : nextPrefs.targetMode === 'manual'
+            ? nextPrefs.manualRounds
+            : outcome.next.targetRounds;
+      sessionTargetRef.current = nextEffectiveTarget;
+      setSessionTargetRounds(nextEffectiveTarget);
       setCompletedSummary({
         completedRounds: opts.completedRounds,
         targetRounds: target,
@@ -837,6 +881,7 @@ export function NadiShodhana() {
         sessionStartedAtRef.current = Date.now();
         sessionHrRef.current = [];
         sessionBreathRef.current = [];
+        nostrilStatsRef.current = { leftSnrSum: 0, leftCount: 0, rightSnrSum: 0, rightCount: 0 };
         nadiSamplesRef.current = [];
         hasSavedPrevRef.current = false;
         setNadiCalibNote(null);
@@ -980,6 +1025,12 @@ export function NadiShodhana() {
           </div>
           <div className="ns-top-right">
             <span className="ns-round">{roundPillText}</span>
+            {prefs.holdSec > 0 && (
+              <span className="ns-pace-pill">
+                {prefs.countSec}:{prefs.holdSec}:{prefs.countSec}
+                {prefs.paceMode === 'heart' ? ' ♥' : 's'}
+              </span>
+            )}
             {prefs.paceMode === 'heart' && heartPaceNote && running && (
               <span className="ns-pace-pill">{heartPaceNote}</span>
             )}
@@ -1171,20 +1222,14 @@ export function NadiShodhana() {
                 <button
                   type="button"
                   aria-pressed={prefs.paceMode === 'fixed'}
-                  onClick={() => {
-                    resetSession();
-                    setPrefs((p) => ({ ...p, paceMode: 'fixed' }));
-                  }}
+                  onClick={() => resetSession({ ...prefsRef.current, paceMode: 'fixed' })}
                 >
                   Fixed (seconds)
                 </button>
                 <button
                   type="button"
                   aria-pressed={prefs.paceMode === 'heart'}
-                  onClick={() => {
-                    resetSession();
-                    setPrefs((p) => ({ ...p, paceMode: 'heart' }));
-                  }}
+                  onClick={() => resetSession({ ...prefsRef.current, paceMode: 'heart' })}
                 >
                   Heart-paced (beats)
                 </button>
@@ -1208,10 +1253,7 @@ export function NadiShodhana() {
                     key={n}
                     type="button"
                     aria-pressed={prefs.countSec === n}
-                    onClick={() => {
-                      resetSession();
-                      setPrefs((p) => ({ ...p, countSec: n }));
-                    }}
+                    onClick={() => resetSession({ ...prefsRef.current, countSec: n })}
                   >
                     {prefs.paceMode === 'heart' ? `${n} ♥` : `${n}s · ${n}s`}
                   </button>
@@ -1222,20 +1264,22 @@ export function NadiShodhana() {
             <div className="ns-field">
               <span className="ns-field-label">Top hold (Kumbhaka)</span>
               <div className="ns-pills" role="group" aria-label="Retention hold">
-                {([0, 2, 4] as const).map((h) => (
+                {HOLD_SEC_OPTIONS.map((h) => (
                   <button
                     key={h}
                     type="button"
                     aria-pressed={prefs.holdSec === h}
-                    onClick={() => {
-                      resetSession();
-                      setPrefs((p) => ({ ...p, holdSec: h }));
-                    }}
+                    onClick={() => resetSession({ ...prefsRef.current, holdSec: h })}
                   >
-                    {h === 0 ? 'Off' : `${h}s`}
+                    {h === 0 ? 'Off' : prefs.paceMode === 'heart' ? `${h} ♥` : `${h}s`}
                   </button>
                 ))}
               </div>
+              {prefs.holdSec > 0 && (
+                <p className="ns-note">
+                  Ratio {prefs.countSec} : {prefs.holdSec} : {prefs.countSec} · inhale · hold · exhale
+                </p>
+              )}
             </div>
 
             <div className="ns-field">
@@ -1365,7 +1409,7 @@ export function NadiShodhana() {
               <button type="button" className="ns-primary" onClick={toggleRun}>
                 Begin next
               </button>
-              {(completedSummary.completedTarget || sessionTargetRounds !== null) && (
+              {completedSummary.completedTarget && (
                 <button type="button" className="ns-secondary" onClick={keepGoing}>
                   Keep going (+2)
                 </button>

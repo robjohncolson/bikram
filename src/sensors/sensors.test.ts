@@ -611,10 +611,30 @@ describe('telemetry summarizers', () => {
       minBpm: 80,
       endBpm: 92,
       recoveryDropBpm: 22,
+      recoveryRateBpmPerMin: 88,
       sampleCount: 5,
       hasRrIntervals: false,
       contactQuality: 'good',
     });
+  });
+
+  it('computes settling delta, HRV RMSSD early/late shift, and RSA coherence', () => {
+    const nadiSegs: SegmentSnapshot[] = [
+      { index: 0, label: 'Nadi Shodhana · 4 rounds', kind: 'set', startSec: 0, endSec: 48, recommendedBreaths: 8, breathSec: 12, isPulse: false },
+    ];
+    const samples = Array.from({ length: 48 }, (_, t) => {
+      // Gentle settling from 76 -> 68 bpm + 8 bpm peak-to-trough RSA wave locked to 12s breath period
+      const drift = 76 - (8 * t) / 47;
+      const rsa = 4 * Math.sin((2 * Math.PI * t) / 12);
+      const rrMs = t < 24 ? [800, 810] : [860, 910];
+      return { tSec: t, bpm: drift + rsa, rrMs };
+    });
+    const hr = summarizeHeartRate(samples, nadiSegs)!;
+    expect(hr.settlingDeltaBpm).toBeGreaterThanOrEqual(4);
+    expect(hr.rmssdMs).toBeGreaterThan(0);
+    expect(hr.rmssdEarlyMs).toBeLessThan(hr.rmssdLateMs!);
+    expect(hr.rsaAmplitudeBpm).toBeGreaterThan(6);
+    expect(hr.coherence).toBeGreaterThan(0.75);
   });
 
   it('summarizes paired standard breaths and pulse bursts with confidence', () => {
@@ -631,19 +651,76 @@ describe('telemetry summarizers', () => {
       confidence: 'clear',
       micSource: 'built-in',
       cueGated: false,
+      breathsPerMin: 6,
     });
 
     const pulses: BreathEvent[] = [
       { tSec: 1, segmentIndex: 0, kind: 'pulse', phase: 'pulse', confidence: 'noisy' },
       { tSec: 2, segmentIndex: 0, kind: 'pulse', phase: 'pulse', confidence: 'noisy' },
     ];
-    expect(summarizeBreaths(pulses, segments, { micSource: 'built-in', cueGated: true })).toEqual({
+    const pulseSegs: SegmentSnapshot[] = [
+      { index: 0, label: 'Kapalbhati', kind: 'set', startSec: 0, endSec: 20, recommendedBreaths: 6, breathSec: 1, isPulse: true },
+    ];
+    expect(summarizeBreaths(pulses, pulseSegs, { micSource: 'built-in', cueGated: true })).toEqual({
       heardCount: 2,
       recommendedCount: 6,
       confidence: 'noisy',
       micSource: 'built-in',
       cueGated: true,
     });
+  });
+
+  it('detects unconscious breath pauses on 26 & 2 postures, ignores Nadi Kumbhaka holds, and reports nostril balance', () => {
+    const poseSegs: SegmentSnapshot[] = [
+      { index: 0, label: 'First set', kind: 'set', startSec: 0, endSec: 40, recommendedBreaths: 4, breathSec: 10, isPulse: false },
+    ];
+    const gapped = summarizeBreaths(
+      [
+        { tSec: 2, segmentIndex: 0, kind: 'cycle', phase: 'inhale', durationSec: 3, confidence: 'clear' },
+        { tSec: 19, segmentIndex: 0, kind: 'cycle', phase: 'exhale', durationSec: 3, confidence: 'clear' },
+        { tSec: 36, segmentIndex: 0, kind: 'cycle', phase: 'inhale', durationSec: 3, confidence: 'clear' },
+      ],
+      poseSegs,
+      { micSource: 'earbud', cueGated: false },
+    );
+    expect(gapped.holdGapCount).toBe(2);
+    expect(gapped.longestGapSec).toBe(14);
+
+    const nadiSegs: SegmentSnapshot[] = [
+      { index: 0, label: 'Nadi Shodhana · 2 rounds', kind: 'set', startSec: 0, endSec: 40, recommendedBreaths: 4, breathSec: 10, isPulse: false },
+    ];
+    const nadiBal = summarizeBreaths(
+      [
+        { tSec: 2, segmentIndex: 0, kind: 'cycle', phase: 'inhale', durationSec: 3, confidence: 'clear' },
+        { tSec: 22, segmentIndex: 0, kind: 'cycle', phase: 'exhale', durationSec: 3, confidence: 'clear' },
+      ],
+      nadiSegs,
+      {
+        micSource: 'earbud',
+        cueGated: false,
+        nostrilStats: { leftSnrSum: 110, leftCount: 5, rightSnrSum: 90, rightCount: 5 },
+      },
+    );
+    expect(nadiBal.holdGapCount).toBeUndefined();
+    expect(nadiBal.leftNostrilSnrDb).toBe(22);
+    expect(nadiBal.rightNostrilSnrDb).toBe(18);
+    expect(nadiBal.nostrilBalance).toBe('left-open');
+
+    expect(
+      summarizeBreaths([], nadiSegs, {
+        micSource: 'earbud',
+        cueGated: false,
+        nostrilStats: { leftSnrSum: 95, leftCount: 5, rightSnrSum: 100, rightCount: 5 },
+      }).nostrilBalance,
+    ).toBe('balanced');
+
+    expect(
+      summarizeBreaths([], nadiSegs, {
+        micSource: 'earbud',
+        cueGated: false,
+        nostrilStats: { leftSnrSum: 70, leftCount: 5, rightSnrSum: 105, rightCount: 5 },
+      }).nostrilBalance,
+    ).toBe('right-open');
   });
 
   it('detects spoken cue windows with padding', () => {

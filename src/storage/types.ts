@@ -28,6 +28,13 @@ export interface HeartRateSummary {
   minBpm: number;
   endBpm: number;
   recoveryDropBpm?: number;
+  recoveryRateBpmPerMin?: number;
+  settlingDeltaBpm?: number;
+  rmssdMs?: number;
+  rmssdEarlyMs?: number;
+  rmssdLateMs?: number;
+  rsaAmplitudeBpm?: number;
+  coherence?: number;
   sampleCount: number;
   hasRrIntervals: boolean;
   contactQuality: ContactQuality;
@@ -50,6 +57,12 @@ export interface BreathSummary {
   confidence: ConfidenceLevel;
   micSource: 'earbud' | 'built-in' | 'default' | 'unknown';
   cueGated: boolean;
+  breathsPerMin?: number;
+  longestGapSec?: number;
+  holdGapCount?: number;
+  leftNostrilSnrDb?: number;
+  rightNostrilSnrDb?: number;
+  nostrilBalance?: 'balanced' | 'left-open' | 'right-open';
 }
 
 export interface CardHit {

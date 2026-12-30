@@ -343,6 +343,10 @@
   color: var(--cm-soft);
 }
 
+.ns-trace-wrap .ct-insights {
+  color: var(--cm-soft);
+}
+
 .ns-sensor-prompt {
   display: inline-flex;
   align-items: center;

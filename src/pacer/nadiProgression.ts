@@ -48,7 +48,7 @@ export function completionsNeededToGrow(targetRounds: number): number {
 
 /**
  * Compute how many full rounds count as completed at the moment of checkout.
- * Being halfway or more through the closing `Exhale · Left nostril` counts that round.
+ * Reaching the closing `Exhale · Left nostril` step of a round counts that round.
  */
 export function completedNadiRoundsAt(input: {
   round: number;
@@ -57,11 +57,7 @@ export function completedNadiRoundsAt(input: {
   stepProgress: number;
 }): number {
   const finishedFull = Math.max(0, Math.floor(input.round) - 1);
-  if (
-    input.stepCount > 0 &&
-    input.stepIndex === input.stepCount - 1 &&
-    input.stepProgress >= 0.5
-  ) {
+  if (input.stepCount > 0 && input.stepIndex === input.stepCount - 1) {
     return Math.max(1, Math.floor(input.round));
   }
   return finishedFull;

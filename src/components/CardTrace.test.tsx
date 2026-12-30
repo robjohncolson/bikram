@@ -193,4 +193,51 @@ describe('CardTrace', () => {
     expect(currPoints).toBeTruthy();
     expect(prevPoints).not.toBe(currPoints);
   });
+
+  it('renders derived HR + breath insights calmly when present and omits the line when absent', () => {
+    const empty = renderToStaticMarkup(<CardTrace hit={baseHit} />);
+    expect(empty).not.toContain('ct-insights');
+
+    const rich = renderToStaticMarkup(
+      <CardTrace
+        hit={{
+          ...baseHit,
+          hrSummary: {
+            startBpm: 76,
+            peakBpm: 78,
+            minBpm: 66,
+            endBpm: 68,
+            settlingDeltaBpm: 6,
+            rsaAmplitudeBpm: 7.4,
+            coherence: 0.84,
+            rmssdEarlyMs: 32,
+            rmssdLateMs: 48,
+            recoveryRateBpmPerMin: 24,
+            sampleCount: 48,
+            hasRrIntervals: true,
+            contactQuality: 'good',
+          },
+          breathSummary: {
+            heardCount: 8,
+            recommendedCount: 8,
+            confidence: 'clear',
+            micSource: 'earbud',
+            cueGated: false,
+            breathsPerMin: 5.0,
+            nostrilBalance: 'balanced',
+            holdGapCount: 1,
+            longestGapSec: 12,
+          },
+        }}
+      />,
+    );
+    expect(rich).toContain('ct-insights');
+    expect(rich).toContain('Settled −6 bpm');
+    expect(rich).toContain('RSA 7.4 bpm · 84% coherent');
+    expect(rich).toContain('HRV 32 → 48 ms');
+    expect(rich).toContain('24 bpm/min recovery');
+    expect(rich).toContain('5 br/min');
+    expect(rich).toContain('Nostrils balanced');
+    expect(rich).toContain('1 breath pause (12s)');
+  });
 });

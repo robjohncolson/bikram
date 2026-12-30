@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import {
   NADI_DEFAULT_TARGET_ROUNDS,
   NADI_SOFT_CAP_ROUNDS,
+  buildNadiSteps,
   completedNadiRoundsAt,
   completionsNeededToGrow,
   createNadiProgressionState,
@@ -98,11 +99,22 @@ describe('nadiProgression', () => {
     });
   });
 
-  it('rounds up completed count only when halfway or more through the closing Exhale Left', () => {
+  it('counts a round as completed anywhere inside its closing Exhale Left step', () => {
     expect(completedNadiRoundsAt({ round: 4, stepIndex: 1, stepCount: 4, stepProgress: 0.9 })).toBe(3);
-    expect(completedNadiRoundsAt({ round: 4, stepIndex: 3, stepCount: 4, stepProgress: 0.49 })).toBe(3);
+    expect(completedNadiRoundsAt({ round: 4, stepIndex: 3, stepCount: 4, stepProgress: 0.1 })).toBe(4);
     expect(completedNadiRoundsAt({ round: 4, stepIndex: 3, stepCount: 4, stepProgress: 0.5 })).toBe(4);
-    expect(completedNadiRoundsAt({ round: 1, stepIndex: 3, stepCount: 4, stepProgress: 0.8 })).toBe(1);
+    expect(completedNadiRoundsAt({ round: 1, stepIndex: 3, stepCount: 4, stepProgress: 0.1 })).toBe(1);
+    expect(recordNadiOutcome(createNadiProgressionState(8), 1, 8).next.targetRounds).toBe(2);
+  });
+
+  it('builds 6-phase Kumbhaka cycles for 6s and 8s retention holds', () => {
+    const h6 = buildNadiSteps({ countSec: 6, holdSec: 6 });
+    expect(h6).toHaveLength(6);
+    expect(h6.filter((s) => s.phase === 'hold').map((s) => s.durationSec)).toEqual([6, 6]);
+
+    const h8 = buildNadiSteps({ countSec: 6, holdSec: 8 });
+    expect(h8).toHaveLength(6);
+    expect(h8.filter((s) => s.phase === 'hold').map((s) => s.durationSec)).toEqual([8, 8]);
   });
 });
 
