@@ -10,6 +10,7 @@ export interface CandleFlameProps {
   breathSync: 'neutral' | 'aligned' | 'counter';
   liveBpm: number | null;
   breathDraft: number;
+  warmth?: number;
   paused?: boolean;
   size?: number;
 }
@@ -37,6 +38,7 @@ export function CandleFlame({
   breathSync,
   liveBpm,
   breathDraft,
+  warmth = 0,
   paused = false,
   size = 320,
 }: CandleFlameProps) {
@@ -48,6 +50,7 @@ export function CandleFlame({
     breathSync,
     liveBpm,
     breathDraft,
+    warmth,
     paused,
     size,
   });
@@ -58,6 +61,7 @@ export function CandleFlame({
     breathSync,
     liveBpm,
     breathDraft,
+    warmth,
     paused,
     size,
   };
@@ -78,6 +82,7 @@ export function CandleFlame({
     let beatPhase = 0;
     let syncBlend = 0; // -1 counter (cool blue) .. 0 neutral .. +1 aligned (warm ember)
     let breathSwell = 0.5;
+    let warmthBlend = 0;
 
     const render = (now: number) => {
       const dt = Math.max(0.004, Math.min(0.08, (now - lastTime) / 1000));
@@ -102,6 +107,8 @@ export function CandleFlame({
       // Smoothly blend breath-sync hue state
       const targetSync = p.breathSync === 'aligned' ? 1 : p.breathSync === 'counter' ? -1 : 0;
       syncBlend += (targetSync - syncBlend) * Math.min(1, dt * 4.5);
+      const targetWarmth = p.paused ? 0 : clamp01(p.warmth ?? 0);
+      warmthBlend += (targetWarmth - warmthBlend) * Math.min(1, dt * 1.6);
 
       // Smoothly swell aura with planned inhale/exhale/hold
       const easedProg = easeInOut(p.phaseProgress);
@@ -133,7 +140,7 @@ export function CandleFlame({
           : entropy.step(dt, p.breathDraft);
 
       // 1. Atmospheric halo — naturally warm amber, pulsing subtly with breath & heart rate
-      const haloRadius = p.size * (0.34 + breathSwell * 0.16 + beatFlash * 0.045);
+      const haloRadius = p.size * (0.34 + breathSwell * 0.16 + beatFlash * 0.045 + warmthBlend * 0.055);
       const halo = ctx.createRadialGradient(
         cx,
         flameCenterY,
@@ -143,7 +150,7 @@ export function CandleFlame({
         haloRadius,
       );
       const k = Math.max(0, syncBlend);
-      const alphaBase = 0.24 + breathSwell * 0.16 + k * 0.14 + beatFlash * 0.08;
+      const alphaBase = Math.min(0.85, 0.24 + breathSwell * 0.16 + k * 0.14 + beatFlash * 0.08 + warmthBlend * 0.09);
       halo.addColorStop(0, `rgba(255, 198, 108, ${alphaBase.toFixed(3)})`);
       halo.addColorStop(0.42, `rgba(226, 118, 52, ${(alphaBase * 0.52).toFixed(3)})`);
       halo.addColorStop(1, 'rgba(120, 48, 18, 0)');

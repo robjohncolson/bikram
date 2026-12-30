@@ -3,6 +3,7 @@ import './CardTrace.css';
 
 export interface CardTraceProps {
   hit: CardHit;
+  previousHit?: CardHit;
   label?: string;
   showDate?: boolean;
 }
@@ -32,20 +33,28 @@ function formatDuration(sec: number): string {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
-  const totalSec = Math.max(1, hit.durationSec);
-  const xAt = (tSec: number) => Math.max(0, Math.min(SVG_W, (tSec / totalSec) * SVG_W));
-
+export function CardTrace({ hit, previousHit, label, showDate = false }: CardTraceProps) {
   const hrSamples = hit.hrSamples ?? [];
+  const prevHrSamples = previousHit?.hrSamples ?? [];
   const breathEvents = hit.breathEvents ?? [];
-  const hasTrace = hrSamples.length > 0 || breathEvents.length > 0;
+  const hasPrevHr = prevHrSamples.length > 0;
+  const hasTrace = hrSamples.length > 0 || breathEvents.length > 0 || hasPrevHr;
+
+  const totalSec = Math.max(1, hit.durationSec, hasPrevHr && previousHit ? previousHit.durationSec : 0);
+  const xAt = (tSec: number) => Math.max(0, Math.min(SVG_W, (tSec / totalSec) * SVG_W));
 
   let hrPoints = '';
   let hrSingle: { x: number; y: number } | null = null;
-  if (hrSamples.length > 0) {
+  let prevHrPoints = '';
+  let prevHrSingle: { x: number; y: number } | null = null;
+  if (hrSamples.length > 0 || prevHrSamples.length > 0) {
     let minBpm = Infinity;
     let maxBpm = -Infinity;
     for (const s of hrSamples) {
+      if (s.bpm < minBpm) minBpm = s.bpm;
+      if (s.bpm > maxBpm) maxBpm = s.bpm;
+    }
+    for (const s of prevHrSamples) {
       if (s.bpm < minBpm) minBpm = s.bpm;
       if (s.bpm > maxBpm) maxBpm = s.bpm;
     }
@@ -54,9 +63,17 @@ export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
     const span = Math.max(1, hi - lo);
     const yAt = (bpm: number) => HR_BOTTOM - ((bpm - lo) / span) * (HR_BOTTOM - HR_TOP);
 
+    if (prevHrSamples.length === 1) {
+      prevHrSingle = { x: xAt(prevHrSamples[0].tSec), y: yAt(prevHrSamples[0].bpm) };
+    } else if (prevHrSamples.length > 1) {
+      prevHrPoints = prevHrSamples
+        .map((s) => `${xAt(s.tSec).toFixed(1)},${yAt(s.bpm).toFixed(1)}`)
+        .join(' ');
+    }
+
     if (hrSamples.length === 1) {
       hrSingle = { x: xAt(hrSamples[0].tSec), y: yAt(hrSamples[0].bpm) };
-    } else {
+    } else if (hrSamples.length > 1) {
       hrPoints = hrSamples
         .map((s) => `${xAt(s.tSec).toFixed(1)},${yAt(s.bpm).toFixed(1)}`)
         .join(' ');
@@ -74,6 +91,11 @@ export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
     }
   }
 
+  const hasPlanned =
+    hit.completed === false &&
+    typeof hit.plannedDurationSec === 'number' &&
+    hit.plannedDurationSec > hit.durationSec;
+
   const summaryParts: string[] = [];
   if (hit.breathSummary) {
     const { heardCount, recommendedCount, confidence } = hit.breathSummary;
@@ -86,10 +108,39 @@ export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
     summaryParts.push(`HR ${startBpm} → ${peakBpm} → ${endBpm}${dropNote}`);
   }
   if (summaryParts.length === 0) {
-    summaryParts.push(`${formatDuration(hit.durationSec)} logged`);
+    summaryParts.push(
+      hasPlanned
+        ? `${formatDuration(hit.durationSec)} of ${formatDuration(hit.plannedDurationSec!)} logged`
+        : `${formatDuration(hit.durationSec)} logged`,
+    );
   }
 
-  const partialSuffix = hit.completed === false ? ` · ${formatDuration(hit.durationSec)} · partial` : '';
+  const partialSuffix =
+    hit.completed === false
+      ? hasPlanned
+        ? ` · ${formatDuration(hit.durationSec)} of ${formatDuration(hit.plannedDurationSec!)} · partial`
+        : ` · ${formatDuration(hit.durationSec)} · partial`
+      : '';
+
+  let prevNote: string | null = null;
+  if (previousHit) {
+    const prevParts: string[] = [
+      formatTimestamp(previousHit.completedAt, previousHit.dateKey !== hit.dateKey || showDate),
+    ];
+    if (previousHit.breathSummary) {
+      const { heardCount, recommendedCount, confidence } = previousHit.breathSummary;
+      const confNote = confidence === 'clear' ? '' : ` (${confidence})`;
+      prevParts.push(`~${heardCount}/${recommendedCount} breaths${confNote}`);
+    }
+    if (previousHit.hrSummary) {
+      const { startBpm, peakBpm, endBpm } = previousHit.hrSummary;
+      prevParts.push(`HR ${startBpm} → ${peakBpm} → ${endBpm}`);
+    }
+    if (!previousHit.breathSummary && !previousHit.hrSummary) {
+      prevParts.push(formatDuration(previousHit.durationSec));
+    }
+    prevNote = `Prev · ${prevParts.join(' · ')}`;
+  }
 
   return (
     <article className="ct">
@@ -102,6 +153,7 @@ export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
       </div>
 
       <p className="ct-summary">{summaryParts.join(' · ')}</p>
+      {prevNote && <p className="ct-prev-note">{prevNote}</p>}
 
       {hasTrace && (
         <svg
@@ -174,6 +226,10 @@ export function CardTrace({ hit, label, showDate = false }: CardTraceProps) {
             />
           ))}
 
+          {prevHrPoints && <polyline className="ct-hr-prev-line" points={prevHrPoints} />}
+          {prevHrSingle && (
+            <circle className="ct-hr-prev-dot" cx={prevHrSingle.x} cy={prevHrSingle.y} r={2.5} />
+          )}
           {hrPoints && <polyline className="ct-hr-line" points={hrPoints} />}
           {hrSingle && <circle className="ct-hr-dot" cx={hrSingle.x} cy={hrSingle.y} r={3} />}
         </svg>

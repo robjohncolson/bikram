@@ -784,6 +784,7 @@ export function Practice() {
           };
           void recordCardHit(partialHit).catch(() => {});
           setCardHits((prev) => [...prev, partialHit]);
+          setExpandedHitIds(new Set([partialHit.id]));
         }
       }
 
@@ -861,6 +862,28 @@ export function Practice() {
   }, [startPrimary, togglePause, skipPose, toggleMute]);
 
   const deckStats = useMemo(() => summarizeDeck(cardHits), [cardHits]);
+  const frontierPose =
+    deckStats.todayTotalHits > 0
+      ? poses.find((p) => p.order === deckStats.frontierOrder)
+      : undefined;
+
+  const previousHitById = useMemo(() => {
+    const byPose = new Map<string, CardHit[]>();
+    for (const hit of cardHits) {
+      const list = byPose.get(hit.poseId);
+      if (list) list.push(hit);
+      else byPose.set(hit.poseId, [hit]);
+    }
+    const map = new Map<string, CardHit>();
+    for (const list of byPose.values()) {
+      list.sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt);
+      for (let i = 1; i < list.length; i++) {
+        map.set(list[i].id, list[i - 1]);
+      }
+    }
+    return map;
+  }, [cardHits]);
+
   const windowCounts =
     prefs.coverageWindow === '7d' ? deckStats.weekCountByPoseId : deckStats.todayCountByPoseId;
   const windowTotalHits =
@@ -1026,19 +1049,42 @@ export function Practice() {
           )}
         </div>
 
-        <div className="pr-stamp-strip" role="img" aria-label={stampSummary}>
+        <div className="pr-stamp-strip" role="group" aria-label={stampSummary}>
           {poses.map((pose) => {
             const count = windowCounts[pose.id] ?? 0;
             const hitTier = count === 0 ? '0' : count === 1 ? '1' : count === 2 ? '2' : '3+';
+            const recency = deckStats.recencyByPoseId[pose.id] ?? 'untouched';
+            const daysSince = deckStats.daysSinceByPoseId[pose.id];
             const isSelected = selectionPose?.order === pose.order;
+            const recencyNote =
+              count > 0
+                ? `${count}`
+                : daysSince !== undefined && daysSince > 0
+                  ? `${daysSince}d ago`
+                  : 'untouched';
+            const pipLabel = `#${pose.order} ${shortPoseName(pose)} · ${recencyNote}`;
             return (
-              <span
+              <button
                 key={pose.id}
+                type="button"
                 className="pr-stamp-pip"
                 data-hits={hitTier}
+                data-recency={recency}
                 data-selected={isSelected ? 'true' : undefined}
-                title={`#${pose.order} ${shortPoseName(pose)}${count > 0 ? ` · ${count}` : ''}`}
-              />
+                aria-pressed={isSelected}
+                aria-label={pipLabel}
+                title={pipLabel}
+                onClick={() => {
+                  if (selection.kind === 'card' && selection.order === pose.order) {
+                    setSelection({ kind: 'none', order: null, sets: selection.sets });
+                    if (search) void navigate('/', { replace: true });
+                  } else {
+                    setSelection({ kind: 'card', order: pose.order, sets: selection.sets });
+                  }
+                }}
+              >
+                <span className="pr-stamp-bar" aria-hidden="true" />
+              </button>
             );
           })}
         </div>
@@ -1076,6 +1122,31 @@ export function Practice() {
 
         {pickerOpen && (
           <section className="pr-popover pr-picker" aria-label="Jump to pose or ladder">
+            {frontierPose && (
+              <div className="pr-picker-frontier">
+                <button
+                  type="button"
+                  className="pr-picker-start"
+                  onClick={() => startFromCard(frontierPose.order)}
+                >
+                  <span className="pr-picker-frontier-tag">Next untouched</span>
+                  <span className="pr-picker-order">
+                    {String(frontierPose.order).padStart(2, '0')}
+                  </span>
+                  <span className="pr-picker-name">{shortPoseName(frontierPose)}</span>
+                </button>
+                {frontierPose.order >= 2 && (
+                  <button
+                    type="button"
+                    className="pr-picker-ladder"
+                    aria-label={`Run 1 to ${frontierPose.order}`}
+                    onClick={() => startLadder(frontierPose.order)}
+                  >
+                    1 → {frontierPose.order}
+                  </button>
+                )}
+              </div>
+            )}
             <ul className="pr-picker-list">
               {poses.map((pose) => {
                 const count = windowCounts[pose.id] ?? 0;
@@ -1439,7 +1510,9 @@ export function Practice() {
               const isJustLogged = lastCheckoutRunId !== null && hit.runId === lastCheckoutRunId;
               const statusText =
                 hit.completed === false
-                  ? `Partial · ${formatCardDuration(hit.durationSec)}`
+                  ? hit.plannedDurationSec && hit.plannedDurationSec > hit.durationSec
+                    ? `Partial · ${formatCardDuration(hit.durationSec)} / ${formatCardDuration(hit.plannedDurationSec)}`
+                    : `Partial · ${formatCardDuration(hit.durationSec)}`
                   : 'Complete';
 
               return (
@@ -1474,6 +1547,7 @@ export function Practice() {
                     <div className="pr-hit-card-body">
                       <CardTrace
                         hit={hit}
+                        previousHit={previousHitById.get(hit.id)}
                         label={label}
                         showDate={prefs.coverageWindow === '7d'}
                       />

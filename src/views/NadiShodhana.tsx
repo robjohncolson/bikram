@@ -3,6 +3,7 @@ import { BreathCalibration } from '../components/BreathCalibration';
 import { BreathSparkles } from '../components/BreathSparkles';
 import { CandleFlame } from '../components/CandleFlame';
 import { CardTrace } from '../components/CardTrace';
+import { createBreathWarmthState, stepBreathWarmth } from '../components/sparklesEngine';
 import { buildNadiSteps, createWakeLock } from '../pacer';
 import type { NadiNostril, NadiPhase, NadiStep, WakeLock } from '../pacer';
 import {
@@ -616,6 +617,20 @@ export function NadiShodhana() {
           : 'neutral'
       : 'neutral';
 
+  const warmthActive = running && sensors.micActive;
+  const warmthPhaseKey = `${snap.round}-${snap.stepIndex}`;
+  const warmthRef = useRef(createBreathWarmthState());
+  const [breathWarmth, setBreathWarmth] = useState(0);
+  useEffect(() => {
+    const next = stepBreathWarmth(warmthRef.current, {
+      active: warmthActive,
+      phaseKey: warmthPhaseKey,
+      breathSync,
+    });
+    warmthRef.current = next;
+    setBreathWarmth((prev) => (Math.abs(next.warmth - prev) > 0.001 ? next.warmth : prev));
+  }, [warmthActive, warmthPhaseKey, breathSync]);
+
   const hrPeriodSec =
     sensors.liveBpm !== null && sensors.liveBpm >= 35 && sensors.liveBpm <= 220
       ? 60 / sensors.liveBpm
@@ -850,6 +865,7 @@ export function NadiShodhana() {
               breathSync={breathSync}
               liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
               breathDraft={sensors.breathDraft}
+              warmth={breathWarmth}
               paused={!running && elapsedSec > 0}
               size={340}
             />
@@ -858,6 +874,7 @@ export function NadiShodhana() {
               plannedPhase={running ? snap.phase : 'rest'}
               breathSync={breathSync}
               intensity={sensors.breathDraft}
+              warmth={breathWarmth}
               size={380}
             />
           </div>

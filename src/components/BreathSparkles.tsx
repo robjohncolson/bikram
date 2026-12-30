@@ -8,6 +8,7 @@ export interface BreathSparklesProps {
   plannedPhase: SparklePhase;
   breathSync: SparkleSync;
   intensity?: number;
+  warmth?: number;
   size: number;
 }
 
@@ -36,11 +37,12 @@ export function BreathSparkles({
   plannedPhase,
   breathSync,
   intensity = 0.5,
+  warmth = 0,
   size,
 }: BreathSparklesProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const propsRef = useRef({ active, plannedPhase, breathSync, intensity, size });
-  propsRef.current = { active, plannedPhase, breathSync, intensity, size };
+  const propsRef = useRef({ active, plannedPhase, breathSync, intensity, warmth, size });
+  propsRef.current = { active, plannedPhase, breathSync, intensity, warmth, size };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -90,7 +92,7 @@ export function BreathSparkles({
               : 'rgba(255, 244, 206, 0.72)';
           for (let i = 0; i < 12; i++) {
             const a = (i / 12) * Math.PI * 2;
-            drawFourPointStar(ctx, cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3.6);
+            drawFourPointStar(ctx, cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3.6 + p.warmth * 0.8);
           }
         }
         ctx.restore();
@@ -107,6 +109,7 @@ export function BreathSparkles({
         plannedPhase: p.plannedPhase,
         breathSync: p.breathSync,
         intensity: p.intensity,
+        warmth: p.warmth,
       });
       particles = stepped.particles;
       spawnCarry = stepped.spawnCarry;
@@ -119,16 +122,17 @@ export function BreathSparkles({
         const alpha = fadeIn * fadeOut * twinkle;
         if (alpha <= 0.01) continue;
 
+        const w = m.warmth ?? 0;
         const r = m.radius * (p.breathSync === 'counter' ? 0.8 + 0.2 * (1 - lifeT) : 1);
-        const glowR = r * 3.4;
+        const glowR = r * (3.4 + w * 0.7);
         const grad = ctx.createRadialGradient(m.x, m.y, 0.1, m.x, m.y, glowR);
         if (m.kind === 'inhale') {
           grad.addColorStop(0, `rgba(255, 250, 224, ${(alpha * 0.95).toFixed(3)})`);
-          grad.addColorStop(0.35, `rgba(255, 228, 164, ${(alpha * 0.45).toFixed(3)})`);
+          grad.addColorStop(0.35, `rgba(255, 228, 164, ${Math.min(1, alpha * (0.45 + w * 0.15)).toFixed(3)})`);
           grad.addColorStop(1, 'rgba(255, 210, 130, 0)');
         } else {
           grad.addColorStop(0, `rgba(255, 240, 212, ${(alpha * 0.95).toFixed(3)})`);
-          grad.addColorStop(0.35, `rgba(244, 158, 96, ${(alpha * 0.5).toFixed(3)})`);
+          grad.addColorStop(0.35, `rgba(244, 158, 96, ${Math.min(1, alpha * (0.5 + w * 0.16)).toFixed(3)})`);
           grad.addColorStop(1, 'rgba(220, 112, 54, 0)');
         }
         ctx.fillStyle = grad;

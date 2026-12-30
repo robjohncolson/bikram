@@ -20,6 +20,8 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('Starts at #1');
     expect(html).toContain('pr-stamp-strip');
     expect((html.match(/class="pr-stamp-pip"/g) ?? []).length).toBe(26);
+    expect((html.match(/<button[^>]*class="pr-stamp-pip"/g) ?? []).length).toBe(26);
+    expect((html.match(/data-recency="untouched"/g) ?? []).length).toBe(26);
     expect(html).toContain('Begin');
     expect(html).toContain('Jump to pose');
     expect(html).toContain('Audio &amp; pace');
@@ -165,6 +167,32 @@ describe('Practice serene threshold & StudioStage', () => {
     );
 
     expect(html).toContain('Card 1 · 1 of 3');
+  });
+
+  it('keeps breathSync neutral during mid-class rest segments', () => {
+    const timeline = compileClassTimeline(FULL_CLASS, { beatsPerBar: 6 });
+    const restPose = timeline.poses.find((p) => p.segments.some((s) => s.kind === 'rest'));
+    const restSeg = restPose?.segments.find((s) => s.kind === 'rest');
+    expect(restSeg).toBeDefined();
+
+    const snap = snapshotAt(timeline, restSeg!.startSec + 1);
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/']}>
+        <StudioStage
+          snapshot={snap}
+          paused={false}
+          muted={false}
+          breathLiveState="inhaling"
+          onTogglePause={vi.fn()}
+          onToggleMute={vi.fn()}
+          onBack={vi.fn()}
+          onNext={vi.fn()}
+          onCheckOut={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('data-sync="neutral"');
   });
 
   it('renders Closing Savasana cleanly with Finish early control', () => {

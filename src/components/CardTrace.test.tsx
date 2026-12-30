@@ -114,10 +114,83 @@ describe('CardTrace', () => {
     expect(html).toContain('2:00 logged');
     expect(html).not.toContain('<svg');
 
-    const partial = renderToStaticMarkup(
+    const partialWithPlan = renderToStaticMarkup(
       <CardTrace hit={{ ...baseHit, durationSec: 45, completed: false, plannedDurationSec: 120 }} />,
     );
-    expect(partial).toContain('45s · partial');
-    expect(partial).toContain('45s logged');
+    expect(partialWithPlan).toContain('45s of 2:00 · partial');
+    expect(partialWithPlan).toContain('45s of 2:00 logged');
+
+    const partialNoPlan = renderToStaticMarkup(
+      <CardTrace hit={{ ...baseHit, durationSec: 45, completed: false }} />,
+    );
+    expect(partialNoPlan).toContain('45s · partial');
+    expect(partialNoPlan).toContain('45s logged');
+  });
+
+  it('overlays previousHit HR trace on a shared Y-axis with a calm field note', () => {
+    const prevHit: CardHit = {
+      ...baseHit,
+      id: 'hit-0',
+      dateKey: '2026-12-28',
+      startedAt: Date.parse('2026-12-28T09:00:00'),
+      completedAt: Date.parse('2026-12-28T09:02:00'),
+      durationSec: 120,
+      hrSamples: [
+        { tSec: 0, bpm: 90 },
+        { tSec: 60, bpm: 130 },
+        { tSec: 120, bpm: 100 },
+      ],
+      hrSummary: {
+        startBpm: 90,
+        peakBpm: 130,
+        minBpm: 90,
+        endBpm: 100,
+        sampleCount: 3,
+        hasRrIntervals: false,
+        contactQuality: 'good',
+      },
+      breathSummary: {
+        heardCount: 5,
+        recommendedCount: 7,
+        confidence: 'clear',
+        micSource: 'built-in',
+        cueGated: false,
+      },
+    };
+    const currentHit: CardHit = {
+      ...baseHit,
+      hrSamples: [
+        { tSec: 0, bpm: 78 },
+        { tSec: 60, bpm: 110 },
+        { tSec: 120, bpm: 84 },
+      ],
+      hrSummary: {
+        startBpm: 78,
+        peakBpm: 110,
+        minBpm: 78,
+        endBpm: 84,
+        sampleCount: 3,
+        hasRrIntervals: false,
+        contactQuality: 'good',
+      },
+    };
+
+    const html = renderToStaticMarkup(<CardTrace hit={currentHit} previousHit={prevHit} />);
+    expect(html).toContain('ct-hr-prev-line');
+    expect(html).toContain('ct-hr-line');
+    expect(html).toContain('ct-prev-note');
+    expect(html).toContain('Prev · ');
+    expect(html).toContain('~5/7 breaths');
+    expect(html).toContain('HR 90 → 130 → 100');
+
+    // Previous trace renders before current trace so current sits on top
+    expect(html.indexOf('ct-hr-prev-line')).toBeLessThan(html.indexOf('ct-hr-line'));
+
+    // Shared Y-axis means distinct BPM curves produce distinct polyline coordinates
+    const prevPoints = /ct-hr-prev-line" points="([^"]+)"/.exec(html)?.[1];
+    const currPoints = /ct-hr-line" points="([^"]+)"/.exec(html)?.[1];
+    expect(prevPoints).toBeTruthy();
+    expect(currPoints).toBeTruthy();
+    expect(prevPoints).not.toBe(currPoints);
   });
 });

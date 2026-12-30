@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useReducer, useRef } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { PoseMotion as Motion } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
 import { BreathSparkles } from '../components/BreathSparkles';
+import { createBreathWarmthState, stepBreathWarmth } from '../components/sparklesEngine';
 import { PoseMotion } from '../components/PoseMotion';
 import { holdUntilLoaded } from '../components/rigFallback';
 import type { ClassSnapshot } from '../pacer';
@@ -184,8 +185,10 @@ export function StudioStage({
       ? undefined
       : { phase: seg.phase, seconds: seg.barSec };
 
+  const isRestSegment = seg.kind === 'rest' || seg.kind === 'situp';
   const breathSync: 'neutral' | 'aligned' | 'counter' =
     !isClosing &&
+    !isRestSegment &&
     !paused &&
     (breathLiveState === 'inhaling' || breathLiveState === 'exhaling') &&
     (seg.phase === 'inhale' || seg.phase === 'exhale')
@@ -194,6 +197,20 @@ export function StudioStage({
         ? 'aligned'
         : 'counter'
       : 'neutral';
+
+  const sparklesActive = !paused && !isClosing && !isRestSegment && breathLiveState !== null;
+  const warmthPhaseKey = `${snapshot.poseIdx}-${seg.index}-${seg.breathIndex}-${seg.phase}`;
+  const warmthRef = useRef(createBreathWarmthState());
+  const [breathWarmth, setBreathWarmth] = useState(0);
+  useEffect(() => {
+    const next = stepBreathWarmth(warmthRef.current, {
+      active: sparklesActive,
+      phaseKey: warmthPhaseKey,
+      breathSync,
+    });
+    warmthRef.current = next;
+    setBreathWarmth((prev) => (Math.abs(next.warmth - prev) > 0.001 ? next.warmth : prev));
+  }, [sparklesActive, warmthPhaseKey, breathSync]);
 
   const hrPeriodSec =
     liveBpm !== null && liveBpm >= 35 && liveBpm <= 220 ? 60 / liveBpm : null;
@@ -297,10 +314,11 @@ export function StudioStage({
             aria-hidden="true"
           />
           <BreathSparkles
-            active={!paused && !isClosing && breathLiveState !== null}
+            active={sparklesActive}
             plannedPhase={seg.phase}
             breathSync={breathSync}
             intensity={breathDraft}
+            warmth={breathWarmth}
             size={Math.round(stage * 1.2)}
           />
           {shown.motion && figSize > 0 && (
