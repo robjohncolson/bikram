@@ -153,17 +153,29 @@
 
 .ns-stage {
   flex: 1;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: minmax(12px, 1fr) auto minmax(104px, 1.15fr);
+  justify-items: center;
   align-items: center;
-  justify-content: center;
-  gap: 16px;
+  min-height: 0;
 }
 
 .ns-flame-box {
+  grid-row: 2;
   position: relative;
   display: grid;
   place-items: center;
+}
+
+.ns-stage-lower {
+  grid-row: 3;
+  align-self: start;
+  width: 100%;
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
 }
 
 .ns-hr-halo {
@@ -216,20 +228,6 @@
 .ns-pip.is-on {
   background: var(--cm-ember);
   transform: scale(1.2);
-}
-
-.ns-sync-note {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.ns-sync-note[data-sync='aligned'] {
-  color: var(--cm-ember);
-}
-
-.ns-sync-note[data-sync='counter'] {
-  color: var(--cm-soft);
 }
 
 .ns-calib-note {

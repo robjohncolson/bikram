@@ -926,58 +926,49 @@ export function NadiShodhana() {
             />
           </div>
 
-          <div className="ns-readout">
-            <p className="ns-phase-label">
-              {running || elapsedSec > 0 ? snap.label : 'Soften your gaze on the candle core'}
-            </p>
-            <div className="ns-pips" aria-hidden="true">
-              {Array.from({ length: snap.pipCount }, (_, i) => (
-                <span
-                  key={i}
-                  className={
-                    'ns-pip' + (running && i <= snap.beatInStep ? ' is-on' : '')
-                  }
-                />
-              ))}
-            </div>
-            {breathSync !== 'neutral' && (
-              <p className="ns-sync-note" data-sync={breathSync}>
-                {snap.phase === 'hold'
-                  ? breathSync === 'aligned'
-                    ? 'Holding still'
-                    : 'Breath detected'
-                  : breathSync === 'aligned'
-                    ? 'Breath heard'
-                    : 'No breath heard'}
+          <div className="ns-stage-lower">
+            <div className="ns-readout">
+              <p className="ns-phase-label">
+                {running || elapsedSec > 0 ? snap.label : 'Soften your gaze on the candle core'}
               </p>
+              <div className="ns-pips" aria-hidden="true">
+                {Array.from({ length: snap.pipCount }, (_, i) => (
+                  <span
+                    key={i}
+                    className={
+                      'ns-pip' + (running && i <= snap.beatInStep ? ' is-on' : '')
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+
+            {!running && nadiCalibNote && (
+              <div className="ns-calib-note" role="status">
+                <span>{nadiCalibNote}</span>
+                {nadiCalibSaved && (
+                  <button
+                    type="button"
+                    className="ns-calib-undo"
+                    onClick={() => {
+                      if (prevProfileRef.current) saveBreathProfile(prevProfileRef.current);
+                      else clearBreathProfile();
+                      setNadiCalibSaved(false);
+                      setNadiCalibNote(prevProfileRef.current ? 'Restored previous breath profile.' : 'Cleared tuned breath profile.');
+                    }}
+                  >
+                    {prevProfileRef.current ? 'Undo' : 'Clear'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!running && sessionTrace && (
+              <div className="ns-trace-wrap">
+                <CardTrace hit={sessionTrace} label={`Nadi Shodhana · Round ${snap.round}`} />
+              </div>
             )}
           </div>
-
-          {!running && nadiCalibNote && (
-            <div className="ns-calib-note" role="status">
-              <span>{nadiCalibNote}</span>
-              {nadiCalibSaved && (
-                <button
-                  type="button"
-                  className="ns-calib-undo"
-                  onClick={() => {
-                    if (prevProfileRef.current) saveBreathProfile(prevProfileRef.current);
-                    else clearBreathProfile();
-                    setNadiCalibSaved(false);
-                    setNadiCalibNote(prevProfileRef.current ? 'Restored previous breath profile.' : 'Cleared tuned breath profile.');
-                  }}
-                >
-                  {prevProfileRef.current ? 'Undo' : 'Clear'}
-                </button>
-              )}
-            </div>
-          )}
-
-          {!running && sessionTrace && (
-            <div className="ns-trace-wrap">
-              <CardTrace hit={sessionTrace} label={`Nadi Shodhana · Round ${snap.round}`} />
-            </div>
-          )}
         </main>
 
         <footer className="ns-controls">

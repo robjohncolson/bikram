@@ -26,6 +26,52 @@ function easeInOut(t: number): number {
 }
 
 /**
+ * Trace an organic, slightly asymmetric candle flame teardrop with subtle
+ * windward tightening and leeward billowing so the silhouette feels fluid.
+ */
+function traceFlamePath(
+  ctx: CanvasRenderingContext2D,
+  baseX: number,
+  baseY: number,
+  width: number,
+  height: number,
+  leanX: number,
+  tipX: number,
+  ripple: number,
+  widthScale = 1,
+  heightScale = 1,
+): void {
+  const w = width * widthScale;
+  const h = height * heightScale;
+  const topY = baseY - h;
+  const shift = leanX * 0.28;
+  // Windward cheek pulls slightly flatter while leeward cheek billows fuller
+  const leftBillow = 1.0 + Math.max(-0.18, Math.min(0.24, -leanX * 0.012 + ripple * 0.08));
+  const rightBillow = 1.0 + Math.max(-0.18, Math.min(0.24, leanX * 0.012 - ripple * 0.08));
+  const waistShift = leanX * 0.36;
+
+  ctx.beginPath();
+  ctx.moveTo(baseX, baseY);
+  ctx.bezierCurveTo(
+    baseX - w * 1.18 * leftBillow + shift * 0.35,
+    baseY - h * 0.16,
+    baseX + waistShift - w * 0.86 * leftBillow + ripple * w * 0.12,
+    baseY - h * 0.62,
+    tipX,
+    topY,
+  );
+  ctx.bezierCurveTo(
+    baseX + waistShift + w * 0.86 * rightBillow + ripple * w * 0.12,
+    baseY - h * 0.62,
+    baseX + w * 1.18 * rightBillow + shift * 0.35,
+    baseY - h * 0.16,
+    baseX,
+    baseY,
+  );
+  ctx.closePath();
+}
+
+/**
  * High-DPI procedural Trataka candle flame driven by real physical entropy
  * (hardware RNG, microphone turbulence, accelerometer tilt, and HR packet jitter).
  * Also renders unmistakable expanding heartbeat pulse rings and peripheral
@@ -83,6 +129,7 @@ export function CandleFlame({
 
     let raf = 0;
     let lastTime = performance.now();
+    let timeSec = 0;
     let beatPhase = 0;
     let syncBlend = 0; // -1 counter (cool blue) .. 0 neutral .. +1 aligned (warm ember)
     let breathSwell = 0.5;
@@ -93,6 +140,11 @@ export function CandleFlame({
       lastTime = now;
 
       const p = propsRef.current;
+      const isStatic = prefersReduced || p.paused;
+      if (!isStatic) {
+        timeSec += dt;
+      }
+
       const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
       const px = Math.round(p.size * dpr);
       if (canvas.width !== px || canvas.height !== px) {
@@ -129,7 +181,7 @@ export function CandleFlame({
       // Advance live heart-rate beat phase
       const validBpm = p.liveBpm !== null && p.liveBpm >= 35 && p.liveBpm <= 220 ? p.liveBpm : null;
       let beatFlash = 0;
-      if (validBpm !== null && !p.paused && !prefersReduced) {
+      if (validBpm !== null && !isStatic) {
         beatPhase = (beatPhase + (dt * validBpm) / 60) % 1;
         // Double-peaked organic lub-dub brightness envelope
         const lub = Math.exp(-Math.pow((beatPhase - 0.08) / 0.09, 2));
@@ -138,30 +190,77 @@ export function CandleFlame({
       }
 
       // Entropy forces (frozen gently if reduced motion or paused)
-      const forces =
-        prefersReduced || p.paused
-          ? { draftX: 0, flicker: 0.5, tipCurl: 0, shimmer: 0.5, activeSources: [] }
-          : entropy.step(dt, p.breathDraft);
+      const forces = isStatic
+        ? { draftX: 0, flicker: 0.5, tipCurl: 0, shimmer: 0.5, activeSources: [] }
+        : entropy.step(dt, p.breathDraft);
 
-      // 1. Atmospheric halo — naturally warm amber, pulsing subtly with breath & heart rate
-      const haloRadius = p.size * (0.34 + breathSwell * 0.16 + beatFlash * 0.045 + warmthBlend * 0.055);
-      const halo = ctx.createRadialGradient(
-        cx,
-        flameCenterY,
-        p.size * 0.02,
-        cx,
-        flameCenterY,
-        haloRadius,
-      );
+      // Compute flame geometry up front so atmospheric glow tracks the flame lean
+      const flameH =
+        p.size * (0.285 + breathSwell * 0.095 + forces.flicker * 0.075 + beatFlash * 0.024);
+      const flameW = p.size * (0.07 + forces.flicker * 0.017);
+      const ripple = isStatic
+        ? 0
+        : (Math.sin(timeSec * 6.8) * 0.55 + Math.sin(timeSec * 11.4 + 1.3) * 0.45) *
+          (0.35 + forces.shimmer * 0.65);
+      const leanX = forces.draftX * p.size * 0.09;
+      const flameBaseY = baseY - 5;
+      const tipX = cx + leanX * 1.15 + forces.tipCurl * p.size * 0.095 + ripple * p.size * 0.008;
+      const tipY = flameBaseY - flameH;
+
+      // 1. Dynamic two-layer atmospheric glow — follows the flame's lean organically
       const k = Math.max(0, syncBlend);
-      const alphaBase = Math.min(0.85, 0.24 + breathSwell * 0.16 + k * 0.14 + beatFlash * 0.08 + warmthBlend * 0.09);
+      const glowX = cx + leanX * 0.3;
+      const glowY = baseY - 12 - flameH * 0.48;
+      const haloRadius = Math.max(
+        2,
+        p.size * (0.36 + breathSwell * 0.15 + beatFlash * 0.045 + warmthBlend * 0.055),
+      );
+      const alphaBase = Math.min(
+        0.85,
+        0.22 + breathSwell * 0.14 + k * 0.14 + beatFlash * 0.08 + warmthBlend * 0.09,
+      );
+
+      // Outer soft amber-ember aura
+      const halo = ctx.createRadialGradient(glowX, glowY, p.size * 0.015, glowX, glowY, haloRadius);
       halo.addColorStop(0, `rgba(255, 198, 108, ${alphaBase.toFixed(3)})`);
-      halo.addColorStop(0.42, `rgba(226, 118, 52, ${(alphaBase * (p.bareFlame ? 0.42 : 0.52)).toFixed(3)})`);
+      halo.addColorStop(0.28, `rgba(238, 138, 56, ${(alphaBase * 0.58).toFixed(3)})`);
+      halo.addColorStop(
+        0.62,
+        `rgba(182, 72, 24, ${(alphaBase * (p.bareFlame ? 0.2 : 0.28)).toFixed(3)})`,
+      );
       halo.addColorStop(1, p.bareFlame ? 'rgba(0, 0, 0, 0)' : 'rgba(120, 48, 18, 0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(cx, flameCenterY, haloRadius, 0, Math.PI * 2);
+      ctx.arc(glowX, glowY, haloRadius, 0, Math.PI * 2);
       ctx.fill();
+
+      // Inner tight hot bloom hugging the luminous upper-middle belly
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const innerBloomR = Math.max(
+        2,
+        flameH * (0.58 + breathSwell * 0.1 + forces.flicker * 0.12 + beatFlash * 0.06),
+      );
+      const innerBloomAlpha = Math.min(
+        0.48,
+        0.16 + breathSwell * 0.09 + forces.flicker * 0.08 + k * 0.09 + warmthBlend * 0.06 + beatFlash * 0.06,
+      );
+      const innerBloom = ctx.createRadialGradient(
+        glowX + leanX * 0.12,
+        glowY,
+        1,
+        glowX + leanX * 0.12,
+        glowY,
+        innerBloomR,
+      );
+      innerBloom.addColorStop(0, `rgba(255, 220, 140, ${innerBloomAlpha.toFixed(3)})`);
+      innerBloom.addColorStop(0.45, `rgba(245, 138, 48, ${(innerBloomAlpha * 0.45).toFixed(3)})`);
+      innerBloom.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = innerBloom;
+      ctx.beginPath();
+      ctx.arc(glowX + leanX * 0.12, glowY, innerBloomR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
 
       if (!p.bareFlame) {
         // 2. Strong expanding Heart-Rate Pulse Rings radiating from the flame core
@@ -235,7 +334,14 @@ export function CandleFlame({
         ctx.fill();
 
         // Melted pool ellipse at candle rim
-        const poolGrad = ctx.createRadialGradient(cx, waxTopY + 3, 2, cx, waxTopY + 3, candleW * 0.56);
+        const poolGrad = ctx.createRadialGradient(
+          cx,
+          waxTopY + 3,
+          2,
+          cx,
+          waxTopY + 3,
+          Math.max(4, candleW * 0.56),
+        );
         poolGrad.addColorStop(0, 'rgba(255, 222, 152, 0.9)');
         poolGrad.addColorStop(0.65, 'rgba(220, 148, 72, 0.42)');
         poolGrad.addColorStop(1, 'rgba(180, 110, 56, 0.1)');
@@ -243,14 +349,6 @@ export function CandleFlame({
         ctx.beginPath();
         ctx.ellipse(cx, waxTopY + 3, candleW * 0.5, candleW * 0.16, 0, 0, Math.PI * 2);
         ctx.fill();
-
-        // Dark wick + tiny ember tip
-        ctx.strokeStyle = 'rgba(42, 26, 18, 0.95)';
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(cx, waxTopY + 3);
-        ctx.quadraticCurveTo(cx - 2, baseY - 1, cx + forces.draftX * 1.6, baseY - 8);
-        ctx.stroke();
       } else {
         // Bare flame mode: only the active-side luminous nostril flow arc (inactive side stays pitch black)
         if (p.plannedPhase !== 'rest') {
@@ -268,129 +366,230 @@ export function CandleFlame({
                   ? 1 - easedProg
                   : 1;
             const swept = Math.max(0.05, span * amt);
+            const endA = isLeft ? startA + swept : startA - swept;
 
             ctx.lineCap = 'round';
             // Soft outer halo stroke
             ctx.strokeStyle = `rgba(${color}, ${(0.09 + amt * 0.08).toFixed(3)})`;
             ctx.lineWidth = 6;
             ctx.beginPath();
-            if (isLeft) ctx.arc(cx, flameCenterY, arcR, startA, startA + swept, false);
-            else ctx.arc(cx, flameCenterY, arcR, startA, startA - swept, true);
+            ctx.arc(cx, flameCenterY, arcR, startA, endA, !isLeft);
             ctx.stroke();
 
             // Delicate luminous inner arc
             ctx.strokeStyle = `rgba(${color}, ${(0.38 + amt * 0.34).toFixed(3)})`;
             ctx.lineWidth = 2.2;
             ctx.beginPath();
-            if (isLeft) ctx.arc(cx, flameCenterY, arcR, startA, startA + swept, false);
-            else ctx.arc(cx, flameCenterY, arcR, startA, startA - swept, true);
+            ctx.arc(cx, flameCenterY, arcR, startA, endA, !isLeft);
             ctx.stroke();
+
+            // Subtle luminous leading bead at the moving arc endpoint
+            const beadX = cx + Math.cos(endA) * arcR;
+            const beadY = flameCenterY + Math.sin(endA) * arcR;
+            ctx.fillStyle = `rgba(${color}, ${(0.22 + amt * 0.2).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(beadX, beadY, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = `rgba(${color}, ${(0.75 + amt * 0.22).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(beadX, beadY, 2.4, 0, Math.PI * 2);
+            ctx.fill();
           };
           drawBareNostrilArc('left');
           drawBareNostrilArc('right');
         }
-
-        // Tiny dark-faded wick directly beneath the flame
-        ctx.strokeStyle = 'rgba(42, 26, 18, 0.85)';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(cx, baseY + 6);
-        ctx.quadraticCurveTo(cx - 1.5, baseY - 1, cx + forces.draftX * 1.6, baseY - 8);
-        ctx.stroke();
       }
 
-      ctx.fillStyle = 'rgba(255, 168, 82, 0.92)';
-      ctx.beginPath();
-      ctx.arc(cx + forces.draftX * 1.6, baseY - 8, 2.2, 0, Math.PI * 2);
+      // 5. True multi-layered candle flame anatomy driven by physical entropy
+      const wickTipX = cx + forces.draftX * 1.6;
+      const wickTipY = baseY - 8;
+
+      // Layer A — Soft crimson-vermilion outer thermal corona
+      const coronaH = flameH * 1.07;
+      const coronaGrad = ctx.createRadialGradient(
+        cx + leanX * 0.32,
+        flameBaseY - coronaH * 0.44,
+        Math.max(1, flameW * 0.14),
+        cx + leanX * 0.42,
+        flameBaseY - coronaH * 0.46,
+        Math.max(2, coronaH * 0.66),
+      );
+      coronaGrad.addColorStop(0, 'rgba(255, 118, 32, 0.52)');
+      coronaGrad.addColorStop(0.55, 'rgba(212, 54, 12, 0.22)');
+      coronaGrad.addColorStop(1, 'rgba(150, 24, 6, 0)');
+      ctx.fillStyle = coronaGrad;
+      traceFlamePath(ctx, cx, flameBaseY + 1, flameW, flameH, leanX, tipX, ripple, 1.18, 1.07);
       ctx.fill();
 
-      // 5. Procedural multi-layered flame shaped by true hardware entropy
-      const flameH = p.size * (0.27 + breathSwell * 0.095 + forces.flicker * 0.075 + beatFlash * 0.025);
-      const flameW = p.size * (0.068 + forces.flicker * 0.018);
-      const leanX = forces.draftX * p.size * 0.095;
-      const tipX = cx + leanX * 1.15 + forces.tipCurl * p.size * 0.095;
-      const tipY = baseY - 10 - flameH;
-      const waistX = cx + leanX * 0.35 - forces.tipCurl * p.size * 0.022;
-
-      // Outer luminous amber mantle
-      const outerGrad = ctx.createRadialGradient(
-        cx + leanX * 0.25,
-        baseY - 14 - flameH * 0.28,
-        flameW * 0.12,
-        cx + leanX * 0.4,
-        baseY - 12 - flameH * 0.45,
-        flameH * 0.72,
+      // Layer B — Luminous golden-amber incandescent mantle (brightest in upper-middle third)
+      const mantleGrad = ctx.createRadialGradient(
+        cx + leanX * 0.38,
+        baseY - 10 - flameH * 0.5,
+        Math.max(1, flameW * 0.1),
+        cx + leanX * 0.32,
+        baseY - 10 - flameH * 0.44,
+        Math.max(2, flameH * 0.68),
       );
-      outerGrad.addColorStop(0, 'rgba(255, 246, 216, 0.98)');
-      outerGrad.addColorStop(0.3, 'rgba(255, 198, 92, 0.94)');
-      outerGrad.addColorStop(0.66, 'rgba(232, 108, 38, 0.78)');
-      outerGrad.addColorStop(1, 'rgba(190, 56, 16, 0)');
-      ctx.fillStyle = outerGrad;
-      ctx.beginPath();
-      ctx.moveTo(cx, baseY - 4);
-      ctx.bezierCurveTo(
-        cx - flameW * 1.15,
-        baseY - flameH * 0.18,
-        waistX - flameW * 0.9,
-        baseY - flameH * 0.66,
-        tipX,
-        tipY,
-      );
-      ctx.bezierCurveTo(
-        waistX + flameW * 0.9,
-        baseY - flameH * 0.66,
-        cx + flameW * 1.15,
-        baseY - flameH * 0.18,
-        cx,
-        baseY - 4,
-      );
+      mantleGrad.addColorStop(0, 'rgba(255, 250, 224, 0.98)');
+      mantleGrad.addColorStop(0.32, 'rgba(255, 204, 88, 0.95)');
+      mantleGrad.addColorStop(0.68, 'rgba(242, 124, 34, 0.84)');
+      mantleGrad.addColorStop(1, 'rgba(208, 66, 14, 0.12)');
+      ctx.fillStyle = mantleGrad;
+      traceFlamePath(ctx, cx, flameBaseY, flameW, flameH, leanX, tipX, ripple, 1, 1);
       ctx.fill();
 
-      // Oxygen-rich blue flame base
-      const blueGrad = ctx.createRadialGradient(cx, baseY - 9, 1, cx, baseY - 12, flameW * 0.95);
-      blueGrad.addColorStop(0, 'rgba(110, 175, 255, 0.85)');
-      blueGrad.addColorStop(1, 'rgba(70, 120, 220, 0)');
-      ctx.fillStyle = blueGrad;
+      // Layer C — Translucent sapphire-cyan oxygen cup cradling the lower cheeks
+      ctx.save();
+      traceFlamePath(ctx, cx, flameBaseY, flameW, flameH, leanX, tipX, ripple, 1.01, 1.0);
+      ctx.clip();
+      const cupGrad = ctx.createRadialGradient(
+        cx + leanX * 0.08,
+        baseY - 4 - flameH * 0.06,
+        Math.max(1, flameW * 0.24),
+        cx + leanX * 0.12,
+        baseY - 4 - flameH * 0.11,
+        Math.max(2, flameW * 1.18),
+      );
+      cupGrad.addColorStop(0, 'rgba(68, 148, 255, 0.78)');
+      cupGrad.addColorStop(0.55, 'rgba(116, 198, 255, 0.34)');
+      cupGrad.addColorStop(1, 'rgba(70, 120, 220, 0)');
+      ctx.fillStyle = cupGrad;
       ctx.beginPath();
-      ctx.ellipse(cx + leanX * 0.1, baseY - 11, flameW * 0.62, flameH * 0.14, 0, 0, Math.PI * 2);
+      ctx.moveTo(cx - flameW * 1.25, baseY - 2);
+      ctx.quadraticCurveTo(cx - flameW * 1.15, baseY - 4 - flameH * 0.26, cx + leanX * 0.12, baseY - 4 - flameH * 0.26);
+      ctx.quadraticCurveTo(cx + flameW * 1.15, baseY - 4 - flameH * 0.26, cx + flameW * 1.25, baseY - 2);
+      ctx.closePath();
       ctx.fill();
+      ctx.restore();
 
-      // Incandescent Trataka inner core (focal point)
-      const coreH = flameH * 0.56;
-      const coreW = flameW * 0.48;
-      const coreWaistX = cx + leanX * 0.25 - forces.tipCurl * p.size * 0.012;
-      const coreAlpha = 0.88 + forces.shimmer * 0.12;
-      const coreGrad = ctx.createRadialGradient(
-        cx + leanX * 0.18,
-        baseY - 14 - coreH * 0.28,
+      // Layer D — Dark inner combustion hollow (unburnt wax vapor zone)
+      const hollowH = flameH * 0.26;
+      const hollowW = flameW * 0.38;
+      const hollowGrad = ctx.createRadialGradient(
+        cx + leanX * 0.08,
+        baseY - 6 - hollowH * 0.36,
         1,
-        cx + leanX * 0.25,
-        baseY - 14 - coreH * 0.35,
-        coreH * 0.72,
+        cx + leanX * 0.1,
+        baseY - 6 - hollowH * 0.42,
+        Math.max(2, hollowH * 0.74),
       );
-      coreGrad.addColorStop(0, `rgba(255, 255, 245, ${coreAlpha.toFixed(3)})`);
-      coreGrad.addColorStop(0.55, 'rgba(255, 232, 160, 0.85)');
-      coreGrad.addColorStop(1, 'rgba(255, 190, 90, 0)');
-      ctx.fillStyle = coreGrad;
-      ctx.beginPath();
-      ctx.moveTo(cx, baseY - 10);
-      ctx.bezierCurveTo(
-        cx - coreW,
-        baseY - 10 - coreH * 0.24,
-        coreWaistX - coreW * 0.7,
-        baseY - 10 - coreH * 0.72,
-        cx + leanX * 0.75 + forces.tipCurl * p.size * 0.032,
-        baseY - 10 - coreH,
-      );
-      ctx.bezierCurveTo(
-        coreWaistX + coreW * 0.7,
-        baseY - 10 - coreH * 0.72,
-        cx + coreW,
-        baseY - 10 - coreH * 0.24,
+      hollowGrad.addColorStop(0, 'rgba(16, 8, 9, 0.76)');
+      hollowGrad.addColorStop(0.62, 'rgba(24, 12, 8, 0.42)');
+      hollowGrad.addColorStop(1, 'rgba(24, 12, 8, 0)');
+      ctx.fillStyle = hollowGrad;
+      traceFlamePath(
+        ctx,
         cx,
-        baseY - 10,
+        baseY - 6,
+        hollowW,
+        hollowH,
+        leanX * 0.25,
+        cx + leanX * 0.2,
+        ripple * 0.25,
+        1,
+        1,
       );
       ctx.fill();
+
+      // Layer E — Charred curved wick + faint warm rim highlight + pulsing ember tip
+      const wickBaseY = p.bareFlame ? baseY + 6 : baseY + p.size * 0.03 + 3;
+      const wickCtrlX = p.bareFlame ? cx - 1.5 : cx - 2;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(36, 22, 16, 0.92)';
+      ctx.lineWidth = p.bareFlame ? 2.2 : 2.6;
+      ctx.beginPath();
+      ctx.moveTo(cx, wickBaseY);
+      ctx.quadraticCurveTo(wickCtrlX, baseY - 1, wickTipX, wickTipY);
+      ctx.stroke();
+
+      // Subtle warm rim highlight along the top edge of the wick
+      ctx.strokeStyle = `rgba(255, 162, 78, ${(0.22 + forces.flicker * 0.18).toFixed(3)})`;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(cx + 0.5, wickBaseY - 1);
+      ctx.quadraticCurveTo(wickCtrlX + 0.7, baseY - 1.8, wickTipX + 0.3, wickTipY - 0.5);
+      ctx.stroke();
+
+      // Glowing orange-red ember + pinpoint white-gold hot speck
+      const emberAlpha = 0.78 + forces.flicker * 0.22;
+      ctx.fillStyle = `rgba(255, 118, 38, ${Math.min(0.98, emberAlpha).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(wickTipX, wickTipY, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(255, 234, 174, ${(0.64 + forces.flicker * 0.28).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(wickTipX + 0.2, wickTipY - 0.3, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Layer F — Incandescent white-hot Trataka focal core ('lighter' blend)
+      const coreBaseY = baseY - 8 - flameH * 0.2;
+      const coreTopY = baseY - 8 - flameH * 0.8;
+      const coreH = Math.max(4, coreBaseY - coreTopY);
+      const coreW = flameW * 0.44;
+      const coreLeanX = leanX * 0.72;
+      const coreTipX = cx + coreLeanX + forces.tipCurl * p.size * 0.036 + ripple * p.size * 0.004;
+      const coreAlpha = 0.78 + forces.shimmer * 0.18;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const coreGrad = ctx.createRadialGradient(
+        cx + coreLeanX * 0.55,
+        coreBaseY - coreH * 0.48,
+        1,
+        cx + coreLeanX * 0.6,
+        coreBaseY - coreH * 0.48,
+        Math.max(2, coreH * 0.68),
+      );
+      coreGrad.addColorStop(0, `rgba(255, 255, 248, ${coreAlpha.toFixed(3)})`);
+      coreGrad.addColorStop(0.5, `rgba(255, 236, 168, ${(coreAlpha * 0.65).toFixed(3)})`);
+      coreGrad.addColorStop(1, 'rgba(255, 224, 128, 0)');
+      ctx.fillStyle = coreGrad;
+      traceFlamePath(
+        ctx,
+        cx + leanX * 0.18,
+        coreBaseY,
+        coreW,
+        coreH,
+        coreLeanX * 0.7,
+        coreTipX,
+        ripple * 0.6,
+        1,
+        1,
+      );
+      ctx.fill();
+      ctx.restore();
+
+      // Layer G — Subtle rising tip heat-wisp during active flicker / breath draft
+      const wispEnergy = isStatic
+        ? 0
+        : clamp01((forces.flicker - 0.35) * 1.1 + p.breathDraft * 0.55 + Math.abs(forces.tipCurl) * 0.45);
+      if (wispEnergy > 0.05) {
+        const wispH = 6 + wispEnergy * 10;
+        const wispCurl = forces.tipCurl * 10 + Math.sin(timeSec * 8.2) * 3 * wispEnergy;
+        const wispTopY = tipY - wispH;
+        const wispGrad = ctx.createLinearGradient(tipX, tipY + 2, tipX + wispCurl, wispTopY);
+        wispGrad.addColorStop(0, `rgba(255, 194, 92, ${(0.34 * wispEnergy).toFixed(3)})`);
+        wispGrad.addColorStop(0.55, `rgba(240, 118, 36, ${(0.18 * wispEnergy).toFixed(3)})`);
+        wispGrad.addColorStop(1, 'rgba(220, 80, 20, 0)');
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = wispGrad;
+        ctx.lineWidth = Math.max(1.2, flameW * 0.18 * wispEnergy);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY + 3);
+        ctx.quadraticCurveTo(
+          tipX + wispCurl * 0.35,
+          tipY - wispH * 0.45,
+          tipX + wispCurl,
+          wispTopY,
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
 
       ctx.restore();
       raf = requestAnimationFrame(render);

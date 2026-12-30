@@ -35,8 +35,11 @@ describe('NadiShodhana view', () => {
     );
     expect(html).toContain('Nadi Shodhana');
     expect(html).toContain('cf-canvas');
+    expect(html).toContain('ns-stage-lower');
     expect(html).toContain('breath-sparkles--fullscreen');
     expect(html).not.toContain('ns-hr-halo');
+    expect(html).not.toContain('ns-sync-note');
+    expect(html).not.toContain('Breath heard');
     expect(html).toContain('Begin');
     expect(html).toContain('Settings &amp; sensors');
   });
