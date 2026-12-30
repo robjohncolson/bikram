@@ -480,6 +480,7 @@ export function NadiShodhana() {
           phaseKey: stepKey,
           plannedPhase: curStep.phase,
           stepElapsedSec,
+          stepDurationSec,
           dt,
           liveState: breathLiveStateRef.current,
         });
@@ -658,7 +659,13 @@ export function NadiShodhana() {
   const isActivelyBreathing =
     sensors.breathLiveState === 'inhaling' || sensors.breathLiveState === 'exhaling';
   const sparklesSync: SparkleSync =
-    snap.phase === 'hold' ? breathSync : isActivelyBreathing ? breathSync : 'neutral';
+    breathSync === 'counter'
+      ? 'counter'
+      : snap.phase === 'hold'
+        ? breathSync
+        : isActivelyBreathing
+          ? breathSync
+          : 'neutral';
 
   useEffect(() => {
     if (!running || !sensors.micActive) {
@@ -940,8 +947,8 @@ export function NadiShodhana() {
                     ? 'Holding still'
                     : 'Breath detected'
                   : breathSync === 'aligned'
-                    ? 'Breath in sync'
-                    : 'Breath reversed'}
+                    ? 'Breath heard'
+                    : 'No breath heard'}
               </p>
             )}
           </div>

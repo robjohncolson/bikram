@@ -141,7 +141,7 @@ describe('Practice serene threshold & StudioStage', () => {
       </MemoryRouter>,
     );
 
-    expect(html).toContain('data-sync="counter"');
+    expect(html).toContain('data-sync="aligned"');
     expect(html).toContain('breath-sparkles');
     expect(html).toContain('4.0s · 6♥');
     expect(html).not.toContain('cm-sync-wash');

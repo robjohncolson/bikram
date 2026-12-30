@@ -192,10 +192,7 @@ export function StudioStage({
     !paused &&
     (breathLiveState === 'inhaling' || breathLiveState === 'exhaling') &&
     (seg.phase === 'inhale' || seg.phase === 'exhale')
-      ? (breathLiveState === 'inhaling' && seg.phase === 'inhale') ||
-        (breathLiveState === 'exhaling' && seg.phase === 'exhale')
-        ? 'aligned'
-        : 'counter'
+      ? 'aligned'
       : 'neutral';
 
   const sparklesActive = !paused && !isClosing && !isRestSegment && breathLiveState !== null;

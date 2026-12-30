@@ -414,87 +414,111 @@ describe('sparklesEngine', () => {
     });
     expect(afterCounter.particles[0].nurtured).toBeLessThan(beforeNurture);
   });
-  it('judges each Nadi phase by majority time (ignoring brief glitches and carryover tails)', () => {
+  it('judges each Nadi phase by breath presence and timing (trusting inhale/exhale direction)', () => {
     let s = createPhaseVerdictState();
 
-    // Initial 0.65s nostril-switch grace ignores lingering exhale tail during inhale phase
-    for (let i = 0; i < 6; i++) {
+    // Any heard breath ('exhaling' OR 'inhaling') counts as aligned during inhale/exhale
+    for (let i = 0; i < 4; i++) {
       s = stepPhaseVerdict(s, {
         active: true,
         phaseKey: '1-0',
         plannedPhase: 'inhale',
-        stepElapsedSec: 0.1 * (i + 1),
+        stepElapsedSec: 0.3 + 0.1 * i,
+        stepDurationSec: 6,
         dt: 0.1,
         liveState: 'exhaling',
       });
     }
-    expect(s.counterSec).toBe(0);
-    expect(s.verdict).toBe('neutral');
+    expect(s.verdict).toBe('aligned');
 
-    // Sustained inhale establishes aligned verdict
-    for (let i = 0; i < 20; i++) {
+    // Completing a natural breath (>= minBreathSec = 1.8s on 6s phase) persists aligned through quiet tail
+    for (let i = 0; i < 16; i++) {
       s = stepPhaseVerdict(s, {
         active: true,
         phaseKey: '1-0',
         plannedPhase: 'inhale',
         stepElapsedSec: 0.7 + 0.1 * i,
+        stepDurationSec: 6,
         dt: 0.1,
         liveState: 'inhaling',
       });
     }
+    s = stepPhaseVerdict(s, {
+      active: true,
+      phaseKey: '1-0',
+      plannedPhase: 'inhale',
+      stepElapsedSec: 5.5,
+      stepDurationSec: 6,
+      dt: 0.1,
+      liveState: 'quiet',
+    });
     expect(s.verdict).toBe('aligned');
 
-    // Brief 0.6s acoustic glitch claiming exhaling does not flip the majority-aligned phase
-    for (let i = 0; i < 6; i++) {
-      s = stepPhaseVerdict(s, {
+    // Staying silent past onsetWindow (2.2s on 6s phase) diminishes stars (counter), then breathing recovers
+    let missed = createPhaseVerdictState();
+    for (let i = 0; i < 20; i++) {
+      missed = stepPhaseVerdict(missed, {
         active: true,
-        phaseKey: '1-0',
-        plannedPhase: 'inhale',
-        stepElapsedSec: 2.7 + 0.1 * i,
+        phaseKey: '1-1',
+        plannedPhase: 'exhale',
+        stepElapsedSec: 0.1 * (i + 1),
+        stepDurationSec: 6,
         dt: 0.1,
-        liveState: 'exhaling',
+        liveState: 'quiet',
       });
     }
-    expect(s.verdict).toBe('aligned');
+    expect(missed.verdict).toBe('neutral');
 
-    // New phase resets counters; genuine reversed breath flips to counter once past margin
-    s = stepPhaseVerdict(s, {
+    missed = stepPhaseVerdict(missed, {
       active: true,
       phaseKey: '1-1',
       plannedPhase: 'exhale',
-      stepElapsedSec: 0.7,
+      stepElapsedSec: 2.3,
+      stepDurationSec: 6,
       dt: 0.1,
-      liveState: 'inhaling',
+      liveState: 'quiet',
     });
-    expect(s.alignedSec).toBe(0);
-    expect(s.verdict).toBe('neutral');
+    expect(missed.verdict).toBe('counter');
 
-    for (let i = 0; i < 4; i++) {
-      s = stepPhaseVerdict(s, {
+    for (let i = 0; i < 3; i++) {
+      missed = stepPhaseVerdict(missed, {
         active: true,
         phaseKey: '1-1',
         plannedPhase: 'exhale',
-        stepElapsedSec: 0.8 + 0.1 * i,
-        dt: 0.1,
-        liveState: 'inhaling',
-      });
-    }
-    expect(s.verdict).toBe('counter');
-
-    // Correcting mid-phase flips back to aligned once alignedSec >= counterSec
-    for (let i = 0; i < 6; i++) {
-      s = stepPhaseVerdict(s, {
-        active: true,
-        phaseKey: '1-1',
-        plannedPhase: 'exhale',
-        stepElapsedSec: 1.2 + 0.1 * i,
+        stepElapsedSec: 2.5 + 0.1 * i,
+        stepDurationSec: 6,
         dt: 0.1,
         liveState: 'exhaling',
       });
     }
-    expect(s.verdict).toBe('aligned');
+    expect(missed.verdict).toBe('aligned');
 
-    // Hold phase judges majority stillness vs. breathing past 0.35s grace
+    // Too-short breath (< minBreathSec) flips to counter past shortCheckSec (55% = 3.3s)
+    let tooShort = createPhaseVerdictState();
+    for (let i = 0; i < 6; i++) {
+      tooShort = stepPhaseVerdict(tooShort, {
+        active: true,
+        phaseKey: '1-3',
+        plannedPhase: 'inhale',
+        stepElapsedSec: 0.5 + 0.1 * i,
+        stepDurationSec: 6,
+        dt: 0.1,
+        liveState: 'inhaling',
+      });
+    }
+    expect(tooShort.verdict).toBe('aligned');
+    tooShort = stepPhaseVerdict(tooShort, {
+      active: true,
+      phaseKey: '1-3',
+      plannedPhase: 'inhale',
+      stepElapsedSec: 3.4,
+      stepDurationSec: 6,
+      dt: 0.1,
+      liveState: 'quiet',
+    });
+    expect(tooShort.verdict).toBe('counter');
+
+    // Hold phase still judges majority stillness vs. breathing past 0.35s grace
     let h = createPhaseVerdictState();
     for (let i = 0; i < 3; i++) {
       h = stepPhaseVerdict(h, {

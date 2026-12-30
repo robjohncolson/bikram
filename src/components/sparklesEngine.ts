@@ -13,6 +13,7 @@ export interface PhaseVerdictInput {
   phaseKey: string;
   plannedPhase: 'inhale' | 'exhale' | 'hold' | 'rest';
   stepElapsedSec: number;
+  stepDurationSec?: number;
   dt: number;
   liveState: 'calibrating' | 'quiet' | 'inhaling' | 'exhaling' | 'pulse' | null;
   graceSec?: number;
@@ -31,9 +32,9 @@ export function createPhaseVerdictState(): PhaseVerdictState {
 }
 
 /**
- * Accumulates time spent aligned vs. reversed within a single breathing phase
- * and emits whichever verdict holds the majority of evidence (with a small
- * hysteresis margin so brief mid-phase acoustic glitches cannot kill stars).
+ * Tracks breath presence and timing within each phase, trusting the practitioner's
+ * inhale/exhale direction. Stars spawn & persist when a breath is heard for the
+ * expected window (or stillness during a hold), and diminish if absent or too short.
  */
 export function stepPhaseVerdict(
   state: PhaseVerdictState,
@@ -54,40 +55,57 @@ export function stepPhaseVerdict(
   const prevVerdict: SparkleSync = samePhase ? state.verdict : 'neutral';
 
   const safeDt = Math.max(0, Math.min(0.25, input.dt));
+  const isBreathing = input.liveState === 'inhaling' || input.liveState === 'exhaling';
 
   if (input.plannedPhase === 'hold') {
     const grace = input.graceSec ?? 0.35;
     if (input.liveState === 'quiet') {
       alignedSec += safeDt;
-    } else if (
-      (input.liveState === 'inhaling' || input.liveState === 'exhaling') &&
-      input.stepElapsedSec >= grace
-    ) {
-      counterSec += safeDt;
-    }
-  } else {
-    const grace = input.graceSec ?? 0.65;
-    const isAligned =
-      (input.liveState === 'inhaling' && input.plannedPhase === 'inhale') ||
-      (input.liveState === 'exhaling' && input.plannedPhase === 'exhale');
-    const isBreathing = input.liveState === 'inhaling' || input.liveState === 'exhaling';
-
-    if (isAligned) {
-      alignedSec += safeDt;
     } else if (isBreathing && input.stepElapsedSec >= grace) {
       counterSec += safeDt;
     }
+
+    let verdict: SparkleSync;
+    if (alignedSec + counterSec < VERDICT_MIN_EVIDENCE_SEC) {
+      verdict = 'neutral';
+    } else if (counterSec > alignedSec + VERDICT_COUNTER_MARGIN_SEC) {
+      verdict = 'counter';
+    } else if (alignedSec >= counterSec) {
+      verdict = 'aligned';
+    } else {
+      verdict = prevVerdict;
+    }
+    return {
+      phaseKey: input.phaseKey,
+      alignedSec,
+      counterSec,
+      verdict,
+    };
+  }
+
+  // Inhale / exhale phases: trust direction, check presence & timing
+  const duration = Math.max(2, input.stepDurationSec ?? 6);
+  const onsetWindow = Math.min(2.2, duration * 0.45);
+  const minBreathSec = Math.max(0.6, duration * 0.3);
+  const shortCheckSec = duration * 0.55;
+
+  if (isBreathing) {
+    alignedSec += safeDt;
+  } else if (input.stepElapsedSec >= onsetWindow) {
+    counterSec += safeDt;
   }
 
   let verdict: SparkleSync;
-  if (alignedSec + counterSec < VERDICT_MIN_EVIDENCE_SEC) {
-    verdict = 'neutral';
-  } else if (counterSec > alignedSec + VERDICT_COUNTER_MARGIN_SEC) {
-    verdict = 'counter';
-  } else if (alignedSec >= counterSec) {
+  if (isBreathing && alignedSec >= VERDICT_MIN_EVIDENCE_SEC) {
     verdict = 'aligned';
+  } else if (alignedSec >= minBreathSec) {
+    verdict = 'aligned';
+  } else if (!isBreathing && input.stepElapsedSec >= onsetWindow && alignedSec < 0.35) {
+    verdict = 'counter';
+  } else if (!isBreathing && input.stepElapsedSec >= shortCheckSec && alignedSec < minBreathSec) {
+    verdict = 'counter';
   } else {
-    verdict = prevVerdict;
+    verdict = 'neutral';
   }
 
   return {
