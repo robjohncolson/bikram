@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { CardHit } from '../storage';
-import { BreathWaveFitSvg, PriorDotplotSvg, SessionStatsPanel, SetComparisonSvg } from './StatsVisuals';
+import {
+  BreathWaveFitSvg,
+  PhaseFoldedWaveSvg,
+  PriorDotplotSvg,
+  SessionStatsPanel,
+  SetComparisonSvg,
+} from './StatsVisuals';
 import {
   computeBreathWaveFit,
   computeMetricDistributions,
+  computePhaseFoldedBreathWave,
   extractSetComparisonPairs,
 } from '../sensors/statistics';
 
@@ -139,5 +146,61 @@ describe('StatsVisuals (personal-only)', () => {
     const cobraOnly = renderToStaticMarkup(<SetComparisonSvg pairs={[pairs[0]]} tone="surface" />);
     expect(cobraOnly).toContain('Set 1 vs. Set 2 · Right side');
     expect(cobraOnly).not.toContain('aria-label="Posture segment"');
+  });
+
+  it('renders PhaseFoldedWaveSvg with explicit bands vs legacy phase axis and handles variablePace cleanly', () => {
+    const samples = Array.from({ length: 49 }, (_, t) => ({
+      tSec: t,
+      bpm: 72 + 4 * Math.sin((2 * Math.PI * t) / 16),
+    }));
+    const holdSegs = [
+      {
+        index: 0,
+        label: 'Rounds',
+        kind: 'set',
+        startSec: 0,
+        endSec: 48,
+        recommendedBreaths: 3,
+        breathSec: 16,
+        isPulse: false,
+        inhaleSec: 6,
+        holdSec: 4,
+        exhaleSec: 6,
+      },
+    ];
+    const explicitFold = computePhaseFoldedBreathWave(samples, holdSegs)!;
+    const explicitHtml = renderToStaticMarkup(<PhaseFoldedWaveSvg fold={explicitFold} tone="stage" />);
+    expect(explicitHtml).toContain('sv-svg--fold');
+    expect(explicitHtml).toContain('sv-fold-band-inhale');
+    expect(explicitHtml).toContain('sv-fold-band-hold');
+    expect(explicitHtml).toContain('sv-fold-band-exhale');
+    expect(explicitHtml).toContain('sv-fold-se');
+    expect(explicitHtml).toContain('1 breath cycle (16s');
+
+    const legacyFold = computePhaseFoldedBreathWave(samples, [
+      { index: 0, label: 'Rounds', kind: 'set', startSec: 0, endSec: 48, recommendedBreaths: 3, breathSec: 16, isPulse: false },
+    ])!;
+    const legacyHtml = renderToStaticMarkup(<PhaseFoldedWaveSvg fold={legacyFold} tone="surface" />);
+    expect(legacyHtml).toContain('Cycle phase (0% → 100%');
+    expect(legacyHtml).not.toContain('sv-fold-band-hold');
+
+    const varHit: CardHit = {
+      ...makeHit('var-1', 0, 9000),
+      segments: [{ ...holdSegs[0], variablePace: true }],
+      hrSamples: samples,
+      hrSummary: {
+        startBpm: 72,
+        peakBpm: 76,
+        minBpm: 68,
+        endBpm: 72,
+        rmssdMs: 42,
+        sampleCount: 48,
+        hasRrIntervals: true,
+        contactQuality: 'good',
+      },
+    };
+    const varPanelHtml = renderToStaticMarkup(<SessionStatsPanel hit={varHit} allHits={[varHit]} tone="stage" />);
+    expect(varPanelHtml).toContain('Stats &amp; curves');
+    expect(varPanelHtml).not.toContain('Breath-wave R²');
   });
 });

@@ -119,7 +119,7 @@ describe('nadiProgression', () => {
 });
 
 describe('NadiShodhana view', () => {
-  it('renders cleanly during SSR with procedural candle flame, 8 rounds, calm deck dock, and controls', () => {
+  it('renders cleanly during SSR with hyperbolic tree, 8 rounds, calm deck dock, and controls', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
         <NadiShodhana />
@@ -128,7 +128,9 @@ describe('NadiShodhana view', () => {
     expect(html).toContain('Nadi Shodhana');
     expect(html).toContain('8 rounds');
     expect(html).not.toContain('Mic off');
-    expect(html).toContain('cf-canvas');
+    expect(html).toContain('ht-canvas');
+    expect(html).not.toContain('cf-canvas');
+    expect(html).toContain('Rest your gaze on the center vertex');
     expect(html).toContain('ns-stage-lower');
     expect(html).toContain('breath-sparkles--fullscreen');
     expect(html).not.toContain('ns-hr-halo');

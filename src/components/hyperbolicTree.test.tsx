@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createPhysicalEntropySource } from '../sensors';
+import {
+  BACK_ANGLE,
+  EDGE_RADIUS,
+  LEFT_ANGLE,
+  RIGHT_ANGLE,
+  branchTravelPoint,
+  buildCanonicalTree,
+  poincareGeodesic,
+  travelTransform,
+} from './hyperbolicMath';
+import { HyperbolicTree } from './HyperbolicTree';
+
+function angleOf(z: { x: number; y: number }): number {
+  return Math.atan2(z.y, z.x);
+}
+
+function normAngleDiff(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  return Math.abs(d);
+}
+
+describe('hyperbolic {∞, 3} tree geometry', () => {
+  it('builds a degree-3 origin vertex with exact 120° angles (left x<0, right x>0, back y<0)', () => {
+    const tree = buildCanonicalTree(3);
+    const originEdges = tree.edges.filter((e) => e.from === 0);
+    expect(originEdges).toHaveLength(3);
+
+    const left = tree.nodes[originEdges.find((e) => e.side === 'left')!.to].z;
+    const right = tree.nodes[originEdges.find((e) => e.side === 'right')!.to].z;
+    const back = tree.nodes[originEdges.find((e) => e.side === 'back')!.to].z;
+
+    expect(left.x).toBeLessThan(0);
+    expect(left.y).toBeGreaterThan(0);
+    expect(right.x).toBeGreaterThan(0);
+    expect(right.y).toBeGreaterThan(0);
+    expect(Math.abs(back.x)).toBeLessThan(1e-6);
+    expect(back.y).toBeCloseTo(-EDGE_RADIUS, 5);
+
+    expect(normAngleDiff(angleOf(left), LEFT_ANGLE)).toBeLessThan(1e-5);
+    expect(normAngleDiff(angleOf(right), RIGHT_ANGLE)).toBeLessThan(1e-5);
+    expect(normAngleDiff(angleOf(back), BACK_ANGLE)).toBeLessThan(1e-5);
+    expect(normAngleDiff(angleOf(left), angleOf(right))).toBeCloseTo((2 * Math.PI) / 3, 5);
+  });
+
+  it('keeps traveler centered at (0, 0) and preserves left/right orientation at t = 1', () => {
+    const tree = buildCanonicalTree(2);
+
+    for (const branch of ['left', 'right'] as const) {
+      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+        const traveler = branchTravelPoint(branch, t);
+        const mapped = travelTransform(traveler, branch, t);
+        expect(Math.hypot(mapped.x, mapped.y)).toBeLessThan(1e-6);
+      }
+
+      // At t = 1, old origin maps straight back to (0, -EDGE_RADIUS)
+      const backOrigin = travelTransform({ x: 0, y: 0 }, branch, 1);
+      expect(Math.abs(backOrigin.x)).toBeLessThan(1e-5);
+      expect(backOrigin.y).toBeCloseTo(-EDGE_RADIUS, 5);
+
+      // Arrived vertex's outgoing left & right children map to exact screen-left (5π/6) and screen-right (π/6)
+      const step1Edge = tree.edges.find((e) => e.from === 0 && e.side === branch)!;
+      const childLeftEdge = tree.edges.find((e) => e.from === step1Edge.to && e.side === 'left')!;
+      const childRightEdge = tree.edges.find((e) => e.from === step1Edge.to && e.side === 'right')!;
+
+      const nextLeft = travelTransform(tree.nodes[childLeftEdge.to].z, branch, 1);
+      const nextRight = travelTransform(tree.nodes[childRightEdge.to].z, branch, 1);
+
+      expect(nextLeft.x).toBeLessThan(0);
+      expect(nextRight.x).toBeGreaterThan(0);
+      expect(normAngleDiff(angleOf(nextLeft), LEFT_ANGLE)).toBeLessThan(1e-4);
+      expect(normAngleDiff(angleOf(nextRight), RIGHT_ANGLE)).toBeLessThan(1e-4);
+    }
+  });
+
+  it('computes orthogonal Poincaré geodesic arcs satisfying cx² + cy² = 1 + r²', () => {
+    const z1 = { x: -0.3, y: 0.25 };
+    const z2 = { x: 0.2, y: 0.55 };
+    const geo = poincareGeodesic(z1, z2);
+    expect(geo.kind).toBe('arc');
+    if (geo.kind === 'arc') {
+      expect(geo.cx * geo.cx + geo.cy * geo.cy).toBeCloseTo(1 + geo.radius * geo.radius, 5);
+      expect(Math.hypot(z1.x - geo.cx, z1.y - geo.cy)).toBeCloseTo(geo.radius, 5);
+      expect(Math.hypot(z2.x - geo.cx, z2.y - geo.cy)).toBeCloseTo(geo.radius, 5);
+    }
+
+    expect(poincareGeodesic({ x: 0, y: 0 }, { x: 0.4, y: 0.2 }).kind).toBe('line');
+  });
+
+  it('renders HyperbolicTree canvas cleanly during SSR', () => {
+    const html = renderToStaticMarkup(
+      <HyperbolicTree
+        entropy={createPhysicalEntropySource()}
+        plannedPhase="rest"
+        activeNostril="both"
+        phaseProgress={0}
+        breathSync="neutral"
+        liveBpm={null}
+        breathDraft={0}
+      />,
+    );
+    expect(html).toContain('ht-canvas');
+    expect(html).not.toContain('cf-canvas');
+  });
+});

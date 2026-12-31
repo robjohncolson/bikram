@@ -437,6 +437,125 @@ export function computeLinearRegression(
   return { n, slope, intercept, r, r2, tStat, df, pTwoSided };
 }
 
+export interface BreathHarmonicFit {
+  intercept: number;
+  slope: number;
+  a: number;
+  b: number;
+  rsaAmplitudeBpm: number;
+  /** R² in [0, 1] of harmonic variation over joint linearly detrended residuals. */
+  r2: number;
+  residuals: number[];
+  fitted: number[];
+}
+
+/** 4×4 Gaussian elimination with partial pivoting. Returns null if singular. */
+function solveLinear4(matrix: readonly (readonly number[])[], rhs: readonly number[]): number[] | null {
+  const m = matrix.map((row, i) => [...row, rhs[i]]);
+  for (let col = 0; col < 4; col++) {
+    let pivotRow = col;
+    let pivotAbs = Math.abs(m[col][col]);
+    for (let r = col + 1; r < 4; r++) {
+      const val = Math.abs(m[r][col]);
+      if (val > pivotAbs) {
+        pivotAbs = val;
+        pivotRow = r;
+      }
+    }
+    if (pivotAbs < 1e-10) return null;
+    if (pivotRow !== col) {
+      const tmp = m[col];
+      m[col] = m[pivotRow];
+      m[pivotRow] = tmp;
+    }
+    const pivot = m[col][col];
+    for (let j = col; j <= 4; j++) m[col][j] /= pivot;
+    for (let r = 0; r < 4; r++) {
+      if (r === col) continue;
+      const factor = m[r][col];
+      for (let j = col; j <= 4; j++) m[r][j] -= factor * m[col][j];
+    }
+  }
+  return [m[0][4], m[1][4], m[2][4], m[3][4]];
+}
+
+/**
+ * Joint 4-parameter OLS fit for [1, t, cos(omega*t), sin(omega*t)] so a linear
+ * drift cannot leak into RSA amplitude or R² on short sits.
+ */
+export function fitBreathHarmonic(
+  validSamples: readonly HeartRateSample[],
+  breathSec: number,
+): BreathHarmonicFit | null {
+  if (validSamples.length < 12 || !Number.isFinite(breathSec) || breathSec < 4) return null;
+
+  const n = validSamples.length;
+  let sumT = 0;
+  for (const s of validSamples) sumT += s.tSec;
+  const meanT = sumT / n;
+  const omega = (2 * Math.PI) / breathSec;
+
+  const gram = [
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+  ];
+  const rhs = [0, 0, 0, 0];
+
+  for (const s of validSamples) {
+    const u = s.tSec - meanT;
+    const c = Math.cos(omega * s.tSec);
+    const sin = Math.sin(omega * s.tSec);
+    const row = [1, u, c, sin];
+    for (let i = 0; i < 4; i++) {
+      rhs[i] += row[i] * s.bpm;
+      for (let j = 0; j < 4; j++) {
+        gram[i][j] += row[i] * row[j];
+      }
+    }
+  }
+
+  const theta = solveLinear4(gram, rhs);
+  if (!theta) return null;
+
+  const slope = theta[1];
+  const intercept = theta[0] - slope * meanT;
+  const a = theta[2];
+  const b = theta[3];
+
+  const residuals: number[] = [];
+  const fitted: number[] = [];
+  let totalVar = 0;
+  let fittedVar = 0;
+  for (const s of validSamples) {
+    const r = s.bpm - (intercept + slope * s.tSec);
+    const f = a * Math.cos(omega * s.tSec) + b * Math.sin(omega * s.tSec);
+    residuals.push(r);
+    fitted.push(f);
+    totalVar += r * r;
+    fittedVar += f * f;
+  }
+  if (totalVar <= 0) return null;
+
+  const rsaAmplitudeBpm = Math.round(2 * Math.hypot(a, b) * 10) / 10;
+  const r2 =
+    totalVar / n > 0.25
+      ? Math.round(Math.max(0, Math.min(1, fittedVar / totalVar)) * 100) / 100
+      : 0;
+
+  return {
+    intercept,
+    slope,
+    a,
+    b,
+    rsaAmplitudeBpm,
+    r2,
+    residuals,
+    fitted,
+  };
+}
+
 export interface BreathWaveFitPoint {
   tSec: number;
   residualBpm: number;
@@ -446,14 +565,14 @@ export interface BreathWaveFitPoint {
 export interface BreathWaveFit {
   breathSec: number;
   rsaAmplitudeBpm: number;
-  /** R² in [0, 1] of a breath-period sine wave fitted to linearly detrended HR. */
+  /** R² in [0, 1] of a breath-period sine wave fitted jointly with linear trend. */
   r2: number;
   points: BreathWaveFitPoint[];
 }
 
 /**
  * Fits a sine wave at the planned breath cycle period (omega = 2π / breathSec)
- * to linearly detrended HR samples, returning residuals + fitted curve for plotting.
+ * jointly with a linear trend [1, t, cos, sin]. Skips variable heart-paced sits.
  */
 export function computeBreathWaveFit(
   hrSamples?: readonly HeartRateSample[],
@@ -461,7 +580,7 @@ export function computeBreathWaveFit(
 ): BreathWaveFit | null {
   if (!hrSamples || !segments) return null;
   const primarySeg = segments.find((s) => s.kind !== 'rest' && !s.isPulse && s.breathSec >= 4);
-  if (!primarySeg) return null;
+  if (!primarySeg || primarySeg.variablePace) return null;
 
   const valid = hrSamples
     .filter((s) => Number.isFinite(s.bpm) && s.bpm > 0 && Number.isFinite(s.tSec))
@@ -470,56 +589,14 @@ export function computeBreathWaveFit(
   const span = valid[valid.length - 1].tSec - valid[0].tSec;
   if (span < primarySeg.breathSec * 1.8) return null;
 
-  const n = valid.length;
-  const meanT = valid.reduce((acc, s) => acc + s.tSec, 0) / n;
-  const meanY = valid.reduce((acc, s) => acc + s.bpm, 0) / n;
-  let stt = 0;
-  let sty = 0;
-  for (const s of valid) {
-    const dt = s.tSec - meanT;
-    stt += dt * dt;
-    sty += dt * (s.bpm - meanY);
-  }
-  const slope = stt > 0 ? sty / stt : 0;
-  const intercept = meanY - slope * meanT;
+  const fit = fitBreathHarmonic(valid, primarySeg.breathSec);
+  if (!fit) return null;
 
-  const omega = (2 * Math.PI) / primarySeg.breathSec;
-  let sCC = 0;
-  let sSS = 0;
-  let sCS = 0;
-  let sCR = 0;
-  let sSR = 0;
-  let totalVar = 0;
-  const residuals: number[] = [];
-  for (const s of valid) {
-    const r = s.bpm - (intercept + slope * s.tSec);
-    residuals.push(r);
-    const c = Math.cos(omega * s.tSec);
-    const sin = Math.sin(omega * s.tSec);
-    sCC += c * c;
-    sSS += sin * sin;
-    sCS += c * sin;
-    sCR += c * r;
-    sSR += sin * r;
-    totalVar += r * r;
-  }
-  const det = sCC * sSS - sCS * sCS;
-  if (det <= 1e-6 || totalVar <= 0) return null;
-
-  const a = (sSS * sCR - sCS * sSR) / det;
-  const b = (-sCS * sCR + sCC * sSR) / det;
-  const amp = Math.hypot(a, b);
-  const rsaAmplitudeBpm = Math.round(2 * amp * 10) / 10;
-
-  let fittedVar = 0;
-  const fullPts: BreathWaveFitPoint[] = [];
-  for (let i = 0; i < n; i++) {
-    const t = valid[i].tSec;
-    const f = a * Math.cos(omega * t) + b * Math.sin(omega * t);
-    fittedVar += f * f;
-    fullPts.push({ tSec: t, residualBpm: residuals[i], fittedBpm: f });
-  }
-  const r2 = totalVar / n > 0.25 ? Math.max(0, Math.min(1, fittedVar / totalVar)) : 0;
+  const fullPts: BreathWaveFitPoint[] = valid.map((s, i) => ({
+    tSec: s.tSec,
+    residualBpm: fit.residuals[i],
+    fittedBpm: fit.fitted[i],
+  }));
 
   // Downsample to at most 80 points for compact SVG rendering
   const stride = fullPts.length > 80 ? Math.ceil(fullPts.length / 80) : 1;
@@ -527,9 +604,145 @@ export function computeBreathWaveFit(
 
   return {
     breathSec: primarySeg.breathSec,
-    rsaAmplitudeBpm,
-    r2: Math.round(r2 * 100) / 100,
+    rsaAmplitudeBpm: fit.rsaAmplitudeBpm,
+    r2: fit.r2,
     points,
+  };
+}
+
+export interface PhaseFoldBin {
+  index: number;
+  centerFrac: number;
+  n: number;
+  meanBpm: number | null;
+  seBpm: number | null;
+}
+
+export interface PhaseFoldBands {
+  inhaleSec: number;
+  holdSec: number;
+  exhaleSec: number;
+  inhaleEndFrac: number;
+  holdEndFrac: number;
+  /** Mean joint-detrended HR during inhale (hold excluded). */
+  inhaleMeanBpm: number | null;
+  /** Mean joint-detrended HR during exhale (hold excluded). */
+  exhaleMeanBpm: number | null;
+}
+
+export interface PhaseFoldedBreathWave {
+  breathSec: number;
+  cycles: number;
+  bins: PhaseFoldBin[];
+  /** Present only when explicit phase durations were recorded (never guessed on legacy hits). */
+  bands?: PhaseFoldBands;
+}
+
+/**
+ * Folds joint-detrended HR across one breath cycle (0–100%) into 8 bins.
+ * Requires >= 3 full cycles and skips variable heart-paced sits.
+ */
+export function computePhaseFoldedBreathWave(
+  hrSamples?: readonly HeartRateSample[],
+  segments?: readonly SegmentSnapshot[],
+): PhaseFoldedBreathWave | null {
+  if (!hrSamples || !segments) return null;
+  const primarySeg = segments.find((s) => s.kind !== 'rest' && !s.isPulse && s.breathSec >= 4);
+  if (!primarySeg || primarySeg.variablePace) return null;
+
+  const valid = hrSamples
+    .filter((s) => Number.isFinite(s.bpm) && s.bpm > 0 && Number.isFinite(s.tSec))
+    .sort((a, b) => a.tSec - b.tSec);
+  if (valid.length < 12) return null;
+  const span = valid[valid.length - 1].tSec - valid[0].tSec;
+  if (span < primarySeg.breathSec * 3) return null;
+
+  const fit = fitBreathHarmonic(valid, primarySeg.breathSec);
+  if (!fit) return null;
+
+  const BIN_COUNT = 8;
+  const buckets: number[][] = Array.from({ length: BIN_COUNT }, () => []);
+  const inhaleVals: number[] = [];
+  const exhaleVals: number[] = [];
+
+  const hasExplicitBands =
+    typeof primarySeg.inhaleSec === 'number' &&
+    primarySeg.inhaleSec > 0 &&
+    Number.isFinite(primarySeg.inhaleSec) &&
+    typeof primarySeg.exhaleSec === 'number' &&
+    primarySeg.exhaleSec > 0 &&
+    Number.isFinite(primarySeg.exhaleSec);
+
+  const holdSec = hasExplicitBands ? Math.max(0, primarySeg.holdSec ?? 0) : 0;
+  const bandTotal = hasExplicitBands
+    ? primarySeg.inhaleSec! + holdSec + primarySeg.exhaleSec!
+    : 0;
+  const inhaleEndFrac = hasExplicitBands && bandTotal > 0 ? primarySeg.inhaleSec! / bandTotal : 0;
+  const holdEndFrac =
+    hasExplicitBands && bandTotal > 0 ? (primarySeg.inhaleSec! + holdSec) / bandTotal : 0;
+
+  const breathSec = primarySeg.breathSec;
+  for (let i = 0; i < valid.length; i++) {
+    const rel = valid[i].tSec - primarySeg.startSec;
+    const phase = (((rel % breathSec) + breathSec) % breathSec) / breathSec;
+    const r = fit.residuals[i];
+    const binIdx = Math.min(BIN_COUNT - 1, Math.floor(phase * BIN_COUNT));
+    buckets[binIdx].push(r);
+
+    if (hasExplicitBands && bandTotal > 0) {
+      if (phase < inhaleEndFrac) inhaleVals.push(r);
+      else if (phase >= holdEndFrac) exhaleVals.push(r);
+    }
+  }
+
+  let populated = 0;
+  const bins: PhaseFoldBin[] = buckets.map((vals, index) => {
+    const st = sampleStats(vals);
+    if (!st) {
+      return {
+        index,
+        centerFrac: (index + 0.5) / BIN_COUNT,
+        n: 0,
+        meanBpm: null,
+        seBpm: null,
+      };
+    }
+    populated += 1;
+    return {
+      index,
+      centerFrac: (index + 0.5) / BIN_COUNT,
+      n: st.n,
+      meanBpm: Math.round(st.mean * 100) / 100,
+      seBpm: st.n >= 2 ? Math.round((st.sd / Math.sqrt(st.n)) * 100) / 100 : null,
+    };
+  });
+
+  if (populated < 4) return null;
+
+  const bands: PhaseFoldBands | undefined =
+    hasExplicitBands && bandTotal > 0
+      ? {
+          inhaleSec: primarySeg.inhaleSec!,
+          holdSec,
+          exhaleSec: primarySeg.exhaleSec!,
+          inhaleEndFrac,
+          holdEndFrac,
+          inhaleMeanBpm:
+            inhaleVals.length > 0
+              ? Math.round((inhaleVals.reduce((s, v) => s + v, 0) / inhaleVals.length) * 10) / 10
+              : null,
+          exhaleMeanBpm:
+            exhaleVals.length > 0
+              ? Math.round((exhaleVals.reduce((s, v) => s + v, 0) / exhaleVals.length) * 10) / 10
+              : null,
+        }
+      : undefined;
+
+  return {
+    breathSec,
+    cycles: Math.floor(span / breathSec),
+    bins,
+    ...(bands ? { bands } : {}),
   };
 }
 

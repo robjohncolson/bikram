@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BreathSparkles } from '../components/BreathSparkles';
-import { CandleFlame } from '../components/CandleFlame';
+import { HyperbolicTree } from '../components/HyperbolicTree';
 import { CardTrace } from '../components/CardTrace';
 import { DrawerSheet } from '../components/DrawerSheet';
 import { useStudioChrome } from '../components/StudioChromeContext';
@@ -227,6 +227,7 @@ export function NadiShodhana() {
   const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
   const kumbhakaRef = useRef(createKumbhakaRadianceState());
   const [kumbhakaRadiance, setKumbhakaRadiance] = useState(0);
+  const usedLiveHeartPaceRef = useRef(false);
   const breathProfileRef = useRef(sensors.breathProfile);
   breathProfileRef.current = sensors.breathProfile;
 
@@ -258,6 +259,7 @@ export function NadiShodhana() {
         return step.durationSec;
       }
       const est = getHeartPhaseSec(p.countSec, p.countSec);
+      if (est.live) usedLiveHeartPaceRef.current = true;
       setHeartPaceNote(
         est.live ? `${est.phaseSec.toFixed(1)}s · ${p.countSec}♥` : `${p.countSec}s · fallback`,
       );
@@ -709,6 +711,7 @@ export function NadiShodhana() {
 
       const cycleLen = prefsRef.current.countSec * 4 + prefsRef.current.holdSec * 2;
       const roundLabel = `Nadi Shodhana · ${completedRounds} round${completedRounds === 1 ? '' : 's'}`;
+      const variablePace = usedLiveHeartPaceRef.current;
       const segments = [
         {
           index: 0,
@@ -719,6 +722,14 @@ export function NadiShodhana() {
           recommendedBreaths: Math.max(1, completedRounds > 0 ? completedRounds * 2 : Math.round((durationSec / cycleLen) * 2)),
           breathSec: prefsRef.current.countSec * 2 + prefsRef.current.holdSec,
           isPulse: false,
+          variablePace,
+          ...(!variablePace
+            ? {
+                inhaleSec: prefsRef.current.countSec,
+                holdSec: prefsRef.current.holdSec,
+                exhaleSec: prefsRef.current.countSec,
+              }
+            : {}),
         },
       ];
       const completedAt = Date.now();
@@ -770,6 +781,7 @@ export function NadiShodhana() {
     setPhaseVerdict('neutral');
     kumbhakaRef.current = createKumbhakaRadianceState();
     setKumbhakaRadiance(0);
+    usedLiveHeartPaceRef.current = false;
     setSessionTrace(null);
     setCompletedSummary(null);
     setHeartPaceNote(null);
@@ -922,6 +934,7 @@ export function NadiShodhana() {
         setCompletedSummary(null);
         kumbhakaRef.current = createKumbhakaRadianceState();
         setKumbhakaRadiance(0);
+        usedLiveHeartPaceRef.current = false;
         const first = stepsRef.current[0];
         if (first) {
           const d = latchStepDuration(first);
@@ -1307,7 +1320,7 @@ export function NadiShodhana() {
 
         <main className="ns-stage">
           <div className="ns-flame-box">
-            <CandleFlame
+            <HyperbolicTree
               entropy={sensors.entropy}
               plannedPhase={running ? snap.phase : 'rest'}
               activeNostril={running ? snap.nostril : 'both'}
@@ -1317,7 +1330,6 @@ export function NadiShodhana() {
               breathDraft={sensors.breathDraft}
               warmth={breathWarmth}
               solarize={kumbhakaRadiance}
-              bareFlame
               paused={isPausedMidSession}
               size={340}
             />
@@ -1330,7 +1342,7 @@ export function NadiShodhana() {
                   ? snap.label
                   : completedSummary
                     ? 'Closing exhale · Left nostril'
-                    : 'Soften your gaze on the candle core'}
+                    : 'Rest your gaze on the center vertex'}
               </p>
               <div className="ns-pips" aria-hidden="true">
                 {Array.from({ length: snap.pipCount }, (_, i) => (

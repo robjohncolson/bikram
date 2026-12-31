@@ -13,6 +13,10 @@ export interface SegmentSnapshot {
   recommendedBreaths: number;
   breathSec: number;
   isPulse: boolean;
+  inhaleSec?: number;
+  holdSec?: number;
+  exhaleSec?: number;
+  variablePace?: boolean;
 }
 
 export interface HeartRateSample {

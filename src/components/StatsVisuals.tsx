@@ -5,6 +5,7 @@ import {
   buildScatterPair,
   computeBreathWaveFit,
   computeMetricDistributions,
+  computePhaseFoldedBreathWave,
   describeSessionHrDrift,
   extractSetComparisonPairs,
   formatPValue,
@@ -14,6 +15,7 @@ import {
 import type {
   BreathWaveFit,
   MetricDistribution,
+  PhaseFoldedBreathWave,
   ScatterDataset,
   SessionHrDrift,
   SessionLevelTTest,
@@ -563,6 +565,173 @@ export function SetComparisonSvg({ pairs, tone = 'surface' }: SetComparisonSvgPr
   );
 }
 
+export interface PhaseFoldedWaveSvgProps {
+  fold: PhaseFoldedBreathWave;
+  tone?: 'surface' | 'stage';
+}
+
+function formatSignedBpm(v: number): string {
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
+}
+
+export function PhaseFoldedWaveSvg({ fold, tone = 'surface' }: PhaseFoldedWaveSvgProps) {
+  const populated = fold.bins.filter((b) => b.meanBpm !== null);
+  if (populated.length < 4) return null;
+
+  const w = 240;
+  const h = 76;
+  const padL = 26;
+  const padR = 10;
+  const padT = fold.bands ? 15 : 8;
+  const padB = 18;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const yMid = padT + plotH / 2;
+
+  let maxAbs = 0.8;
+  for (const b of populated) {
+    const val = Math.abs(b.meanBpm!) + (b.seBpm ?? 0);
+    if (val > maxAbs) maxAbs = val;
+  }
+  const yScale = plotH * 0.44;
+  const xAt = (frac: number) => padL + frac * plotW;
+  const yAt = (v: number) => yMid - (v / maxAbs) * yScale;
+
+  const meanLine = populated
+    .map((b) => `${xAt(b.centerFrac).toFixed(1)},${yAt(b.meanBpm!).toFixed(1)}`)
+    .join(' ');
+
+  // Build ±1 SE ribbons across contiguous runs of bins with n >= 2
+  const ribbonPaths: string[] = [];
+  let run: typeof fold.bins = [];
+  const flushRun = () => {
+    if (run.length >= 2) {
+      const upper = run.map(
+        (b) => `${xAt(b.centerFrac).toFixed(1)},${yAt(b.meanBpm! + b.seBpm!).toFixed(1)}`,
+      );
+      const lower = [...run]
+        .reverse()
+        .map((b) => `${xAt(b.centerFrac).toFixed(1)},${yAt(b.meanBpm! - b.seBpm!).toFixed(1)}`);
+      ribbonPaths.push(`M${upper.join(' L')} L${lower.join(' L')}Z`);
+    }
+    run = [];
+  };
+  for (const b of fold.bins) {
+    if (b.meanBpm !== null && b.seBpm !== null) run.push(b);
+    else flushRun();
+  }
+  flushRun();
+
+  const bands = fold.bands;
+  const statLabel =
+    bands && bands.inhaleMeanBpm !== null && bands.exhaleMeanBpm !== null
+      ? `In ${formatSignedBpm(bands.inhaleMeanBpm)} · Ex ${formatSignedBpm(bands.exhaleMeanBpm)} bpm`
+      : `${fold.cycles} cycles · ${fold.breathSec}s breath`;
+
+  return (
+    <div className="sv-card" data-tone={tone}>
+      <div className="sv-card-head">
+        <span className="sv-card-title">Cycle fold (1 breath)</span>
+        <span className="sv-card-stat">{statLabel}</span>
+      </div>
+      <svg
+        className="sv-svg sv-svg--fold"
+        viewBox={`0 0 ${w} ${h}`}
+        role="img"
+        aria-label={
+          bands
+            ? `Phase-folded breath wave across ${fold.cycles} cycles (${fold.breathSec}s): ${statLabel}`
+            : `Cycle phase-folded heart rate across ${fold.cycles} cycles (${fold.breathSec}s)`
+        }
+      >
+        {bands && (
+          <>
+            <rect
+              className="sv-fold-band-inhale"
+              x={xAt(0)}
+              y={padT}
+              width={Math.max(1, xAt(bands.inhaleEndFrac) - xAt(0))}
+              height={plotH}
+            />
+            {bands.holdSec > 0 && (
+              <rect
+                className="sv-fold-band-hold"
+                x={xAt(bands.inhaleEndFrac)}
+                y={padT}
+                width={Math.max(1, xAt(bands.holdEndFrac) - xAt(bands.inhaleEndFrac))}
+                height={plotH}
+              />
+            )}
+            <rect
+              className="sv-fold-band-exhale"
+              x={xAt(bands.holdEndFrac)}
+              y={padT}
+              width={Math.max(1, xAt(1) - xAt(bands.holdEndFrac))}
+              height={plotH}
+            />
+            <text
+              className="sv-tick-label"
+              x={(xAt(0) + xAt(bands.inhaleEndFrac)) / 2}
+              y={11}
+              textAnchor="middle"
+            >
+              In
+            </text>
+            {bands.holdSec > 0 && (
+              <text
+                className="sv-tick-label"
+                x={(xAt(bands.inhaleEndFrac) + xAt(bands.holdEndFrac)) / 2}
+                y={11}
+                textAnchor="middle"
+              >
+                Hold
+              </text>
+            )}
+            <text
+              className="sv-tick-label"
+              x={(xAt(bands.holdEndFrac) + xAt(1)) / 2}
+              y={11}
+              textAnchor="middle"
+            >
+              Ex
+            </text>
+          </>
+        )}
+        <line className="sv-axis" x1={padL} y1={yMid} x2={w - padR} y2={yMid} />
+        {ribbonPaths.map((d, i) => (
+          <path key={i} className="sv-fold-se" d={d} />
+        ))}
+        <polyline className="sv-fold-mean" points={meanLine} />
+        {populated.map((b) => (
+          <circle
+            key={b.index}
+            className="sv-fold-dot"
+            cx={xAt(b.centerFrac)}
+            cy={yAt(b.meanBpm!)}
+            r={2}
+          />
+        ))}
+        <text className="sv-tick-label" x={padL - 4} y={padT + 8} textAnchor="end">
+          +{maxAbs.toFixed(1)}
+        </text>
+        <text className="sv-tick-label" x={padL - 4} y={h - padB} textAnchor="end">
+          −{maxAbs.toFixed(1)}
+        </text>
+        <text className="sv-tick-label" x={(padL + w - padR) / 2} y={h - 3} textAnchor="middle">
+          {bands
+            ? `1 breath cycle (${fold.breathSec}s · ${fold.cycles} cycles)`
+            : `Cycle phase (0% → 100% · ${fold.cycles} cycles)`}
+        </text>
+      </svg>
+      <p className="sv-meta">
+        {bands
+          ? `Joint-detrended mean ± 1 SE (n ≥ 2 bins); inhale and exhale means exclude holds.`
+          : `Joint-detrended mean ± 1 SE (n ≥ 2 bins) folded by cycle phase.`}
+      </p>
+    </div>
+  );
+}
+
 export interface SessionStatsPanelProps {
   hit: CardHit;
   allHits: readonly CardHit[];
@@ -575,6 +744,7 @@ export function SessionStatsPanel({
   tone = 'surface',
 }: SessionStatsPanelProps) {
   const [expanded, setExpanded] = useState(false);
+  const [waveView, setWaveView] = useState<'fold' | 'time'>('fold');
 
   const isBreathCard = hit.poseOrder === 0 || hit.poseId === 'nadi-shodhana';
   const mode = isBreathCard ? 'breath' : 'poses';
@@ -585,12 +755,15 @@ export function SessionStatsPanel({
 
   const drift = isBreathCard ? describeSessionHrDrift(hit.hrSamples) : null;
   const waveFit = isBreathCard ? computeBreathWaveFit(hit.hrSamples, hit.segments) : null;
+  const phaseFold = isBreathCard ? computePhaseFoldedBreathWave(hit.hrSamples, hit.segments) : null;
   const acrossSettling = isBreathCard ? analyzeSettlingAcrossSessions(samePoseHits) : null;
   const setPairs = !isBreathCard ? extractSetComparisonPairs(hit.hrSamples, hit.segments) : [];
   const dists = computeMetricDistributions(hit, samePoseHits);
   const scatter = buildScatterPair(samePoseHits, hit.id, mode);
 
-  if (!drift && !waveFit && !acrossSettling && setPairs.length === 0 && dists.length === 0) return null;
+  if (!drift && !waveFit && !phaseFold && !acrossSettling && setPairs.length === 0 && dists.length === 0) {
+    return null;
+  }
 
   const previewDist = dists.find((d) => Boolean(d.personal)) ?? null;
   const primarySynthesis = isBreathCard
@@ -622,7 +795,35 @@ export function SessionStatsPanel({
       {expanded && (
         <div className="sv-body">
           {setPairs.length > 0 && <SetComparisonSvg pairs={setPairs} tone={tone} />}
-          {waveFit && <BreathWaveFitSvg fit={waveFit} tone={tone} />}
+          {phaseFold && waveFit ? (
+            <>
+              <div className="sv-pills" role="group" aria-label="Breath wave view">
+                <button
+                  type="button"
+                  aria-pressed={waveView === 'fold'}
+                  onClick={() => setWaveView('fold')}
+                >
+                  Cycle fold
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={waveView === 'time'}
+                  onClick={() => setWaveView('time')}
+                >
+                  Time wave
+                </button>
+              </div>
+              {waveView === 'fold' ? (
+                <PhaseFoldedWaveSvg fold={phaseFold} tone={tone} />
+              ) : (
+                <BreathWaveFitSvg fit={waveFit} tone={tone} />
+              )}
+            </>
+          ) : phaseFold ? (
+            <PhaseFoldedWaveSvg fold={phaseFold} tone={tone} />
+          ) : waveFit ? (
+            <BreathWaveFitSvg fit={waveFit} tone={tone} />
+          ) : null}
           {drift && <WithinSessionDriftCard drift={drift} tone={tone} />}
           {acrossSettling && <TTestCurveSvg test={acrossSettling} tone={tone} />}
 

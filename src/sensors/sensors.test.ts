@@ -635,8 +635,12 @@ describe('telemetry summarizers', () => {
     expect(hr.settlingDeltaBpm).toBeGreaterThanOrEqual(4);
     expect(hr.rmssdMs).toBeGreaterThan(0);
     expect(hr.rmssdEarlyMs).toBeLessThan(hr.rmssdLateMs!);
-    expect(hr.rsaAmplitudeBpm).toBeGreaterThan(6);
-    expect(hr.coherence).toBeGreaterThan(0.75);
+    expect(hr.rsaAmplitudeBpm).toBe(8.0);
+    expect(hr.coherence).toBe(1);
+
+    const variableHr = summarizeHeartRate(samples, [{ ...nadiSegs[0], variablePace: true }])!;
+    expect(variableHr.rsaAmplitudeBpm).toBeUndefined();
+    expect(variableHr.coherence).toBeUndefined();
   });
 
   it('summarizes paired standard breaths and pulse bursts with confidence', () => {

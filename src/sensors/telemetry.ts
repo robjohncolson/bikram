@@ -1,4 +1,5 @@
 import type { TimelineEvent } from '../pacer';
+import { fitBreathHarmonic } from './statistics';
 import type {
   BreathEvent,
   BreathSummary,
@@ -118,65 +119,16 @@ export function summarizeHeartRate(
     rmssdLateMs = computeRmssd(allRr.slice(mid));
   }
 
-  // RSA wave amplitude & heart–breath coherence at the active breath cycle period
+  // RSA wave amplitude & heart–breath coherence at the active breath cycle period (joint [1, t, cos, sin] OLS)
   let rsaAmplitudeBpm: number | undefined;
   let coherence: number | undefined;
   const primarySeg = segments.find((s) => s.kind !== 'rest' && !s.isPulse && s.breathSec >= 4);
-  if (primarySeg && valid.length >= 12 && timeSpanSec >= primarySeg.breathSec * 1.8) {
-    const n = valid.length;
-    let sumT = 0;
-    let sumY = 0;
-    for (const s of valid) {
-      sumT += s.tSec;
-      sumY += s.bpm;
-    }
-    const meanT = sumT / n;
-    const meanY = sumY / n;
-    let stt = 0;
-    let sty = 0;
-    for (const s of valid) {
-      const dt = s.tSec - meanT;
-      stt += dt * dt;
-      sty += dt * (s.bpm - meanY);
-    }
-    const slope = stt > 0 ? sty / stt : 0;
-    const intercept = meanY - slope * meanT;
-
-    const omega = (2 * Math.PI) / primarySeg.breathSec;
-    let sCC = 0;
-    let sSS = 0;
-    let sCS = 0;
-    let sCR = 0;
-    let sSR = 0;
-    let totalVar = 0;
-    for (const s of valid) {
-      const r = s.bpm - (intercept + slope * s.tSec);
-      const c = Math.cos(omega * s.tSec);
-      const sin = Math.sin(omega * s.tSec);
-      sCC += c * c;
-      sSS += sin * sin;
-      sCS += c * sin;
-      sCR += c * r;
-      sSR += sin * r;
-      totalVar += r * r;
-    }
-    const det = sCC * sSS - sCS * sCS;
-    if (det > 1e-6 && totalVar > 0) {
-      const a = (sSS * sCR - sCS * sSR) / det;
-      const b = (-sCS * sCR + sCC * sSR) / det;
-      const amp = Math.hypot(a, b);
-      rsaAmplitudeBpm = Math.round(2 * amp * 10) / 10;
-      const totalMeanSq = totalVar / n;
-      if (totalMeanSq > 0.25) {
-        let fittedVar = 0;
-        for (const s of valid) {
-          const f = a * Math.cos(omega * s.tSec) + b * Math.sin(omega * s.tSec);
-          fittedVar += f * f;
-        }
-        coherence = Math.round(Math.max(0, Math.min(1, fittedVar / totalVar)) * 100) / 100;
-      } else {
-        coherence = 0;
-      }
+  if (primarySeg && !primarySeg.variablePace && valid.length >= 12 && timeSpanSec >= primarySeg.breathSec * 1.8) {
+    const sortedValid = [...valid].sort((a, b) => a.tSec - b.tSec);
+    const fit = fitBreathHarmonic(sortedValid, primarySeg.breathSec);
+    if (fit) {
+      rsaAmplitudeBpm = fit.rsaAmplitudeBpm;
+      coherence = fit.r2;
     }
   }
 

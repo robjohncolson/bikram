@@ -8,8 +8,10 @@ import {
   computeBreathWaveFit,
   computeLinearRegression,
   computeMetricDistributions,
+  computePhaseFoldedBreathWave,
   describeSessionHrDrift,
   extractSetComparisonPairs,
+  fitBreathHarmonic,
   normalCdf,
   oneSampleTTest,
   studentTCdf,
@@ -224,7 +226,7 @@ describe('statistics engine (personal-only & session-level rigor)', () => {
     expect(cmp.pTwoSided).toBeLessThan(0.01);
   });
 
-  it('fits a breath-period sine wave to detrended HR and splits posture vs breath metric families', () => {
+  it('uses joint [1, t, cos, sin] OLS (exact 8.0 bpm) and computes 8-bin phase fold with hold exclusion', () => {
     const breathSec = 12;
     const segs = [
       { index: 0, label: 'Rounds', kind: 'set', startSec: 0, endSec: 48, recommendedBreaths: 4, breathSec, isPulse: false },
@@ -233,11 +235,73 @@ describe('statistics engine (personal-only & session-level rigor)', () => {
       tSec: i,
       bpm: 72 + 4 * Math.sin((2 * Math.PI * i) / breathSec),
     }));
-    const fit = computeBreathWaveFit(sineSamples, segs)!;
-    expect(fit.r2).toBeGreaterThan(0.95);
-    expect(fit.rsaAmplitudeBpm).toBeGreaterThan(7.5);
-    expect(fit.rsaAmplitudeBpm).toBeLessThan(8.2);
+    const harmonic = fitBreathHarmonic(sineSamples, breathSec)!;
+    expect(harmonic.rsaAmplitudeBpm).toBe(8.0);
+    expect(harmonic.r2).toBe(1);
+
+    const driftingSine = Array.from({ length: 48 }, (_, i) => ({
+      tSec: i,
+      bpm: 76 - (8 * i) / 47 + 4 * Math.sin((2 * Math.PI * i) / breathSec),
+    }));
+    const fit = computeBreathWaveFit(driftingSine, segs)!;
+    expect(fit.r2).toBe(1);
+    expect(fit.rsaAmplitudeBpm).toBe(8.0);
     expect(fit.points.length).toBeGreaterThan(20);
+
+    // Variable heart-paced sits skip both fixed-period sine fit and phase fold
+    const varSegs = [{ ...segs[0], variablePace: true }];
+    expect(computeBreathWaveFit(driftingSine, varSegs)).toBeNull();
+    expect(computePhaseFoldedBreathWave(driftingSine, varSegs)).toBeNull();
+
+    // Strict 3-cycle gate for phase fold
+    const shortSamples = driftingSine.slice(0, 30); // span = 29s < 36s (3 * 12s)
+    expect(computePhaseFoldedBreathWave(shortSamples, segs)).toBeNull();
+
+    // Legacy hit (no inhaleSec/holdSec/exhaleSec) omits bands
+    const legacyFold = computePhaseFoldedBreathWave(driftingSine, segs)!;
+    expect(legacyFold.cycles).toBeGreaterThanOrEqual(3);
+    expect(legacyFold.bins).toHaveLength(8);
+    expect(legacyFold.bins.every((b) => b.seBpm !== null)).toBe(true);
+    expect(legacyFold.bands).toBeUndefined();
+
+    // Explicit inhale/hold/exhale bands exclude hold samples from inhale & exhale means
+    const holdBreathSec = 16; // 6:4:6
+    const holdSegs = [
+      {
+        index: 0,
+        label: 'Rounds',
+        kind: 'set',
+        startSec: 0,
+        endSec: 64,
+        recommendedBreaths: 4,
+        breathSec: holdBreathSec,
+        isPulse: false,
+        inhaleSec: 6,
+        holdSec: 4,
+        exhaleSec: 6,
+      },
+    ];
+    const holdSamples = Array.from({ length: 65 }, (_, t) => {
+      const ph = t % holdBreathSec;
+      // +2 during inhale (0..5), +20 spike ONLY during hold (6..9), -2 during exhale (10..15)
+      const wave = ph < 6 ? 2 : ph < 10 ? 20 : -2;
+      return { tSec: t, bpm: 74 + wave };
+    });
+    const holdFold = computePhaseFoldedBreathWave(holdSamples, holdSegs)!;
+    expect(holdFold.bands).toBeDefined();
+    expect(holdFold.bands!.holdSec).toBe(4);
+    expect(holdFold.bands!.inhaleMeanBpm).toBeGreaterThan(holdFold.bands!.exhaleMeanBpm!);
+    // Hold spike shifts the joint intercept upward, NOT the inhale − exhale gap (which stays ~4 bpm)
+    expect(holdFold.bands!.inhaleMeanBpm! - holdFold.bands!.exhaleMeanBpm!).toBeCloseTo(4, 0);
+
+    const calmHoldSamples = Array.from({ length: 65 }, (_, t) => {
+      const ph = t % holdBreathSec;
+      const wave = ph < 6 ? 2 : ph < 10 ? 0 : -2;
+      return { tSec: t, bpm: 74 + wave };
+    });
+    const calmHoldFold = computePhaseFoldedBreathWave(calmHoldSamples, holdSegs)!;
+    expect(calmHoldFold.bands!.inhaleMeanBpm).toBeGreaterThan(0);
+    expect(calmHoldFold.bands!.exhaleMeanBpm).toBeLessThan(0);
 
     const flatFit = computeBreathWaveFit(
       Array.from({ length: 48 }, (_, i) => ({ tSec: i, bpm: 72 })),

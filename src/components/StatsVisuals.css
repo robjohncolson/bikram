@@ -209,6 +209,52 @@
   height: 76px;
 }
 
+.sv-svg--fold {
+  width: 100%;
+  height: 76px;
+}
+
+.sv-fold-band-inhale {
+  fill: color-mix(in srgb, var(--stretches) 10%, transparent);
+}
+
+.sv-fold-band-hold {
+  fill: color-mix(in srgb, var(--text-faint) 10%, transparent);
+}
+
+.sv-fold-band-exhale {
+  fill: color-mix(in srgb, var(--ember) 10%, transparent);
+}
+
+.sv-fold-se {
+  fill: color-mix(in srgb, var(--ember) 22%, transparent);
+  stroke: none;
+}
+
+.sv-fold-mean {
+  fill: none;
+  stroke: var(--ember);
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sv-fold-dot {
+  fill: var(--ember);
+}
+
+.sv-card[data-tone='stage'] .sv-fold-mean {
+  stroke: var(--cm-ember);
+}
+
+.sv-card[data-tone='stage'] .sv-fold-dot {
+  fill: var(--cm-ember);
+}
+
+.sv-card[data-tone='stage'] .sv-fold-se {
+  fill: color-mix(in srgb, var(--cm-ember) 24%, transparent);
+}
+
 .sv-set1-line {
   fill: none;
   stroke: var(--text-faint);
