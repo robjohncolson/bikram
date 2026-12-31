@@ -2,10 +2,14 @@ export type {
   Zone2Track,
   ZoneBand,
   Zone2CueMode,
+  Zone2AudioMode,
+  Zone2PaceUnit,
+  Zone2LockKind,
   Zone2Estimator,
   Zone2ContactQuality,
   Zone2DurationMin,
   Zone2Session,
+  Zone2RoutePoint,
   Zone2Prefs,
   Zone2HrSample,
 } from './types';
@@ -64,4 +68,56 @@ export {
 } from './store';
 
 export { dominantConfidence, breathsPerMin, formatMmSs, formatPct } from './summarize';
-export { playZone2Cue, ZONE2_BREATH_GATE_MS, ZONE2_VOICE_GATE_MS } from './cues';
+export {
+  playZone2Cue,
+  playZone2TurnaroundCue,
+  playZone2OffPathCue,
+  ZONE2_BREATH_GATE_MS,
+  ZONE2_VOICE_GATE_MS,
+  ZONE2_TURNAROUND_GATE_MS,
+} from './cues';
+
+export {
+  ZONE2_BREATH_MIN,
+  ZONE2_HR_ONLY_STAR_MS,
+  breathRhythmSteady,
+  recentBreathRate,
+  evaluateLockIn,
+  createStarEarner,
+} from './lockIn';
+export type { LockInInput, LockInState, StarEarner, StarEarnSnapshot } from './lockIn';
+
+export {
+  beatMsFromBpm,
+  clampSynthBpm,
+  smoothBpm,
+  activeStarSlots,
+  notesForBeat,
+  synthMixFor,
+} from './starSynthMath';
+export { createStarSynth } from './starSynth';
+export type { StarSynthHandle } from './starSynth';
+
+export {
+  GPS_MAX_ACCURACY_M,
+  GPS_MIN_DISPLACEMENT_M,
+  GPS_OFF_PATH_M,
+  GPS_RETURN_NEAR_M,
+  GPS_OFF_PATH_COOLDOWN_MS,
+  haversineMeters,
+  bearingDeg,
+  acceptGpsFix,
+  cumulativeDistanceMeters,
+  paceMinutes,
+  formatPace,
+  shouldFireTurnaround,
+  nearestTrackIndex,
+  distanceToTrackMeters,
+  returnDistanceMeters,
+  nextReturnWaypoint,
+  downsampleRoute,
+  mapsDirUrl,
+} from './gps';
+export type { GpsFix } from './gps';
+
+export { googleMapsApiKey, loadGoogleMaps } from './maps';

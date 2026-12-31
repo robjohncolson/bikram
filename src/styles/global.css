@@ -34,6 +34,12 @@
   --zone-below: #8a5a12;
   --zone-in: #1f6b45;
   --zone-above: #9b2c2c;
+  --zone-star: #f0d7a2;
+  --zone-star-dim: #8a7350;
+  --zone-route: #1f6b45;
+  --zone-route-out: #8a5a12;
+  --zone-pocket: #000000;
+  --zone-pocket-text: #f4efe6;
 
   /* Class mode stays warm-dark in both themes. */
   --cm-bg: #16110d;
@@ -130,6 +136,12 @@
     --zone-below: #e0b15a;
     --zone-in: #8ddeb4;
     --zone-above: #f0a0a0;
+    --zone-star: #f3ddb0;
+    --zone-star-dim: #8d7a58;
+    --zone-route: #8ddeb4;
+    --zone-route-out: #e0b15a;
+    --zone-pocket: #000000;
+    --zone-pocket-text: #f4efe6;
 
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.25);
     --shadow-pop: 0 2px 6px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.45);

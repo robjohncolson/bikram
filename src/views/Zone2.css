@@ -288,6 +288,109 @@
   color: var(--zone-below);
 }
 
+.z2-starfield {
+  width: 100%;
+  height: 180px;
+  border-radius: var(--radius-md);
+  background: var(--zone-pocket);
+}
+
+.z2-starfield-compact {
+  height: 120px;
+}
+
+.z2-lock,
+.z2-stars {
+  margin: 0;
+  font-weight: 650;
+}
+
+.z2-lock[data-kind='hr-breath'],
+.z2-lock[data-kind='hr'] {
+  color: var(--zone-in);
+}
+
+.z2-lock[data-kind='none'] {
+  color: var(--zone-below);
+}
+
+.z2-map,
+.z2-map-google,
+.z2-map-fallback {
+  width: 100%;
+}
+
+.z2-map-google,
+.z2-map-fallback {
+  height: 180px;
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+
+.z2-map-out {
+  fill: none;
+  stroke: var(--zone-route-out);
+  stroke-width: 3;
+}
+
+.z2-map-back {
+  fill: none;
+  stroke: var(--zone-route);
+  stroke-width: 3;
+}
+
+.z2-map-start,
+.z2-map-live {
+  fill: var(--zone-route);
+}
+
+.z2-map-turn {
+  fill: var(--zone-below);
+}
+
+.z2-map-arrow {
+  fill: var(--text);
+}
+
+.z2-map-link {
+  color: var(--text-soft);
+}
+
+.z2-pocket {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: var(--zone-pocket);
+  color: var(--zone-pocket-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  touch-action: none;
+}
+
+.z2-pocket .z2-starfield {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  border-radius: 0;
+}
+
+.z2-pocket-bpm {
+  position: relative;
+  margin: 0;
+  font-size: 96px;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+.z2-pocket-time,
+.z2-pocket-hint {
+  position: relative;
+  margin: 0;
+}
+
 @media (min-width: 520px) {
   .z2-boxes {
     grid-template-columns: repeat(4, minmax(0, 1fr));

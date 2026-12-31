@@ -4,6 +4,9 @@ import type { MicSourceKind } from '../sensors/SensorsContext';
 export type Zone2Track = 'prescriptive_zone2';
 export type ZoneBand = 'below' | 'in' | 'above';
 export type Zone2CueMode = 'chimes' | 'voice' | 'off';
+export type Zone2AudioMode = 'synth-cues' | 'cues' | 'silent';
+export type Zone2PaceUnit = 'mi' | 'km';
+export type Zone2LockKind = 'none' | 'hr' | 'hr-breath';
 export type Zone2Estimator = 'karvonen' | 'hrmax';
 export type Zone2ContactQuality = 'good' | 'degraded' | 'unknown';
 export type Zone2DurationMin = 30 | 35 | 40 | 45;
@@ -43,6 +46,26 @@ export interface Zone2Session {
   rrAvailable: boolean;
   completedPrescription: boolean;
   manual: boolean;
+  /** Fraction of elapsed time with HR + steady breath lock. Null on older sessions. */
+  pctBreathLocked?: number | null;
+  /** Fraction of elapsed time locked on heart rate only, when the mic was faint or off. */
+  pctHrOnlyLocked?: number | null;
+  /** Descriptive Star Synth notes earned this session. Not a score. */
+  starsEarned?: number;
+  gpsEnabled?: boolean;
+  distanceMeters?: number | null;
+  turnaroundAtSec?: number | null;
+  returnedNearStart?: boolean;
+  /** Downsampled local route. Never written into the Markdown export. */
+  routePoints?: Zone2RoutePoint[];
+}
+
+export interface Zone2RoutePoint {
+  lat: number;
+  lng: number;
+  ts: number;
+  hr: number | null;
+  inZone: boolean;
 }
 
 export interface Zone2Prefs {
@@ -56,6 +79,12 @@ export interface Zone2Prefs {
   maxHr: number | null;
   estimator: Zone2Estimator;
   cueMode: Zone2CueMode;
+  audioMode: Zone2AudioMode;
+  synthVolume: number;
+  hrOnlyFallback: boolean;
+  turnaroundRatio: number;
+  gpsPreferred: boolean;
+  paceUnit: Zone2PaceUnit;
   strictInZoneCountdown: boolean;
   breathPaceMax: number;
 }

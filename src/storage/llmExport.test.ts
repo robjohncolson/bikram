@@ -295,6 +295,35 @@ describe('buildLlmContextMarkdown', () => {
     expect(mixed).toContain('Avg HR:** 128.0 bpm');
     expect(mixed).not.toContain('190.0');
 
+    const routed = buildLlmContextMarkdown([breath, cobra], {
+      scopeLabel: 'All sessions',
+      exportedAt: '2026-12-31T12:00:00.000Z',
+      labelForHit: (h) => (h.poseId === 'cobra' ? '#16 Cobra Pose' : 'Card 0 · Nadi Shodhana'),
+      zone2Sessions: [
+        {
+          ...zone2,
+          pctBreathLocked: 0.7,
+          pctHrOnlyLocked: 0.1,
+          starsEarned: 12,
+          gpsEnabled: true,
+          distanceMeters: 2400,
+          turnaroundAtSec: 900,
+          returnedNearStart: true,
+          routePoints: [{ lat: 42.36, lng: -71.06, ts: 1, hr: 128, inZone: true }],
+        },
+      ],
+      zone2WeeklyTarget: 4,
+    });
+    expect(routed).toContain('Route: 2400 m · turnaround at 900s · returned near start');
+    expect(routed).toContain('Star Synth notes 12 (descriptive, not a score)');
+    expect(routed).not.toContain('42.36');
+    expect(routed).not.toContain('-71.06');
+    const routedCard0 = routed.slice(
+      routed.indexOf('### Card 0 · Breathwork Baselines'),
+      routed.indexOf('### 26 & 2 Per-Posture Baselines'),
+    );
+    expect(routedCard0).toBe(card0);
+
     const mixedCard0 = mixed.slice(
       mixed.indexOf('### Card 0 · Breathwork Baselines'),
       mixed.indexOf('### 26 & 2 Per-Posture Baselines'),

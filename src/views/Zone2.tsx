@@ -1,35 +1,65 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Zone2Pocket } from '../components/Zone2Pocket';
+import { Zone2RouteMap } from '../components/Zone2RouteMap';
+import { Zone2Starfield } from '../components/Zone2Starfield';
 import { createWakeLock } from '../pacer/wakelock';
 import { useSensors } from '../sensors';
 import type { BreathProbeConfidence } from '../sensors/breathProbe';
 import { getAllCardHits, localDateKey, scheduleLiveLogSync } from '../storage';
 import {
+  GPS_OFF_PATH_COOLDOWN_MS,
+  GPS_OFF_PATH_M,
+  GPS_RETURN_NEAR_M,
+  acceptGpsFix,
+  bearingDeg,
   buildWeekBoxes,
   completedPrescriptionFor,
+  createStarEarner,
+  createStarSynth,
   createZone2Engine,
+  cumulativeDistanceMeters,
   deleteZone2Session,
+  distanceToTrackMeters,
   dominantConfidence,
+  downsampleRoute,
+  evaluateLockIn,
+  recentBreathRate,
   formatMmSs,
+  formatPace,
   formatPct,
   getAllZone2Sessions,
+  haversineMeters,
   loadZone2Prefs,
   manualSessionId,
   nextOpenBoxIndex,
+  nextReturnWaypoint,
+  paceMinutes,
   playZone2Cue,
+  playZone2OffPathCue,
+  playZone2TurnaroundCue,
+  returnDistanceMeters,
   saveZone2Prefs,
+  shouldFireTurnaround,
   suggestZoneBounds,
   upsertZone2Session,
   weekIsComplete,
   weekKeyFor,
   zoneBoundsReady,
+  ZONE2_BREATH_MIN,
 } from '../zone2';
 import type {
+  GpsFix,
+  LockInState,
+  StarEarner,
+  StarSynthHandle,
+  Zone2AudioMode,
   Zone2CueMode,
   Zone2DurationMin,
   Zone2Engine,
   Zone2LiveSnapshot,
   Zone2Prefs,
+  Zone2RoutePoint,
   Zone2Session,
 } from '../zone2';
 import './Zone2.css';
@@ -37,6 +67,11 @@ import './Zone2.css';
 type Phase = 'idle' | 'live' | 'paused' | 'cooldown' | 'review';
 
 const DURATIONS: Zone2DurationMin[] = [30, 35, 40, 45];
+const AUDIO_MODES: Array<{ id: Zone2AudioMode; label: string }> = [
+  { id: 'synth-cues', label: 'Star Synth + Cues' },
+  { id: 'cues', label: 'Cues Only' },
+  { id: 'silent', label: 'Silent' },
+];
 
 function emptyConfidence(): Record<BreathProbeConfidence, number> {
   return { clear: 0, faint: 0, noisy: 0 };
@@ -50,6 +85,19 @@ function bandCopy(band: Zone2LiveSnapshot['band'], dropout: boolean): string {
   return 'Waiting for heart rate';
 }
 
+function effectiveCueMode(prefs: Zone2Prefs): Zone2CueMode {
+  if (prefs.audioMode === 'silent') return 'off';
+  return prefs.cueMode === 'off' ? 'chimes' : prefs.cueMode;
+}
+
+const IDLE_LOCK: LockInState = {
+  locked: false,
+  kind: 'none',
+  hrInZone: false,
+  breathSteady: false,
+  label: 'Adjust Pace',
+};
+
 export function Zone2() {
   const sensors = useSensors();
   const [prefs, setPrefs] = useState<Zone2Prefs>(() => loadZone2Prefs());
@@ -61,11 +109,27 @@ export function Zone2() {
   const [breathConfidence, setBreathConfidence] = useState<BreathProbeConfidence | null>(null);
   const [cooldownLeft, setCooldownLeft] = useState(60);
   const [status, setStatus] = useState<string | null>(null);
+  const [lock, setLock] = useState<LockInState>(IDLE_LOCK);
+  const [starsEarned, setStarsEarned] = useState(0);
+  const [beatPhase, setBeatPhase] = useState(0);
+  const [showMap, setShowMap] = useState(false);
+  const [pocket, setPocket] = useState(false);
+  const [returnMode, setReturnMode] = useState(false);
+  const [routeNote, setRouteNote] = useState<string | null>(null);
+  const [startPoint, setStartPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [turnaroundPoint, setTurnaroundPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [currentPoint, setCurrentPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [headingDeg, setHeadingDeg] = useState<number | null>(null);
+  const [outbound, setOutbound] = useState<Zone2RoutePoint[]>([]);
+  const [returning, setReturning] = useState<Zone2RoutePoint[]>([]);
+  const [distanceMeters, setDistanceMeters] = useState(0);
 
   const engineRef = useRef<Zone2Engine | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const startedAtRef = useRef(0);
   const audioRef = useRef<AudioContext | null>(null);
+  const synthRef = useRef<StarSynthHandle | null>(null);
+  const earnerRef = useRef<StarEarner>(createStarEarner());
   const breathGateUntilRef = useRef(0);
   const breathEventsRef = useRef<number[]>([]);
   const confidenceCountsRef = useRef(emptyConfidence());
@@ -80,6 +144,20 @@ export function Zone2() {
   const wakeRef = useRef<ReturnType<typeof createWakeLock> | null>(null);
   const phaseRef = useRef<Phase>('idle');
   phaseRef.current = phase;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const watchIdRef = useRef<number | null>(null);
+  const lastFixRef = useRef<GpsFix | null>(null);
+  const outboundRef = useRef<Zone2RoutePoint[]>([]);
+  const returnRef = useRef<Zone2RoutePoint[]>([]);
+  const startRef = useRef<{ lat: number; lng: number } | null>(null);
+  const returnModeRef = useRef(false);
+  const turnaroundFiredRef = useRef(false);
+  const turnaroundAtRef = useRef<number | null>(null);
+  const returnedNearRef = useRef(false);
+  const lastOffPathAtRef = useRef<number | null>(null);
+  const gpsEnabledRef = useRef(false);
+  const breathConfidenceRef = useRef<BreathProbeConfidence | null>(null);
 
   const weekKey = weekKeyFor(Date.now());
   const boxes = useMemo(
@@ -116,17 +194,26 @@ export function Zone2() {
     };
   }, []);
 
+  const stopGps = useCallback(() => {
+    if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+    }
+    watchIdRef.current = null;
+  }, []);
+
   useEffect(() => {
-    const lock = createWakeLock();
-    wakeRef.current = lock;
+    const lockWake = createWakeLock();
+    wakeRef.current = lockWake;
     return () => {
-      lock.dispose();
+      lockWake.dispose();
+      stopGps();
+      synthRef.current?.stop();
       if (audioRef.current) {
         void audioRef.current.close().catch(() => {});
         audioRef.current = null;
       }
     };
-  }, []);
+  }, [stopGps]);
 
   const persistPrefs = useCallback((next: Zone2Prefs) => {
     setPrefs(saveZone2Prefs(next));
@@ -134,11 +221,158 @@ export function Zone2() {
 
   const fireCue = useCallback(
     async (kind: 'above' | 'below' | 'back' | 'done') => {
-      const gate = await playZone2Cue(kind, prefs.cueMode, audioRef.current);
+      const gate = await playZone2Cue(kind, effectiveCueMode(prefsRef.current), audioRef.current);
       if (gate > 0) breathGateUntilRef.current = Date.now() + gate;
     },
-    [prefs.cueMode],
+    [],
   );
+
+  const refreshLock = useCallback((now: number, paused: boolean) => {
+    const engine = engineRef.current;
+    const liveSnap = engine?.snapshot() ?? null;
+    const breathRate = recentBreathRate(breathEventsRef.current, now);
+    const nextLock = evaluateLockIn({
+      cueBand: liveSnap?.cueBand ?? null,
+      dropout: liveSnap?.dropout ?? true,
+      breathRate,
+      breathEvents: breathEventsRef.current,
+      now,
+      confidence: breathConfidenceRef.current,
+      micActive: sensors.micActive,
+      hrOnlyFallback: prefsRef.current.hrOnlyFallback,
+      breathMin: ZONE2_BREATH_MIN,
+      breathMax: prefsRef.current.breathPaceMax,
+    });
+    const earned = earnerRef.current.tick(now, nextLock, breathGainedRef.current, paused);
+    setLock(nextLock);
+    setStarsEarned(earned.starsEarned);
+    setLiveBreaths(breathRate === null ? null : Math.round(breathRate));
+    const bpm = liveSnap?.bpm ?? liveBpmRef.current;
+    if (bpm) {
+      const beatMs = 60000 / bpm;
+      setBeatPhase((now % beatMs) / beatMs);
+    }
+    synthRef.current?.setState({
+      bpm,
+      lockKind: nextLock.kind,
+      dropout: liveSnap?.dropout ?? false,
+      starsEarned: earned.starsEarned,
+      shimmer: earnerRef.current.consumeShimmer(),
+      silent: prefsRef.current.audioMode !== 'synth-cues' || paused,
+    });
+    return nextLock;
+  }, [sensors.micActive]);
+
+  const maybeTurnaround = useCallback(
+    async (elapsedSec: number) => {
+      if (!gpsEnabledRef.current) return;
+      const target = prefsRef.current.targetDurationMin * 60;
+      if (
+        !shouldFireTurnaround(
+          elapsedSec,
+          target,
+          prefsRef.current.turnaroundRatio,
+          turnaroundFiredRef.current,
+        )
+      ) {
+        return;
+      }
+      turnaroundFiredRef.current = true;
+      turnaroundAtRef.current = elapsedSec;
+      returnModeRef.current = true;
+      setReturnMode(true);
+      const here = lastFixRef.current;
+      if (here) setTurnaroundPoint({ lat: here.lat, lng: here.lng });
+      const gate = await playZone2TurnaroundCue(effectiveCueMode(prefsRef.current), audioRef.current);
+      if (gate > 0) breathGateUntilRef.current = Date.now() + gate;
+      navigator.vibrate?.([200, 100, 200, 100, 400]);
+      setRouteNote('Halfway — turn around and head back the way you came.');
+    },
+    [],
+  );
+
+  const onGpsFix = useCallback(
+    (fix: GpsFix) => {
+      if (phaseRef.current !== 'live') return;
+      if (!acceptGpsFix(lastFixRef.current, fix)) return;
+      lastFixRef.current = fix;
+      if (!startRef.current) {
+        startRef.current = { lat: fix.lat, lng: fix.lng };
+        setStartPoint(startRef.current);
+      }
+      const engine = engineRef.current;
+      const liveSnap = engine?.snapshot();
+      const point: Zone2RoutePoint = {
+        lat: fix.lat,
+        lng: fix.lng,
+        ts: fix.ts,
+        hr: liveSnap?.bpm ?? liveBpmRef.current,
+        inZone: liveSnap?.cueBand === 'in' && !liveSnap.dropout,
+      };
+      if (returnModeRef.current) {
+        returnRef.current = [...returnRef.current, point];
+        setReturning(returnRef.current);
+      } else {
+        outboundRef.current = [...outboundRef.current, point];
+        setOutbound(outboundRef.current);
+      }
+      setCurrentPoint({ lat: fix.lat, lng: fix.lng });
+      const path = [...outboundRef.current, ...returnRef.current];
+      setDistanceMeters(cumulativeDistanceMeters(path));
+      const start = startRef.current;
+      if (returnModeRef.current && start) {
+        const waypoint = nextReturnWaypoint(outboundRef.current, fix, start);
+        setHeadingDeg(fix.heading ?? bearingDeg(fix, waypoint));
+        if (haversineMeters(fix, start) <= GPS_RETURN_NEAR_M) returnedNearRef.current = true;
+        const off = distanceToTrackMeters(outboundRef.current, fix);
+        const now = Date.now();
+        if (
+          off !== null &&
+          off > GPS_OFF_PATH_M &&
+          (lastOffPathAtRef.current === null || now - lastOffPathAtRef.current >= GPS_OFF_PATH_COOLDOWN_MS)
+        ) {
+          lastOffPathAtRef.current = now;
+          setRouteNote('You are off the outbound path. Ease back toward the recorded route.');
+          void playZone2OffPathCue(effectiveCueMode(prefsRef.current), audioRef.current).then((gate) => {
+            if (gate > 0) breathGateUntilRef.current = Date.now() + gate;
+          });
+        }
+      } else if (outboundRef.current.length >= 2) {
+        const prev = outboundRef.current[outboundRef.current.length - 2];
+        setHeadingDeg(fix.heading ?? bearingDeg(prev, fix));
+      }
+    },
+    [],
+  );
+
+  const startGps = useCallback(() => {
+    if (!prefsRef.current.gpsPreferred) {
+      gpsEnabledRef.current = false;
+      setRouteNote('Indoor / No GPS');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      gpsEnabledRef.current = false;
+      setRouteNote('GPS is unavailable on this browser. The session can continue indoors.');
+      return;
+    }
+    gpsEnabledRef.current = true;
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        onGpsFix({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          ts: pos.timestamp,
+          heading: pos.coords.heading,
+        });
+      },
+      () => {
+        setRouteNote('GPS permission was declined. Zone 2 coaching continues without the route.');
+      },
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 },
+    );
+  }, [onGpsFix]);
 
   useEffect(() => {
     const unsubHr = sensors.subscribeHrPackets((pkt) => {
@@ -155,6 +389,7 @@ export function Zone2() {
     const unsubBreath = sensors.subscribeBreathFrames((frame) => {
       if (Date.now() < breathGateUntilRef.current) return;
       if (phaseRef.current !== 'live' && phaseRef.current !== 'paused') return;
+      breathConfidenceRef.current = frame.confidence;
       setBreathConfidence(frame.confidence);
       confidenceCountsRef.current[frame.confidence] += 1;
       if (lastBreathCountRef.current === null) {
@@ -168,7 +403,10 @@ export function Zone2() {
       }
       const cutoff = Date.now() - 60_000;
       breathEventsRef.current = breathEventsRef.current.filter((t) => t >= cutoff);
-      if (phaseRef.current === 'live') setLiveBreaths(breathEventsRef.current.length);
+      if (phaseRef.current === 'live') {
+        const rate = recentBreathRate(breathEventsRef.current, Date.now());
+        setLiveBreaths(rate === null ? null : Math.round(rate));
+      }
     });
     return () => {
       unsubHr();
@@ -181,12 +419,16 @@ export function Zone2() {
     const id = window.setInterval(() => {
       const engine = engineRef.current;
       if (!engine) return;
-      const cue = engine.onTick(Date.now());
-      setSnap(engine.snapshot());
+      const now = Date.now();
+      const cue = engine.onTick(now);
+      const liveSnap = engine.snapshot();
+      setSnap(liveSnap);
+      refreshLock(now, false);
+      void maybeTurnaround(liveSnap.elapsedSec);
       if (cue) void fireCue(cue);
     }, 250);
     return () => window.clearInterval(id);
-  }, [fireCue, phase]);
+  }, [fireCue, maybeTurnaround, phase, refreshLock]);
 
   useEffect(() => {
     if (phase !== 'cooldown') return;
@@ -203,11 +445,12 @@ export function Zone2() {
     return () => window.clearInterval(id);
   }, [phase]);
 
-  function ensureAudio(): void {
-    if (audioRef.current) return;
+  function ensureAudio(): AudioContext | null {
+    if (audioRef.current) return audioRef.current;
     const Ctor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctor) return;
+    if (!Ctor) return null;
     audioRef.current = new Ctor();
+    return audioRef.current;
   }
 
   function beginSession(): void {
@@ -216,7 +459,14 @@ export function Zone2() {
       setStatus('Set your Zone 2 bounds before starting.');
       return;
     }
-    ensureAudio();
+    const ctx = ensureAudio();
+    void ctx?.resume().catch(() => {});
+    if (ctx) {
+      synthRef.current = createStarSynth(ctx);
+      void synthRef.current.unlock();
+      synthRef.current.setVolume(prefs.synthVolume);
+      if (prefs.audioMode === 'synth-cues') synthRef.current.start();
+    }
     const now = Date.now();
     sessionIdRef.current = crypto.randomUUID();
     startedAtRef.current = now;
@@ -226,6 +476,29 @@ export function Zone2() {
     lastBreathCountRef.current = null;
     breathGainedRef.current = 0;
     hrAfterRef.current = null;
+    earnerRef.current.reset();
+    lastFixRef.current = null;
+    outboundRef.current = [];
+    returnRef.current = [];
+    startRef.current = null;
+    returnModeRef.current = false;
+    turnaroundFiredRef.current = false;
+    turnaroundAtRef.current = null;
+    returnedNearRef.current = false;
+    lastOffPathAtRef.current = null;
+    setOutbound([]);
+    setReturning([]);
+    setStartPoint(null);
+    setTurnaroundPoint(null);
+    setCurrentPoint(null);
+    setDistanceMeters(0);
+    setReturnMode(false);
+    setRouteNote(null);
+    setStarsEarned(0);
+    setLock(IDLE_LOCK);
+    setLiveBreaths(null);
+    setShowMap(false);
+    setPocket(false);
     const engine = createZone2Engine({
       z2LowBpm: prefs.z2LowBpm,
       z2HighBpm: prefs.z2HighBpm,
@@ -238,12 +511,21 @@ export function Zone2() {
     setPhase('live');
     setStatus(null);
     wakeRef.current?.acquire();
+    startGps();
   }
 
   function pauseSession(): void {
     engineRef.current?.pause(Date.now());
     setSnap(engineRef.current?.snapshot() ?? null);
     setPhase('paused');
+    synthRef.current?.setState({
+      bpm: liveBpmRef.current,
+      lockKind: 'none',
+      dropout: false,
+      starsEarned,
+      shimmer: false,
+      silent: true,
+    });
   }
 
   function resumeSession(): void {
@@ -261,6 +543,9 @@ export function Zone2() {
     setSnap(totals);
     setCooldownLeft(60);
     setPhase('cooldown');
+    setPocket(false);
+    stopGps();
+    synthRef.current?.stop();
   }
 
   function skipCooldown(): void {
@@ -274,6 +559,8 @@ export function Zone2() {
     if (!totals || !sessionId || prefs.z2LowBpm === null || prefs.z2HighBpm === null) return;
     const endedAt = Date.now();
     const durationSec = Math.round(totals.elapsedSec);
+    const earned = earnerRef.current.snapshot();
+    const routePoints = downsampleRoute([...outboundRef.current, ...returnRef.current]);
     const draft: Zone2Session = {
       sessionId,
       track: 'prescriptive_zone2',
@@ -312,6 +599,14 @@ export function Zone2() {
       rrAvailable: rrAvailableRef.current,
       completedPrescription: false,
       manual: false,
+      pctBreathLocked: earned.pctBreathLocked,
+      pctHrOnlyLocked: earned.pctHrOnlyLocked,
+      starsEarned: earned.starsEarned,
+      gpsEnabled: gpsEnabledRef.current,
+      distanceMeters: gpsEnabledRef.current ? Math.round(distanceMeters) : null,
+      turnaroundAtSec: turnaroundAtRef.current,
+      returnedNearStart: returnedNearRef.current,
+      routePoints,
     };
     draft.completedPrescription = completedPrescriptionFor(draft, prefs.pctInZoneThreshold);
     const weekBoxes = buildWeekBoxes(sessions, draft.weekKey, prefs.weeklyTarget);
@@ -396,6 +691,14 @@ export function Zone2() {
 
   const live = phase === 'live' || phase === 'paused';
   const band = snap?.dropout ? 'dropout' : snap?.band ?? 'wait';
+  const pace = formatPace(
+    paceMinutes(distanceMeters, snap?.elapsedSec ?? 0, prefs.paceUnit),
+    prefs.paceUnit,
+  );
+  const backMeters =
+    returnMode && startPoint && currentPoint
+      ? Math.round(returnDistanceMeters(outbound, currentPoint, startPoint))
+      : null;
 
   return (
     <div className="z2-page">
@@ -450,6 +753,15 @@ export function Zone2() {
                 {settingsOpen ? 'Hide settings' : 'Zone 2 settings'}
               </button>
             </div>
+
+            <label className="z2-check">
+              <input
+                type="checkbox"
+                checked={!prefs.gpsPreferred}
+                onChange={(e) => persistPrefs({ ...prefs, gpsPreferred: !e.target.checked })}
+              />
+              Indoor / No GPS
+            </label>
 
             <div className="z2-sensor-row">
               <button
@@ -689,6 +1001,79 @@ export function Zone2() {
                     ))}
                   </div>
                 </fieldset>
+                <fieldset>
+                  <legend>Star Synth</legend>
+                  <div className="z2-pills">
+                    {AUDIO_MODES.map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        aria-pressed={prefs.audioMode === mode.id}
+                        onClick={() => persistPrefs({ ...prefs, audioMode: mode.id })}
+                      >
+                        {mode.label}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <label>
+                  Star Synth volume
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(prefs.synthVolume * 100)}
+                    onChange={(e) =>
+                      persistPrefs({ ...prefs, synthVolume: Number(e.target.value) / 100 })
+                    }
+                  />
+                </label>
+                <label className="z2-check">
+                  <input
+                    type="checkbox"
+                    checked={prefs.hrOnlyFallback}
+                    onChange={(e) => persistPrefs({ ...prefs, hrOnlyFallback: e.target.checked })}
+                  />
+                  Keep Star Synth active on HR lock if wind obscures mic
+                </label>
+                <fieldset>
+                  <legend>Halfway turnaround</legend>
+                  <div className="z2-pills">
+                    <button
+                      type="button"
+                      aria-pressed={prefs.turnaroundRatio === 0.5}
+                      onClick={() => persistPrefs({ ...prefs, turnaroundRatio: 0.5 })}
+                    >
+                      50%
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={prefs.turnaroundRatio === 0.48}
+                      onClick={() => persistPrefs({ ...prefs, turnaroundRatio: 0.48 })}
+                    >
+                      48%
+                    </button>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Pace</legend>
+                  <div className="z2-pills">
+                    <button
+                      type="button"
+                      aria-pressed={prefs.paceUnit === 'mi'}
+                      onClick={() => persistPrefs({ ...prefs, paceUnit: 'mi' })}
+                    >
+                      min/mi
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={prefs.paceUnit === 'km'}
+                      onClick={() => persistPrefs({ ...prefs, paceUnit: 'km' })}
+                    >
+                      min/km
+                    </button>
+                  </div>
+                </fieldset>
                 <label className="z2-check">
                   <input
                     type="checkbox"
@@ -711,6 +1096,16 @@ export function Zone2() {
 
         {live && snap && (
           <section className="z2-live" data-band={band} aria-live="polite">
+            <Zone2Starfield
+              starsEarned={starsEarned}
+              locked={lock.locked}
+              dropout={snap.dropout}
+              beatPhase={beatPhase}
+              compact
+            />
+            <p className="z2-lock" data-kind={lock.kind}>
+              {snap.dropout ? 'Adjust Pace' : lock.label}
+            </p>
             <p className="z2-bpm">{snap.bpm ?? '—'}</p>
             <p className="z2-bpm-unit">bpm</p>
             <div className="z2-gauge" aria-hidden="true">
@@ -726,6 +1121,7 @@ export function Zone2() {
               <span className="z2-gauge-high">{prefs.z2HighBpm}</span>
             </div>
             <p className="z2-coach">{bandCopy(snap.band, snap.dropout)}</p>
+            <p className="z2-stars">Stars noted {starsEarned}</p>
             <div className="z2-timers">
               <div>
                 <span>Elapsed</span>
@@ -745,13 +1141,32 @@ export function Zone2() {
                   <strong>{formatMmSs(snap.inZoneCountdownSec)}</strong>
                 </div>
               )}
+              <div>
+                <span>{returnMode ? 'Heading Back' : 'Outbound'}</span>
+                <strong>
+                  {Math.round(distanceMeters)} m · {pace}
+                </strong>
+              </div>
             </div>
-            <p className="z2-breath" data-steady={liveBreaths !== null && liveBreaths <= prefs.breathPaceMax ? 'true' : 'false'}>
+            {backMeters !== null && (
+              <p className="z2-note">
+                {backMeters} m back to start
+                {headingDeg !== null ? ` · bearing ${Math.round((headingDeg + 360) % 360)}°` : ''}
+              </p>
+            )}
+            {routeNote && <p className="z2-note">{routeNote}</p>}
+            <p className="z2-breath" data-steady={lock.breathSteady ? 'true' : 'false'}>
               Breath {liveBreaths ?? '—'} br/min
               {breathConfidence ? ` · ${breathConfidence}` : ''}
               {sensors.micActive ? '' : ' · mic off'}
             </p>
             <div className="z2-actions">
+              <button type="button" className="z2-secondary" onClick={() => setShowMap((v) => !v)}>
+                {showMap ? 'Hide map' : 'Show map'}
+              </button>
+              <button type="button" className="z2-secondary" onClick={() => setPocket(true)}>
+                Pocket / Dim Starfield
+              </button>
               {phase === 'live' ? (
                 <button type="button" className="z2-secondary" onClick={pauseSession}>
                   Pause
@@ -765,6 +1180,16 @@ export function Zone2() {
                 End session
               </button>
             </div>
+            {showMap && (
+              <Zone2RouteMap
+                start={startPoint}
+                outbound={outbound}
+                returning={returning}
+                turnaround={turnaroundPoint}
+                current={currentPoint}
+                headingDeg={headingDeg}
+              />
+            )}
           </section>
         )}
 
@@ -806,6 +1231,17 @@ export function Zone2() {
           </section>
         )}
       </div>
+      {pocket && live && snap && (
+        <Zone2Pocket
+          bpm={snap.bpm}
+          elapsedLabel={formatMmSs(snap.elapsedSec)}
+          starsEarned={starsEarned}
+          locked={lock.locked}
+          dropout={snap.dropout}
+          beatPhase={beatPhase}
+          onUnlock={() => setPocket(false)}
+        />
+      )}
     </div>
   );
 }

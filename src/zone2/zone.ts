@@ -23,6 +23,7 @@ export interface Zone2LiveSnapshot {
   pctInZone: number;
   bpm: number | null;
   band: ZoneBand | null;
+  cueBand: ZoneBand | null;
   contact: Zone2ContactQuality;
   dropout: boolean;
   targetReached: boolean;
@@ -166,6 +167,7 @@ export function createZone2Engine(opts: Zone2EngineOptions) {
       pctInZone: pctInZone(timeInZoneSec, timeBelowZoneSec, timeAboveZoneSec),
       bpm: lastBpm,
       band: exactBand,
+      cueBand,
       contact: lastHrAt === null ? 'unknown' : dropout ? 'degraded' : 'good',
       dropout,
       targetReached: strict ? timeInZoneSec >= targetDurationSec : elapsedSec >= targetDurationSec,

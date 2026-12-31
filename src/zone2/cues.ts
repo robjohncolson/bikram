@@ -61,6 +61,52 @@ function speak(kind: ZoneCueKind): void {
   speechSynthesis.speak(utter);
 }
 
+export const ZONE2_TURNAROUND_GATE_MS = 2800;
+export const ZONE2_OFFPATH_GATE_MS = 1800;
+
+function speakLine(line: string): void {
+  if (typeof speechSynthesis === 'undefined') return;
+  const utter = new SpeechSynthesisUtterance(line);
+  utter.rate = 1;
+  utter.volume = 0.9;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(utter);
+}
+
+/** Distinct halfway cue. Returns the breath-detector gate in ms. */
+export async function playZone2TurnaroundCue(
+  mode: Zone2CueMode,
+  ctx: AudioContext | null,
+): Promise<number> {
+  if (mode === 'off') return 0;
+  if (ctx) {
+    if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+    const now = ctx.currentTime;
+    tone(ctx, 392, now, 0.16, 0.06);
+    tone(ctx, 523, now + 0.18, 0.16, 0.06);
+    tone(ctx, 659, now + 0.36, 0.28, 0.07);
+  }
+  if (mode === 'voice' || mode === 'chimes') {
+    speakLine('Halfway point reached — turn around and head back the way you came');
+  }
+  return ZONE2_TURNAROUND_GATE_MS;
+}
+
+export async function playZone2OffPathCue(
+  mode: Zone2CueMode,
+  ctx: AudioContext | null,
+): Promise<number> {
+  if (mode === 'off') return 0;
+  if (mode === 'voice') {
+    speakLine('Ease back toward your outbound path');
+    return ZONE2_OFFPATH_GATE_MS;
+  }
+  if (!ctx) return 0;
+  if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+  tone(ctx, 349, ctx.currentTime, 0.18, 0.04);
+  return ZONE2_BREATH_GATE_MS;
+}
+
 /** Plays a cue and returns how long breath counting should ignore mic frames. */
 export async function playZone2Cue(
   kind: ZoneCueKind,

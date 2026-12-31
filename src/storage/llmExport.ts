@@ -540,14 +540,29 @@ function appendZone2Baselines(
     'br/min',
     1,
   );
+  const breathLock = fmtStat(
+    sensor
+      .map((s) => s.pctBreathLocked)
+      .filter((v): v is number => typeof v === 'number')
+      .map((v) => v * 100),
+    '%',
+    0,
+  );
+  const distance = fmtStat(
+    sensor.map((s) => s.distanceMeters).filter((v): v is number => typeof v === 'number' && v > 0),
+    'm',
+    0,
+  );
   if (dur) lines.push(`- **Avg duration:** ${dur}`);
   if (avgHr) lines.push(`- **Avg HR:** ${avgHr}`);
   if (pct) lines.push(`- **Avg % in Zone 2:** ${pct}`);
   if (drift) lines.push(`- **Avg HR drift (H2 − H1):** ${drift}`);
   if (hrr) lines.push(`- **Avg HRR60:** ${hrr}`);
   if (breath) lines.push(`- **Avg breath rate:** ${breath}`);
+  if (breathLock) lines.push(`- **Avg breath-locked time:** ${breathLock}`);
+  if (distance) lines.push(`- **Avg GPS distance:** ${distance}`);
   lines.push(
-    '- Manual check-offs are listed in the session log and excluded from these sensor baselines. Figures are personal and descriptive, not a diagnosis.',
+    '- Manual check-offs are listed in the session log and excluded from these sensor baselines. Star Synth notes are descriptive feedback, not a score. Figures are personal and descriptive, not a diagnosis.',
   );
   lines.push('');
 }
@@ -590,5 +605,28 @@ function appendZone2LogEntry(lines: string[], session: Zone2Session): void {
   breathBits.push(`contact=${session.contactQuality}`);
   breathBits.push(`RR=${session.rrAvailable ? 'yes' : 'no'}`);
   lines.push(`Breath: ${breathBits.join(' · ')}`);
+  const lockBits: string[] = [];
+  if (typeof session.pctBreathLocked === 'number') {
+    lockBits.push(`breath-locked ${Math.round(session.pctBreathLocked * 100)}%`);
+  }
+  if (typeof session.pctHrOnlyLocked === 'number' && session.pctHrOnlyLocked > 0) {
+    lockBits.push(`HR-only lock ${Math.round(session.pctHrOnlyLocked * 100)}%`);
+  }
+  if (typeof session.starsEarned === 'number') {
+    lockBits.push(`Star Synth notes ${session.starsEarned} (descriptive, not a score)`);
+  }
+  if (lockBits.length > 0) lines.push(`Lock-in: ${lockBits.join(' · ')}`);
+  if (session.gpsEnabled) {
+    const meters =
+      typeof session.distanceMeters === 'number' ? `${Math.round(session.distanceMeters)} m` : 'distance unavailable';
+    const turn =
+      typeof session.turnaroundAtSec === 'number'
+        ? `turnaround at ${Math.round(session.turnaroundAtSec)}s`
+        : 'no turnaround recorded';
+    const back = session.returnedNearStart ? 'returned near start' : 'return to start not confirmed';
+    lines.push(`Route: ${meters} · ${turn} · ${back}`);
+  } else if (session.gpsEnabled === false) {
+    lines.push('Route: indoor / no GPS');
+  }
   lines.push('');
 }

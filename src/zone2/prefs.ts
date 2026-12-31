@@ -4,7 +4,14 @@ import {
   ZONE2_DEFAULT_WEEKLY,
   clampWeeklyTarget,
 } from './prescription';
-import type { Zone2CueMode, Zone2DurationMin, Zone2Estimator, Zone2Prefs } from './types';
+import type {
+  Zone2AudioMode,
+  Zone2CueMode,
+  Zone2DurationMin,
+  Zone2Estimator,
+  Zone2PaceUnit,
+  Zone2Prefs,
+} from './types';
 
 export const ZONE2_PREFS_KEY = 'bikram-zone2-prefs-v1';
 
@@ -21,6 +28,12 @@ export const DEFAULT_ZONE2_PREFS: Zone2Prefs = {
   maxHr: null,
   estimator: 'karvonen',
   cueMode: 'chimes',
+  audioMode: 'synth-cues',
+  synthVolume: 0.55,
+  hrOnlyFallback: true,
+  turnaroundRatio: 0.5,
+  gpsPreferred: true,
+  paceUnit: 'mi',
   strictInZoneCountdown: false,
   breathPaceMax: 20,
 };
@@ -33,6 +46,15 @@ function asDuration(value: unknown): Zone2DurationMin {
 
 function asCueMode(value: unknown): Zone2CueMode {
   return value === 'voice' || value === 'off' || value === 'chimes' ? value : 'chimes';
+}
+
+function asAudioMode(value: unknown, cueMode: Zone2CueMode): Zone2AudioMode {
+  if (value === 'synth-cues' || value === 'cues' || value === 'silent') return value;
+  return cueMode === 'off' ? 'silent' : 'synth-cues';
+}
+
+function asPaceUnit(value: unknown): Zone2PaceUnit {
+  return value === 'km' ? 'km' : 'mi';
 }
 
 function asEstimator(value: unknown): Zone2Estimator {
@@ -58,6 +80,15 @@ export function normalizeZone2Prefs(raw: Partial<Zone2Prefs> | null | undefined)
     typeof src.breathPaceMax === 'number' && Number.isFinite(src.breathPaceMax)
       ? Math.min(40, Math.max(6, Math.round(src.breathPaceMax)))
       : 20;
+  const cueMode = asCueMode(src.cueMode);
+  const synthVolume =
+    typeof src.synthVolume === 'number' && Number.isFinite(src.synthVolume)
+      ? Math.min(1, Math.max(0, src.synthVolume))
+      : 0.55;
+  const turnaroundRatio =
+    typeof src.turnaroundRatio === 'number' && Number.isFinite(src.turnaroundRatio)
+      ? Math.min(0.5, Math.max(0.48, src.turnaroundRatio))
+      : 0.5;
   return {
     weeklyTarget: clampWeeklyTarget(
       typeof src.weeklyTarget === 'number' ? src.weeklyTarget : ZONE2_DEFAULT_WEEKLY,
@@ -70,7 +101,13 @@ export function normalizeZone2Prefs(raw: Partial<Zone2Prefs> | null | undefined)
     restingHr: asOptionalInt(src.restingHr, 30, 120),
     maxHr: asOptionalInt(src.maxHr, 100, 230),
     estimator: asEstimator(src.estimator),
-    cueMode: asCueMode(src.cueMode),
+    cueMode,
+    audioMode: asAudioMode(src.audioMode, cueMode),
+    synthVolume,
+    hrOnlyFallback: src.hrOnlyFallback !== false,
+    turnaroundRatio,
+    gpsPreferred: src.gpsPreferred !== false,
+    paceUnit: asPaceUnit(src.paceUnit),
     strictInZoneCountdown: src.strictInZoneCountdown === true,
     breathPaceMax,
   };

@@ -15,6 +15,7 @@ describe('Zone2 idle screen', () => {
     expect(html).toContain('not done');
     expect(html).toContain('0/4 completed this week');
     expect(html).toContain('Begin Zone 2');
+    expect(html).toContain('Indoor / No GPS');
     expect(html).toContain('Powerbeats Pro 2');
     expect(html).toContain('Card 0 · Breath');
     expect(html).toContain('26 &amp; 2 deck');
