@@ -92,8 +92,17 @@ export type {
   HeartPacePacket,
   HeartPaceTracker,
 } from './heartPace';
-export { buildNadiSteps, nadiSnapshotAt } from './nadiShodhana';
+export {
+  PRANAYAMA_STYLES,
+  pranayamaMeta,
+  buildNadiSteps,
+  buildPranayamaSteps,
+  nadiSnapshotAt,
+  pranayamaSnapshotAt,
+} from './nadiShodhana';
 export type {
+  PranayamaKind,
+  PranayamaStyleMeta,
   NadiPhase,
   NadiNostril,
   NadiStep,

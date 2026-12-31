@@ -19,12 +19,14 @@ import {
   NADI_DEFAULT_TARGET_ROUNDS,
   NADI_MIN_TARGET_ROUNDS,
   NADI_SOFT_CAP_ROUNDS,
-  buildNadiSteps,
+  PRANAYAMA_STYLES,
+  buildPranayamaSteps,
   completedNadiRoundsAt,
   createDubSynth,
   createNadiProgressionState,
   createWakeLock,
   nadiHapticPattern,
+  pranayamaMeta,
   recordNadiOutcome,
   syncMediaSession,
   vibratePattern,
@@ -35,6 +37,7 @@ import type {
   NadiPhase,
   NadiProgressionState,
   NadiStep,
+  PranayamaKind,
   WakeLock,
 } from '../pacer';
 import {
@@ -66,10 +69,11 @@ type NadiTargetMode = 'auto' | 'manual' | 'open';
 const STORAGE_KEY = 'bikram-nadi-v1';
 const IMMERSE_DELAY_MS = 3200;
 const MANUAL_ROUND_PRESETS = [5, 8, 10, 12] as const;
-const HOLD_SEC_OPTIONS = [0, 2, 4, 6, 8] as const;
+const HOLD_SEC_OPTIONS = [0, 2, 4, 6, 7, 8] as const;
 type NadiHoldSec = (typeof HOLD_SEC_OPTIONS)[number];
 
 interface NadiPrefs {
+  pranayama: PranayamaKind;
   countSec: 4 | 6 | 8;
   holdSec: NadiHoldSec;
   audioMode: NadiAudioMode;
@@ -90,6 +94,7 @@ interface CompletedSummary {
 }
 
 const DEFAULT_PREFS: NadiPrefs = {
+  pranayama: 'nadi',
   countSec: 6,
   holdSec: 0,
   audioMode: 'chimes',
@@ -124,10 +129,17 @@ function restorePrefs(): NadiPrefs {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS, progression: createNadiProgressionState() };
     const p = JSON.parse(raw) as Partial<NadiPrefs>;
+    const pranayama: PranayamaKind =
+      p.pranayama === 'box' || p.pranayama === '478' || p.pranayama === 'ujjayi'
+        ? p.pranayama
+        : 'nadi';
     return {
+      pranayama,
       countSec: p.countSec === 4 || p.countSec === 8 ? p.countSec : 6,
       holdSec:
-        p.holdSec === 2 || p.holdSec === 4 || p.holdSec === 6 || p.holdSec === 8 ? p.holdSec : 0,
+        p.holdSec === 2 || p.holdSec === 4 || p.holdSec === 6 || p.holdSec === 7 || p.holdSec === 8
+          ? p.holdSec
+          : 0,
       audioMode: p.audioMode === 'swell' || p.audioMode === 'silent' ? p.audioMode : 'chimes',
       haptics: p.haptics !== false,
       paceMode: p.paceMode === 'heart' ? 'heart' : 'fixed',
@@ -259,9 +271,10 @@ export function NadiShodhana() {
   const prevProfileRef = useRef<PersonalBreathProfile | null>(null);
   const hasSavedPrevRef = useRef(false);
 
+  const styleMeta = useMemo(() => pranayamaMeta(prefs.pranayama), [prefs.pranayama]);
   const steps = useMemo(
-    () => buildNadiSteps({ countSec: prefs.countSec, holdSec: prefs.holdSec }),
-    [prefs.countSec, prefs.holdSec],
+    () => buildPranayamaSteps(prefs.pranayama, { countSec: prefs.countSec, holdSec: prefs.holdSec }),
+    [prefs.pranayama, prefs.countSec, prefs.holdSec],
   );
   const stepsRef = useRef<NadiStep[]>(steps);
   stepsRef.current = steps;
@@ -278,11 +291,9 @@ export function NadiShodhana() {
       setHeartPaceNote(
         est.live ? `${est.phaseSec.toFixed(1)}s · ${p.countSec}♥` : `${p.countSec}s · fallback`,
       );
-      if (step.phase === 'hold') {
-        const scaled = step.durationSec * (est.phaseSec / p.countSec);
-        return Math.round(Math.max(1.2, Math.min(10.0, scaled)) * 100) / 100;
-      }
-      return est.phaseSec;
+      if (step.durationSec === p.countSec) return est.phaseSec;
+      const scaled = step.durationSec * (est.phaseSec / p.countSec);
+      return Math.round(Math.max(1.2, Math.min(16.0, scaled)) * 100) / 100;
     },
     [getHeartPhaseSec],
   );
@@ -499,8 +510,9 @@ export function NadiShodhana() {
       const sr = stepRunRef.current;
       const curStep = stepsRef.current[sr.stepIndex];
 
-      // Track left vs. right nostril acoustic balance during active breathing phases
+      // Track left vs. right nostril acoustic balance only during alternate-nostril Nadi Shodhana
       if (
+        prefsRef.current.pranayama === 'nadi' &&
         curStep &&
         (curStep.phase === 'inhale' || curStep.phase === 'exhale') &&
         sr.stepElapsedSec >= 0.5 &&
@@ -748,9 +760,14 @@ export function NadiShodhana() {
       const hasTelemetry = hrSamples.length > 0 || breathEvents.length > 0;
       if (durationSec < 10 && completedRounds === 0 && !hasTelemetry) return null;
 
-      const cycleLen = prefsRef.current.countSec * 4 + prefsRef.current.holdSec * 2;
-      const roundLabel = `Nadi Shodhana · ${completedRounds} round${completedRounds === 1 ? '' : 's'}`;
+      const activeSteps = stepsRef.current;
+      const meta = pranayamaMeta(prefsRef.current.pranayama);
+      const cycleLen = activeSteps.reduce((sum, s) => sum + s.durationSec, 0);
+      const roundLabel = `${meta.name} · ${completedRounds} round${completedRounds === 1 ? '' : 's'}`;
       const variablePace = usedLiveHeartPaceRef.current;
+      const inhaleStep = activeSteps.find((s) => s.phase === 'inhale');
+      const holdStep = activeSteps.find((s) => s.phase === 'hold');
+      const exhaleStep = activeSteps.find((s) => s.phase === 'exhale');
       const segments = [
         {
           index: 0,
@@ -758,15 +775,20 @@ export function NadiShodhana() {
           kind: 'set',
           startSec: 0,
           endSec: Math.max(1, Math.round(durationSec)),
-          recommendedBreaths: Math.max(1, completedRounds > 0 ? completedRounds * 2 : Math.round((durationSec / cycleLen) * 2)),
-          breathSec: prefsRef.current.countSec * 2 + prefsRef.current.holdSec,
+          recommendedBreaths: Math.max(
+            1,
+            completedRounds > 0
+              ? completedRounds * meta.breathsPerRound
+              : Math.round((durationSec / cycleLen) * meta.breathsPerRound),
+          ),
+          breathSec: cycleLen / meta.breathsPerRound,
           isPulse: false,
           variablePace,
           ...(!variablePace
             ? {
-                inhaleSec: prefsRef.current.countSec,
-                holdSec: prefsRef.current.holdSec,
-                exhaleSec: prefsRef.current.countSec,
+                inhaleSec: inhaleStep?.durationSec ?? prefsRef.current.countSec,
+                holdSec: holdStep?.durationSec ?? 0,
+                exhaleSec: exhaleStep?.durationSec ?? prefsRef.current.countSec,
               }
             : {}),
         },
@@ -778,7 +800,9 @@ export function NadiShodhana() {
           ? summarizeBreaths(breathEvents, segments, {
               micSource: micSourceRef.current,
               cueGated: false,
-              nostrilStats: { ...nostrilStatsRef.current },
+              ...(prefsRef.current.pranayama === 'nadi'
+                ? { nostrilStats: { ...nostrilStatsRef.current } }
+                : {}),
             })
           : undefined;
       const runId = `nadi-${completedAt}-${Math.random().toString(36).slice(2, 7)}`;
@@ -830,7 +854,7 @@ export function NadiShodhana() {
       prefsRef.current = overridePrefs;
       setPrefs(overridePrefs);
     }
-    const nextSteps = buildNadiSteps({ countSec: p.countSec, holdSec: p.holdSec });
+    const nextSteps = buildPranayamaSteps(p.pranayama, { countSec: p.countSec, holdSec: p.holdSec });
     stepsRef.current = nextSteps;
     const nextTarget =
       p.targetMode === 'open'
@@ -1152,13 +1176,45 @@ export function NadiShodhana() {
   useEffect(() => {
     if (!running && !isPausedMidSession) return;
     return syncMediaSession({
-      title: 'Nadi Shodhana',
+      title: styleMeta.name,
       artist: snap.label,
       playing: running,
       onPlay: toggleRun,
       onPause: toggleRun,
     });
-  }, [running, isPausedMidSession, snap.label, toggleRun]);
+  }, [running, isPausedMidSession, styleMeta.name, snap.label, toggleRun]);
+
+  const selectPranayama = useCallback(
+    (kind: PranayamaKind) => {
+      const meta = pranayamaMeta(kind);
+      resetSession({
+        ...prefsRef.current,
+        pranayama: kind,
+        countSec: meta.defaultCountSec,
+        holdSec: meta.defaultHoldSec,
+      });
+    },
+    [resetSession],
+  );
+
+  // Option A symmetric hyperbolic tree walk for hands-free practices (inhale -> left, exhale -> right, hold -> center)
+  const treeNostril: NadiNostril =
+    prefs.pranayama === 'nadi'
+      ? snap.nostril
+      : snap.phase === 'inhale'
+        ? 'left'
+        : snap.phase === 'exhale'
+          ? 'right'
+          : 'both';
+
+  const ratioLabel =
+    prefs.pranayama === 'box'
+      ? steps.map((s) => s.durationSec).join(':')
+      : prefs.pranayama === '478'
+        ? steps.map((s) => s.durationSec).join(':')
+        : prefs.holdSec > 0
+          ? `${prefs.countSec}:${prefs.holdSec}:${prefs.countSec}`
+          : null;
 
   const previousHitById = useMemo(() => {
     const map = new Map<string, CardHit>();
@@ -1202,14 +1258,14 @@ export function NadiShodhana() {
       <div className="ns-shell">
         <header className="ns-top">
           <div>
-            <p className="eyebrow">Trataka · Alternate Nostril</p>
-            <h1 className="ns-title">Nadi Shodhana</h1>
+            <p className="eyebrow">{styleMeta.eyebrow}</p>
+            <h1 className="ns-title">{styleMeta.name}</h1>
           </div>
           <div className="ns-top-right">
             <span className="ns-round">{roundPillText}</span>
-            {prefs.holdSec > 0 && (
+            {ratioLabel && (
               <span className="ns-pace-pill">
-                {prefs.countSec}:{prefs.holdSec}:{prefs.countSec}
+                {ratioLabel}
                 {prefs.paceMode === 'heart' ? ' ♥' : 's'}
               </span>
             )}
@@ -1227,14 +1283,45 @@ export function NadiShodhana() {
           </div>
         </header>
 
+        {!running && (
+          <nav className="ns-style-bar" aria-label="Pranayama exercise">
+            {PRANAYAMA_STYLES.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                aria-pressed={prefs.pranayama === st.id}
+                onClick={() => selectPranayama(st.id)}
+              >
+                {st.shortLabel}
+              </button>
+            ))}
+          </nav>
+        )}
+
         <DrawerSheet
           open={settingsOpen}
-          title="Nadi Shodhana · pace & cues"
+          title={`${styleMeta.name} · pace & cues`}
           subtitle="Card 0 · Esc to close"
           tone="stage"
           onClose={closeSheet}
         >
           <div className="ns-panel-inline">
+
+            <div className="ns-field">
+              <span className="ns-field-label">Pranayama practice</span>
+              <div className="ns-pills" role="group" aria-label="Pranayama practice">
+                {PRANAYAMA_STYLES.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    aria-pressed={prefs.pranayama === st.id}
+                    onClick={() => selectPranayama(st.id)}
+                  >
+                    {st.shortLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div className="ns-field">
               <span className="ns-field-label">Session length (rounds)</span>
@@ -1397,11 +1484,11 @@ export function NadiShodhana() {
             <HyperbolicTree
               entropy={sensors.entropy}
               plannedPhase={running || isPausedMidSession ? snap.phase : 'rest'}
-              activeNostril={running || isPausedMidSession ? snap.nostril : 'both'}
+              activeNostril={running || isPausedMidSession ? treeNostril : 'both'}
               phaseProgress={running || isPausedMidSession ? snap.phaseProgress : 0}
               stepKey={
                 running || isPausedMidSession
-                  ? `${snap.round}:${snap.stepIndex}:${snap.phase}:${snap.nostril}`
+                  ? `${prefs.pranayama}:${snap.round}:${snap.stepIndex}:${snap.phase}:${treeNostril}`
                   : 'idle'
               }
               breathSync={breathSync}
@@ -1420,7 +1507,7 @@ export function NadiShodhana() {
                 {running || (elapsedSec > 0 && !completedSummary)
                   ? snap.label
                   : completedSummary
-                    ? 'Closing exhale · Left nostril'
+                    ? styleMeta.closingLabel
                     : 'Rest your gaze on the center vertex'}
               </p>
             </div>
@@ -1474,7 +1561,7 @@ export function NadiShodhana() {
                   previousHit={previousHitById.get(sessionTrace.id)}
                   allHits={nadiHits}
                   tone="stage"
-                  label={`Nadi Shodhana · ${completedSummary?.completedRounds ?? snap.round} round${(completedSummary?.completedRounds ?? snap.round) === 1 ? '' : 's'}`}
+                  label={`${styleMeta.name} · ${completedSummary?.completedRounds ?? snap.round} round${(completedSummary?.completedRounds ?? snap.round) === 1 ? '' : 's'}`}
                   onReflect={() => void handleReflectHit(sessionTrace)}
                   reflecting={reflectingId === sessionTrace.id}
                   reflectError={reflectErrors[sessionTrace.id] ?? null}

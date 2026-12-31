@@ -5,10 +5,12 @@ import {
   NADI_DEFAULT_TARGET_ROUNDS,
   NADI_SOFT_CAP_ROUNDS,
   buildNadiSteps,
+  buildPranayamaSteps,
   completedNadiRoundsAt,
   completionsNeededToGrow,
   createNadiProgressionState,
   nadiSnapshotAt,
+  pranayamaSnapshotAt,
   recordNadiOutcome,
 } from '../pacer';
 import { NadiShodhana } from './NadiShodhana';
@@ -141,5 +143,52 @@ describe('NadiShodhana view', () => {
     expect(html).toContain('Begin');
     expect(html).toContain('Settings');
     expect(html).toContain('26 &amp; 2 deck');
+    expect(html).toContain('Nadi');
+    expect(html).toContain('Box');
+    expect(html).toContain('4–7–8');
+    expect(html).toContain('Ujjayi');
+  });
+});
+
+describe('Pranayama family step builders', () => {
+  it('builds hands-free Box (4:4:4:4), 4–7–8, and Ujjayi cycles with nostril="both"', () => {
+    const box4 = buildPranayamaSteps('box', { countSec: 4, holdSec: 4 });
+    expect(box4.map((s) => [s.phase, s.nostril, s.durationSec])).toEqual([
+      ['inhale', 'both', 4],
+      ['hold', 'both', 4],
+      ['exhale', 'both', 4],
+      ['hold', 'both', 4],
+    ]);
+    const box6 = buildPranayamaSteps('box', { countSec: 6, holdSec: 0 });
+    expect(box6.map((s) => s.durationSec)).toEqual([6, 6, 6, 6]);
+    expect(pranayamaSnapshotAt('box', 16, { countSec: 4, holdSec: 4 })).toMatchObject({
+      round: 2,
+      phase: 'inhale',
+      nostril: 'both',
+    });
+
+    const r478 = buildPranayamaSteps('478', { countSec: 4, holdSec: 7 });
+    expect(r478.map((s) => [s.phase, s.nostril, s.durationSec])).toEqual([
+      ['inhale', 'both', 4],
+      ['hold', 'both', 7],
+      ['exhale', 'both', 8],
+    ]);
+    expect(pranayamaSnapshotAt('478', 19, { countSec: 4, holdSec: 7 })).toMatchObject({
+      round: 2,
+      phase: 'inhale',
+      nostril: 'both',
+    });
+
+    const uj0 = buildPranayamaSteps('ujjayi', { countSec: 6, holdSec: 0 });
+    expect(uj0.map((s) => [s.phase, s.nostril, s.durationSec])).toEqual([
+      ['inhale', 'both', 6],
+      ['exhale', 'both', 6],
+    ]);
+    const uj2 = buildPranayamaSteps('ujjayi', { countSec: 6, holdSec: 2 });
+    expect(uj2.map((s) => [s.phase, s.nostril, s.durationSec])).toEqual([
+      ['inhale', 'both', 6],
+      ['hold', 'both', 2],
+      ['exhale', 'both', 6],
+    ]);
   });
 });
