@@ -14,6 +14,7 @@ import {
   SPARKLE_MAX_PARTICLES,
   SPARKLE_MIN_LIFE,
   SPARKLE_PALETTE_SIZE,
+  computeTrailStrength,
   createBreathWarmthState,
   createKumbhakaRadianceState,
   createPhaseVerdictState,
@@ -21,6 +22,7 @@ import {
   deterministicPranaSeat,
   evalStarVibration,
   fnv1a32,
+  harmonicTier432,
   starHarmonic432,
   stepBreathWarmth,
   stepHoldCharge,
@@ -1595,7 +1597,7 @@ describe('sparklesEngine', () => {
     expect(inactive).toBe(0);
   });
 
-  it('assigns octave-folded 432 Hz harmonics and grows vibration amplitude unboundedly during holds', () => {
+  it('progresses up the 432 Hz harmonic ladder with focusing amplitude and retracts star trails during Kumbhaka', () => {
     expect(PRANA_BASE_FREQ_HZ).toBe(432);
     expect(PRANA_HARMONIC_432_HZ.length).toBeGreaterThanOrEqual(8);
     const ratios = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 2, 5 / 2, 3, 4];
@@ -1606,22 +1608,83 @@ describe('sparklesEngine', () => {
       expect(ratios.some((r) => Math.abs(octFolded - r) < 1e-6)).toBe(true);
     }
 
-    const freqs = new Set<number>();
-    for (let i = 0; i < 40; i++) {
-      freqs.add(starHarmonic432(fnv1a32(`vib-${i}`)).freqHz);
+    // Tier 0 starts on lowest harmonic with focusScale === 1; frequency rises & focusScale narrows
+    const t0 = harmonicTier432(0);
+    expect(t0.freqHz).toBe(PRANA_HARMONIC_432_HZ[0]);
+    expect(t0.focusScale).toBe(1);
+    for (let i = 1; i < PRANA_HARMONIC_432_HZ.length; i++) {
+      const prev = harmonicTier432(i - 1);
+      const cur = harmonicTier432(i);
+      expect(cur.freqHz).toBeGreaterThan(prev.freqHz);
+      expect(cur.focusScale).toBeLessThan(prev.focusScale);
     }
-    expect(freqs.size).toBeGreaterThan(4);
 
+    // Big amplitude on Kumbhaka #1 focusing tighter as harmonic tier progresses
     const seed = fnv1a32('star-432');
-    const v0 = evalStarVibration(seed, 0.17, 0, 0.4);
-    const v1 = evalStarVibration(seed, 0.17, 1, 0.4);
-    const v4 = evalStarVibration(seed, 0.17, 4, 0.4);
-    const v10 = evalStarVibration(seed, 0.17, 10, 0.4);
+    const aTier0 = evalStarVibration(seed, 0.17, 2, 0.4, 0);
+    const aTier1 = evalStarVibration(seed, 0.17, 2, 0.4, 1);
+    const aTier4 = evalStarVibration(seed, 0.17, 2, 0.4, 4);
+    const aTier9 = evalStarVibration(seed, 0.17, 2, 0.4, 9);
+    expect(aTier0.freqHz).toBe(PRANA_HARMONIC_432_HZ[0]);
+    expect(aTier9.freqHz).toBe(PRANA_HARMONIC_432_HZ[9]);
+    expect(aTier0.amp).toBeGreaterThan(aTier1.amp);
+    expect(aTier1.amp).toBeGreaterThan(aTier4.amp);
+    expect(aTier4.amp).toBeGreaterThan(aTier9.amp);
+    expect(starHarmonic432(seed, 2).freqHz).toBe(PRANA_HARMONIC_432_HZ[2]);
+
+    // Within a single hold, amplitude still grows strictly & unboundedly
+    const v0 = evalStarVibration(seed, 0.17, 0, 0.4, 0);
+    const v1 = evalStarVibration(seed, 0.17, 1, 0.4, 0);
+    const v4 = evalStarVibration(seed, 0.17, 4, 0.4, 0);
+    const v10 = evalStarVibration(seed, 0.17, 10, 0.4, 0);
     expect(Math.hypot(v0.dx, v0.dy)).toBeGreaterThan(0);
-    expect(v0.amp).toBeGreaterThan(0);
     expect(v1.amp).toBeGreaterThan(v0.amp);
     expect(v4.amp).toBeGreaterThan(v1.amp);
     expect(v10.amp).toBeGreaterThan(v4.amp);
+
+    // Ghost trails are full during breathing and retract during Kumbhaka
+    expect(computeTrailStrength(0)).toBe(1);
+    expect(computeTrailStrength(0.5)).toBeLessThan(1);
+    expect(computeTrailStrength(1)).toBeLessThan(computeTrailStrength(0.5));
+    expect(computeTrailStrength(1)).toBeCloseTo(0.12, 5);
+  });
+
+  it('keeps hold verdict aligned under steady background noise and counter on real breath loudness', () => {
+    let v = createPhaseVerdictState();
+    for (let i = 0; i < 6; i++) {
+      v = stepPhaseVerdict(v, {
+        active: true,
+        phaseKey: 'bg-hold',
+        plannedPhase: 'hold',
+        stepElapsedSec: 0.6 + i * 0.2,
+        stepDurationSec: 4,
+        dt: 0.2,
+        liveState: 'inhaling',
+        levelDb: -33,
+        snrDb: 6,
+        recentBreathLevelDb: -26,
+        recentBreathSnrDb: 14,
+      });
+    }
+    expect(v.verdict).toBe('aligned');
+
+    let vc = createPhaseVerdictState();
+    for (let i = 0; i < 6; i++) {
+      vc = stepPhaseVerdict(vc, {
+        active: true,
+        phaseKey: 'loud-hold',
+        plannedPhase: 'hold',
+        stepElapsedSec: 0.6 + i * 0.2,
+        stepDurationSec: 4,
+        dt: 0.2,
+        liveState: 'inhaling',
+        levelDb: -26,
+        snrDb: 14,
+        recentBreathLevelDb: -26,
+        recentBreathSnrDb: 14,
+      });
+    }
+    expect(vc.verdict).toBe('counter');
   });
 });
 

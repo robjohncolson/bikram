@@ -18,6 +18,10 @@ export interface PhaseVerdictInput {
   dt: number;
   liveState: 'calibrating' | 'quiet' | 'inhaling' | 'exhaling' | 'pulse' | null;
   graceSec?: number;
+  levelDb?: number;
+  snrDb?: number;
+  recentBreathLevelDb?: number | null;
+  recentBreathSnrDb?: number | null;
 }
 
 const VERDICT_MIN_EVIDENCE_SEC = 0.25;
@@ -63,7 +67,21 @@ export function stepPhaseVerdict(
     if (input.liveState === 'quiet') {
       alignedSec += safeDt;
     } else if (isBreathing && input.stepElapsedSec >= grace) {
-      counterSec += safeDt;
+      const droppedBelowBreath =
+        typeof input.levelDb === 'number' &&
+        Number.isFinite(input.levelDb) &&
+        typeof input.recentBreathLevelDb === 'number' &&
+        input.levelDb <= input.recentBreathLevelDb - 3.5;
+      const weakAmbientRipple =
+        typeof input.snrDb === 'number' &&
+        Number.isFinite(input.snrDb) &&
+        typeof input.recentBreathSnrDb === 'number' &&
+        input.snrDb <= Math.min(5.5, input.recentBreathSnrDb * 0.45);
+      if (droppedBelowBreath || weakAmbientRipple) {
+        alignedSec += safeDt;
+      } else {
+        counterSec += safeDt;
+      }
     }
 
     let verdict: SparkleSync;
@@ -200,7 +218,7 @@ export function stepKumbhakaRadiance(
       holdQuietSec >= minQuietToCount &&
       holdQuietSec >= holdNoiseSec
     ) {
-      stillHoldsCompleted = Math.min(5, stillHoldsCompleted + 1);
+      stillHoldsCompleted = stillHoldsCompleted + 1;
     } else if (holdNoiseSec >= minNoiseToPenalize && holdNoiseSec > holdQuietSec * 1.5) {
       stillHoldsCompleted = Math.max(0, stillHoldsCompleted - 1);
     }
@@ -617,40 +635,75 @@ export const PRANA_HARMONIC_432_HZ = [
 
 const HARMONIC_RATIO_Y = [1, 1.5, 4 / 3, 1.25] as const;
 
-/** Deterministic 432 Hz harmonic assignment for a star seed. */
-export function starHarmonic432(seed: number): {
+/**
+ * Progressive 432 Hz harmonic tier: starts on the lowest harmonic (3.375 Hz)
+ * for Kumbhaka #1 and steps upward as retention continues, while `focusScale`
+ * narrows bit by bit to convey deepening concentration.
+ */
+export function harmonicTier432(holdTier: number): {
+  tier: number;
+  freqHz: number;
+  focusScale: number;
+} {
+  const tier = Math.max(0, Math.min(PRANA_HARMONIC_432_HZ.length - 1, Math.floor(holdTier)));
+  const freqHz = PRANA_HARMONIC_432_HZ[tier];
+  const focusScale = Math.pow(PRANA_HARMONIC_432_HZ[0] / freqHz, 0.9);
+  return { tier, freqHz, focusScale };
+}
+
+/** Deterministic Lissajous phase/ratio paired with the current progressive 432 Hz harmonic tier. */
+export function starHarmonic432(
+  seed: number,
+  holdTier = 0,
+): {
   freqHz: number;
   ratioY: number;
   phaseX: number;
   phaseY: number;
+  focusScale: number;
 } {
-  const freqIdx = Math.floor(seededUnit(seed, 71) * PRANA_HARMONIC_432_HZ.length) % PRANA_HARMONIC_432_HZ.length;
+  const { freqHz, focusScale } = harmonicTier432(holdTier);
   const ratioIdx = Math.floor(seededUnit(seed, 72) * HARMONIC_RATIO_Y.length) % HARMONIC_RATIO_Y.length;
   return {
-    freqHz: PRANA_HARMONIC_432_HZ[freqIdx],
+    freqHz,
     ratioY: HARMONIC_RATIO_Y[ratioIdx],
     phaseX: seededUnit(seed, 73) * Math.PI * 2,
     phaseY: seededUnit(seed, 74) * Math.PI * 2,
+    focusScale,
   };
 }
 
 /**
  * Evaluates a star's 2D Lissajous harmonic vibration around its seat/expanded
- * position. Amplitude stays subtle while breathing and grows unboundedly with
- * `holdCharge` during Kumbhaka retention until the breath is exhaled.
+ * position. The first Kumbhaka starts at the lowest harmonic with BIG amplitude;
+ * each subsequent Kumbhaka climbs upward in frequency while tightening amplitude
+ * bit by bit to convey focusing. Within any single hold, amplitude grows
+ * unboundedly with `holdCharge` until the breath is exhaled.
  */
 export function evalStarVibration(
   seed: number,
   timeSec: number,
   holdCharge: number,
   nurtured: number,
-): { dx: number; dy: number; amp: number } {
-  const h = starHarmonic432(seed);
-  const baseAmp = 0.85 + Math.max(0, Math.min(1, nurtured)) * 0.65;
-  const amp = baseAmp + Math.max(0, holdCharge) * 3.6;
+  holdTier = 0,
+): { dx: number; dy: number; amp: number; freqHz: number } {
+  const h = starHarmonic432(seed, holdTier);
+  const baseAmp = (1.1 + Math.max(0, Math.min(1, nurtured)) * 0.6) * (0.55 + 0.45 * h.focusScale);
+  const holdGain = 11.5 * h.focusScale;
+  const amp = baseAmp + Math.max(0, holdCharge) * holdGain;
   const dx = Math.sin(timeSec * h.freqHz * Math.PI * 2 + h.phaseX) * amp;
   const dy = Math.cos(timeSec * h.freqHz * h.ratioY * Math.PI * 2 + h.phaseY) * amp;
-  return { dx, dy, amp };
+  return { dx, dy, amp, freqHz: h.freqHz };
+}
+
+/**
+ * Ghost-trail visibility multiplier: full trails while stars wander during
+ * breathing, retracting smoothly during Kumbhaka retention as stars focus.
+ */
+export function computeTrailStrength(holdCharge: number, greyWash = 0): number {
+  const holdFade = Math.max(0, 1 - Math.min(1, Math.max(0, holdCharge)) * 0.88);
+  const washFade = Math.max(0, 1 - Math.min(1, Math.max(0, greyWash)) * 0.7);
+  return holdFade * washFade;
 }
 
 /**

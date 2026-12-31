@@ -229,6 +229,7 @@ export function NadiShodhana() {
   const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
   const kumbhakaRef = useRef(createKumbhakaRadianceState());
   const [kumbhakaRadiance, setKumbhakaRadiance] = useState(0);
+  const [kumbhakaCount, setKumbhakaCount] = useState(0);
   const usedLiveHeartPaceRef = useRef(false);
   const breathProfileRef = useRef(sensors.breathProfile);
   breathProfileRef.current = sensors.breathProfile;
@@ -662,18 +663,6 @@ export function NadiShodhana() {
       const curStep = list[stepIndex];
       const stepKey = `${round}-${stepIndex}`;
       if (curStep) {
-        const nextVerdict = stepPhaseVerdict(verdictRef.current, {
-          active: micActiveRef.current,
-          phaseKey: stepKey,
-          plannedPhase: curStep.phase,
-          stepElapsedSec,
-          stepDurationSec,
-          dt,
-          liveState: breathLiveStateRef.current,
-        });
-        verdictRef.current = nextVerdict;
-        setPhaseVerdict((prev) => (prev === nextVerdict.verdict ? prev : nextVerdict.verdict));
-
         const nextKumbhaka = stepKumbhakaRadiance(kumbhakaRef.current, {
           active: micActiveRef.current,
           phaseKey: stepKey,
@@ -689,6 +678,25 @@ export function NadiShodhana() {
         setKumbhakaRadiance((prev) =>
           Math.abs(nextKumbhaka.radiance - prev) > 0.005 ? nextKumbhaka.radiance : prev,
         );
+        setKumbhakaCount((prev) =>
+          prev === nextKumbhaka.stillHoldsCompleted ? prev : nextKumbhaka.stillHoldsCompleted,
+        );
+
+        const nextVerdict = stepPhaseVerdict(verdictRef.current, {
+          active: micActiveRef.current,
+          phaseKey: stepKey,
+          plannedPhase: curStep.phase,
+          stepElapsedSec,
+          stepDurationSec,
+          dt,
+          liveState: breathLiveStateRef.current,
+          levelDb: breathLevelDbRef.current,
+          snrDb: breathSnrDbRef.current,
+          recentBreathLevelDb: nextKumbhaka.recentBreathLevelDb,
+          recentBreathSnrDb: nextKumbhaka.recentBreathSnrDb,
+        });
+        verdictRef.current = nextVerdict;
+        setPhaseVerdict((prev) => (prev === nextVerdict.verdict ? prev : nextVerdict.verdict));
       }
       if (curStep && stepKey !== lastStepKeyRef.current) {
         lastStepKeyRef.current = stepKey;
@@ -788,6 +796,7 @@ export function NadiShodhana() {
     setPhaseVerdict('neutral');
     kumbhakaRef.current = createKumbhakaRadianceState();
     setKumbhakaRadiance(0);
+    setKumbhakaCount(0);
     usedLiveHeartPaceRef.current = false;
     setSessionTrace(null);
     setCompletedSummary(null);
@@ -1125,6 +1134,7 @@ export function NadiShodhana() {
         warmth={breathWarmth}
         iridescence={kumbhakaRadiance}
         solarize={kumbhakaRadiance}
+        holdTier={kumbhakaCount}
         phaseKey={warmthPhaseKey}
         paused={isPausedMidSession}
         size={380}

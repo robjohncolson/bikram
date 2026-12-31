@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import {
   SPARKLE_DUST_FADE_IN_SEC,
+  computeTrailStrength,
   evalStarVibration,
   fnv1a32,
   seededUnit,
@@ -26,6 +27,7 @@ export interface BreathSparklesProps {
   warmth?: number;
   iridescence?: number;
   solarize?: number;
+  holdTier?: number;
   phaseKey?: string;
   paused?: boolean;
   fullscreen?: boolean;
@@ -131,11 +133,18 @@ function starRenderPos(
   h: number,
   charge: number,
   vibTimeSec: number,
+  holdTier: number,
 ): { drawX: number; drawY: number; vibAmp: number; seed: number } {
   const [ex, ey] = expandHoldPos(m.x, m.y, cx, cy, w, h, charge);
   const seed = fnv1a32(m.seatKey ?? `${m.colorIdx}:${m.twinklePhase.toFixed(4)}`);
   const greyWash = clamp01(m.greyWash ?? 0);
-  const vib = evalStarVibration(seed, vibTimeSec, greyWash < 0.35 ? charge : 0, m.nurtured ?? 0);
+  const vib = evalStarVibration(
+    seed,
+    vibTimeSec,
+    greyWash < 0.35 ? charge : 0,
+    m.nurtured ?? 0,
+    holdTier,
+  );
   return { drawX: ex + vib.dx, drawY: ey + vib.dy, vibAmp: vib.amp, seed };
 }
 
@@ -167,11 +176,11 @@ function deepIridescentRgb(phase: number, darkCoreT: number): [number, number, n
   const bright = iridescentRgb(phase);
   if (darkCoreT <= 0.02) return bright;
   const jewel: [number, number, number] = [
-    Math.round(115 + 95 * (0.5 + 0.5 * Math.cos(phase))),
-    Math.round(45 + 125 * (0.5 + 0.5 * Math.cos(phase + 2.094))),
-    Math.round(125 + 110 * (0.5 + 0.5 * Math.cos(phase + 4.188))),
+    Math.round(35 + 120 * (0.5 + 0.5 * Math.cos(phase))),
+    Math.round(20 + 95 * (0.5 + 0.5 * Math.cos(phase + 2.094))),
+    Math.round(55 + 120 * (0.5 + 0.5 * Math.cos(phase + 4.188))),
   ];
-  return lerpRgb(bright, jewel, clamp01(darkCoreT) * 0.88);
+  return lerpRgb(bright, jewel, clamp01(darkCoreT) * 0.92);
 }
 
 function rgbStr(c: readonly [number, number, number]): string {
@@ -269,6 +278,7 @@ export function BreathSparkles({
   warmth = 0,
   iridescence = 0,
   solarize = 0,
+  holdTier = 0,
   phaseKey,
   paused = false,
   fullscreen = false,
@@ -283,6 +293,7 @@ export function BreathSparkles({
     warmth,
     iridescence,
     solarize,
+    holdTier,
     phaseKey,
     paused,
     fullscreen,
@@ -296,6 +307,7 @@ export function BreathSparkles({
     warmth,
     iridescence,
     solarize,
+    holdTier,
     phaseKey,
     paused,
     fullscreen,
@@ -343,6 +355,8 @@ export function BreathSparkles({
     let iridBlend = 0;
     let solarBlend = 0;
     let holdCharge = 0;
+    const trailMap = new Map<string, Array<{ x: number; y: number }>>();
+    let trailSampleAccum = 0;
     let raf = 0;
     let lastTime = performance.now();
 
@@ -468,24 +482,57 @@ export function BreathSparkles({
         dt,
       });
       const holdUnit = clamp01(holdCharge);
+      const activeHoldTier = p.holdTier ?? 0;
       const cxView = dimW * 0.5;
       const cyView = dimH * 0.5;
+
+      // Precompute rendered positions once per frame for threads, ghost trails, and stars
+      const renderedStars = particles.map((m) => {
+        const key = m.seatKey ?? `legacy:${m.colorIdx}:${m.twinklePhase.toFixed(4)}`;
+        const { drawX, drawY } = starRenderPos(
+          m,
+          cxView,
+          cyView,
+          dimW,
+          dimH,
+          holdCharge,
+          vibTimeSec,
+          activeHoldTier,
+        );
+        return { m, key, drawX, drawY };
+      });
+
+      // Maintain crisp ghost-trail histories (frozen when paused, pruned on expiry)
+      const activeKeys = new Set<string>();
+      for (const rs of renderedStars) activeKeys.add(rs.key);
+      for (const k of trailMap.keys()) {
+        if (!activeKeys.has(k)) trailMap.delete(k);
+      }
+      if (!p.paused) {
+        trailSampleAccum += dt;
+        if (trailSampleAccum >= 0.032) {
+          trailSampleAccum = 0;
+          for (const rs of renderedStars) {
+            let pts = trailMap.get(rs.key);
+            if (!pts) {
+              pts = [];
+              trailMap.set(rs.key, pts);
+            }
+            const last = pts[pts.length - 1];
+            if (!last || Math.hypot(rs.drawX - last.x, rs.drawY - last.y) >= 0.7) {
+              pts.push({ x: rs.drawX, y: rs.drawY });
+              if (pts.length > 14) pts.shift();
+            }
+          }
+        }
+      }
 
       // Layer 1: Crisp 1 px constellation hairlines linking nearby nurtured prana pluses
       if (p.fullscreen) {
         const nurturedStars: { star: SparkleParticle; dx: number; dy: number }[] = [];
-        for (const m of particles) {
-          if ((m.nurtured ?? 0) >= 0.45 && m.life - m.age > 1.2) {
-            const { drawX, drawY } = starRenderPos(
-              m,
-              cxView,
-              cyView,
-              dimW,
-              dimH,
-              holdCharge,
-              vibTimeSec,
-            );
-            nurturedStars.push({ star: m, dx: drawX, dy: drawY });
+        for (const rs of renderedStars) {
+          if ((rs.m.nurtured ?? 0) >= 0.45 && rs.m.life - rs.m.age > 1.2) {
+            nurturedStars.push({ star: rs.m, dx: rs.drawX, dy: rs.drawY });
             if (nurturedStars.length >= CONSTELLATION_MAX_STARS) break;
           }
         }
@@ -598,8 +645,49 @@ export function BreathSparkles({
         }
       }
 
+      // Layer 3.5: Crisp pixel star ghost trails (long while wandering, retracting during Kumbhaka)
+      for (const rs of renderedStars) {
+        const pts = trailMap.get(rs.key);
+        if (!pts || pts.length < 2) continue;
+        const m = rs.m;
+        const greyWash = clamp01(m.greyWash ?? 0);
+        const strength = computeTrailStrength(holdCharge, greyWash);
+        const visibleCount = Math.round(pts.length * strength);
+        if (visibleCount < 2) continue;
+
+        const baseMid = theme.starColors[(m.colorIdx ?? 0) % theme.starColors.length].mid;
+        const baseIrid = Math.max(iridBlend, (m.nurtured ?? 0) * 0.35, m.kumbhakaBlessed ? 0.5 : 0);
+        const hueBase = animTimeSec * 1.45 + m.twinklePhase * 1.7 + (m.colorIdx ?? 0) * 0.9;
+        const startIdx = pts.length - visibleCount;
+
+        for (let i = startIdx; i < pts.length; i++) {
+          const pt = pts[i];
+          const frac = (i - startIdx + 1) / visibleCount; // 0..1 oldest -> newest
+          const trailAlpha = Math.min(0.7, frac * frac * 0.58 * strength);
+          if (trailAlpha <= 0.03) continue;
+          const col =
+            baseIrid > 0.05
+              ? lerpRgb(baseMid, deepIridescentRgb(hueBase - (1 - frac) * 2.2, darkCoreT), baseIrid)
+              : darkCoreT > 0.1
+                ? lerpRgb(baseMid, theme.solarInnerRgb, darkCoreT * 0.6)
+                : baseMid;
+          if (frac > 0.68) {
+            drawPranaPlusSprite(ctx, pt.x, pt.y, 1, col, col, col, trailAlpha);
+          } else if (frac > 0.35) {
+            ctx.fillStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${trailAlpha.toFixed(3)})`;
+            ctx.fillRect(Math.round(pt.x - 1), Math.round(pt.y - 1), 2, 2);
+          } else {
+            ctx.fillStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${trailAlpha.toFixed(3)})`;
+            ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 1, 1);
+          }
+        }
+      }
+
       // Layer 4: Tethered pixel-plus prana stars with multi-harmonic twinkle, spectral dispersion & Kumbhaka expansion
-      for (const m of particles) {
+      for (const rs of renderedStars) {
+        const m = rs.m;
+        const drawX = rs.drawX;
+        const drawY = rs.drawY;
         const morphAge = m.morphAge ?? 0.82;
         const morphIn = morphAge < 0.82 ? clamp01((morphAge - 0.18) / 0.64) : 1;
         const fadeIn = Math.min(1, m.age / 0.35) * morphIn;
@@ -620,16 +708,6 @@ export function BreathSparkles({
         const twinkle = Math.min(1, twinkleFloor + twinkleSpan * combo + 0.42 * glint);
         const alpha = Math.min(1, fadeIn * fadeOut * twinkle * (1 + holdUnit * 0.18));
         if (alpha <= 0.02) continue;
-
-        const { drawX, drawY } = starRenderPos(
-          m,
-          cxView,
-          cyView,
-          dimW,
-          dimH,
-          holdCharge,
-          vibTimeSec,
-        );
 
         const nurtured = m.nurtured ?? 0;
         const greyWash = clamp01(m.greyWash ?? 0);
