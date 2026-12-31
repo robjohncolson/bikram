@@ -97,6 +97,9 @@ export interface CardHit {
   walkTurnaround?: boolean;
   walkReturned?: boolean;
   walkTargetMin?: number;
+  /** Descriptive Ujjayi audio tags. Not a score. */
+  soundscapeId?: string;
+  peakStage?: 1 | 2 | 3 | 4;
 }
 
 export interface DeckStats {

@@ -670,6 +670,29 @@
   flex: 1 1 auto;
 }
 
+.ns-soundscape-live {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ns-soundscape-chip {
+  margin: 0;
+  color: var(--cm-soft);
+  font-size: 13px;
+}
+
+.ns-soundscape-live button {
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--cm-line);
+  color: var(--cm-text);
+  background: color-mix(in srgb, var(--cm-ember) 16%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ns-top,
   .ns-readout,

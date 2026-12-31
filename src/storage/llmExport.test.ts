@@ -241,6 +241,8 @@ describe('buildLlmContextMarkdown', () => {
       walkTurnaround: true,
       walkReturned: true,
       walkTargetMin: 30,
+      soundscapeId: 'hypnotic-choir',
+      peakStage: 4,
       hrSummary: {
         startBpm: 96,
         peakBpm: 118,
@@ -279,6 +281,13 @@ describe('buildLlmContextMarkdown', () => {
     expect(mixed).toContain('### Walking Ujjayi Baselines');
     expect(mixed).toContain('distance 2400 m');
     expect(mixed).toContain('turnaround reached');
+    expect(mixed).toContain('soundscape hypnotic-choir');
+    expect(mixed).toContain('peak Stage 4');
+    const seatedSlice = mixed.slice(
+      mixed.indexOf('### Seated Card 0 · Breathwork Baselines'),
+      mixed.indexOf('### Walking Ujjayi Baselines'),
+    );
+    expect(seatedSlice).not.toContain('soundscape hypnotic-choir');
     expect(mixed).not.toContain('42.36');
     expect(mixed).not.toContain('-71.06');
     expect(mixed).not.toContain('Zone 2');

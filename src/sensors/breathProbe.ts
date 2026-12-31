@@ -1,5 +1,6 @@
 import { NEURAL_NONBREATH_CONFIDENCE } from './neuralBreathClassifier';
 import type { NeuralAudioVerdict, NeuralBreathClassifier } from './neuralBreathClassifier';
+import { detectExhaleHum, isYamnetSpeechLabel } from './humDetect';
 
 export type BreathProbeMode = 'standard' | 'pulse';
 export type BreathProbeConfidence = 'clear' | 'faint' | 'noisy';
@@ -112,6 +113,7 @@ export interface BreathDetector {
   push(tSec: number, levelDb: number, spectral?: BreathSpectralFeatures): BreathDetectorFrame;
   setMode(mode: BreathProbeMode): void;
   setProfile(profile: PersonalBreathProfile | null): void;
+  setAcceptExhaleHum(on: boolean): void;
   recalibrate(): void;
   flipPolarity(): void;
   getEvents(): BreathProbeEvent[];
@@ -132,6 +134,7 @@ export interface MicBreathProbe {
   setMode(mode: BreathProbeMode): void;
   setProfile(profile: PersonalBreathProfile | null): void;
   setNeuralClassifier(classifier: NeuralBreathClassifier | null): void;
+  setAcceptExhaleHum(on: boolean): void;
   recalibrate(): void;
   flipPolarity(): void;
   stop(): void;
@@ -467,10 +470,16 @@ function classifyByBrightness(
  * wideband breath-band RMS energy (dBFS) and optional spectral features.
  */
 export function createBreathDetector(
-  opts: { mode?: BreathProbeMode; calibrationSec?: number; profile?: PersonalBreathProfile | null } = {},
+  opts: {
+    mode?: BreathProbeMode;
+    calibrationSec?: number;
+    profile?: PersonalBreathProfile | null;
+    acceptExhaleHum?: boolean;
+  } = {},
 ): BreathDetector {
   let mode: BreathProbeMode = opts.mode ?? 'standard';
   let profile: PersonalBreathProfile | null = opts.profile ?? null;
+  let acceptExhaleHum = opts.acceptExhaleHum === true;
   const calibrationSec = opts.calibrationSec ?? 2.5;
 
   let calStartSec: number | null = null;
@@ -775,9 +784,20 @@ export function createBreathDetector(
         spectral?.harmonicity !== undefined && spectral.harmonicity >= VOICED_HARMONICITY_REJECT;
       const isImpulse =
         spectral?.crestFactor !== undefined && spectral.crestFactor >= IMPULSE_CREST_REJECT;
+      const humBreath =
+        acceptExhaleHum &&
+        detectExhaleHum({
+          phase: 'exhale',
+          centroidHz: spectral?.centroidHz,
+          harmonicity: spectral?.harmonicity,
+          snrDb,
+          flatness: spectral?.flatness,
+          neuralTopLabel: spectral?.neuralVerdict?.topLabel,
+        }).humming;
       const isNeuralNonBreath =
         spectral?.neuralVerdict?.label === 'non-breath' &&
-        spectral.neuralVerdict.confidence >= NEURAL_NONBREATH_CONFIDENCE;
+        spectral.neuralVerdict.confidence >= NEURAL_NONBREATH_CONFIDENCE &&
+        !(humBreath && !isYamnetSpeechLabel(spectral.neuralVerdict.topLabel));
       const isRoadRumble =
         floorDb >= RUMBLE_FLOOR_DB &&
         spectral?.centroidHz !== undefined &&
@@ -785,7 +805,7 @@ export function createBreathDetector(
         spectral?.highLowRatioDb !== undefined &&
         spectral.highLowRatioDb < RUMBLE_MAX_HIGHLOW_DB;
       const isRejectedNonBreath =
-        isTonal || isVoiced || isImpulse || isNeuralNonBreath || isRoadRumble;
+        ((isTonal || isVoiced) && !humBreath) || isImpulse || isNeuralNonBreath || isRoadRumble;
       const adaptFloor = () => {
         const rate = levelDb < floorDb ? 0.04 : 0.004;
         floorDb += rate * (levelDb - floorDb);
@@ -964,6 +984,10 @@ export function createBreathDetector(
       userFlipped = false;
       openInhale = false;
       lastClassifierScore = undefined;
+    },
+
+    setAcceptExhaleHum(on: boolean) {
+      acceptExhaleHum = on;
     },
 
     recalibrate() {
@@ -1167,6 +1191,7 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
   let rafId: number | null = null;
   let startedAtMs = 0;
   let detector = createBreathDetector();
+  let acceptExhaleHum = false;
   let activeProfile: PersonalBreathProfile | null = null;
   let neuralClassifier: NeuralBreathClassifier | null = null;
   let lastTickMs = 0;
@@ -1260,6 +1285,7 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
           mode: opts.mode,
           calibrationSec: 2.5,
           profile: activeProfile,
+          acceptExhaleHum,
         });
         startedAtMs = performance.now();
         resetCalibrationBuffers();
@@ -1371,6 +1397,11 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
 
     setNeuralClassifier(classifier: NeuralBreathClassifier | null) {
       neuralClassifier = classifier;
+    },
+
+    setAcceptExhaleHum(on: boolean) {
+      acceptExhaleHum = on;
+      detector.setAcceptExhaleHum(on);
     },
 
     recalibrate() {

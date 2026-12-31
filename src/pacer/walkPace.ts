@@ -1,5 +1,7 @@
 export const WALK_BEATS_PER_BREATH = [6, 8, 10, 12] as const;
 export type WalkBeatsPerBreath = (typeof WALK_BEATS_PER_BREATH)[number];
+/** Outdoor Walk default: 6 heartbeats inhale / 6 heartbeats exhale. */
+export const WALK_DEFAULT_BEATS: WalkBeatsPerBreath = 12;
 
 export const WALK_PHASE_MIN_SEC = 1.5;
 export const WALK_PHASE_MAX_SEC = 8;

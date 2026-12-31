@@ -5,17 +5,19 @@ import {
   kickPassesBreathOnsetFloor,
   smoothDrumBpm,
 } from './drumGroove';
-import { walkBeatRatioLabel, walkPhaseSec } from './walkPace';
+import { WALK_DEFAULT_BEATS, walkBeatRatioLabel, walkPhaseSec } from './walkPace';
 
 describe('heartbeat-locked walking breath', () => {
-  it('defaults a 6-beat breath to 3 heartbeats per phase', () => {
-    const paced = walkPhaseSec(6, 120, 3);
+  it('defaults Outdoor Walk pacing to 6:6 and still supports the compact stepper', () => {
+    expect(WALK_DEFAULT_BEATS).toBe(12);
+    const paced = walkPhaseSec(WALK_DEFAULT_BEATS, 90, 4);
     expect(paced.live).toBe(true);
-    expect(paced.phaseSec).toBeCloseTo(1.5, 2);
+    expect(paced.phaseSec).toBeCloseTo(4, 2);
     expect(walkBeatRatioLabel(6)).toBe('3:3');
     expect(walkBeatRatioLabel(8)).toBe('4:4');
     expect(walkBeatRatioLabel(10)).toBe('5:5');
     expect(walkBeatRatioLabel(12)).toBe('6:6');
+    expect(walkPhaseSec(6, 120, 3).phaseSec).toBeCloseTo(1.5, 2);
   });
 
   it('paces 8, 10, and 12 beat breaths from the same live heart rate', () => {

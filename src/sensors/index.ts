@@ -65,6 +65,7 @@ export {
   mapYamnetCategoriesToVerdict,
   createNeuralBreathClassifier,
 } from './neuralBreathClassifier';
+export { detectExhaleHum, humCompatibleWithBreath } from './humDetect';
 
 export {
   summarizeHeartRate,

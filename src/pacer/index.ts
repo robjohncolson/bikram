@@ -161,6 +161,7 @@ export type {
 } from './starOrchestra';
 export {
   WALK_BEATS_PER_BREATH,
+  WALK_DEFAULT_BEATS,
   isWalkBeatsPerBreath,
   walkBeatRatioLabel,
   walkPhaseSec,
@@ -168,3 +169,19 @@ export {
 export type { WalkBeatsPerBreath } from './walkPace';
 export { createUjjayiEngine } from './ujjayiEngine';
 export type { UjjayiEngine, UjjayiEngineState, UjjayiMixer } from './ujjayiEngine';
+export {
+  applySongArcEvent,
+  createSongArcState,
+  songStageLabel,
+} from './songArc';
+export type { SongArcState, SongStage } from './songArc';
+export {
+  SOUNDSCAPE_IDS,
+  isSoundscapeId,
+  isSoundscapePref,
+  nextSwapSoundscape,
+  resolveSessionSoundscape,
+  soundscapeLabel,
+  soundscapeUsesHum,
+} from './soundscape';
+export type { SoundscapeId, SoundscapePref } from './soundscape';

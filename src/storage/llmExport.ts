@@ -491,6 +491,13 @@ export function buildLlmContextMarkdown(
         lines.push(walkBits.join(' · '));
       }
 
+      if (hit.soundscapeId || hit.peakStage) {
+        const audioBits: string[] = [];
+        if (hit.soundscapeId) audioBits.push(`soundscape ${hit.soundscapeId}`);
+        if (hit.peakStage) audioBits.push(`peak Stage ${hit.peakStage}`);
+        lines.push(audioBits.join(' · '));
+      }
+
       if (hit.reflection) {
         const singleLine = hit.reflection.replace(/\s+/g, ' ').trim();
         if (singleLine) lines.push(`Field note: "${singleLine}"`);

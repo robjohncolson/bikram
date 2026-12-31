@@ -89,6 +89,7 @@ export interface SensorsContextValue {
   toggleMic(mode?: BreathProbeMode): Promise<void>;
   selectMic(deviceId: string): Promise<void>;
   setMicMode(mode: BreathProbeMode): void;
+  setAcceptExhaleHum(on: boolean): void;
   recalibrateMic(): void;
   flipBreathPolarity(): void;
   breathProfile: PersonalBreathProfile | null;
@@ -138,6 +139,7 @@ const DEFAULT_VALUE: SensorsContextValue = {
   toggleMic: async () => {},
   selectMic: async () => {},
   setMicMode: () => {},
+  setAcceptExhaleHum: () => {},
   recalibrateMic: () => {},
   flipBreathPolarity: () => {},
   breathProfile: null,
@@ -611,6 +613,10 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
     [startMic],
   );
 
+  const setAcceptExhaleHum = useCallback((on: boolean) => {
+    micProbeRef.current?.setAcceptExhaleHum(on);
+  }, []);
+
   const setMicMode = useCallback((mode: BreathProbeMode) => {
     micModeRef.current = mode;
     micProbeRef.current?.setMode(mode);
@@ -692,6 +698,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       toggleMic,
       selectMic,
       setMicMode,
+      setAcceptExhaleHum,
       recalibrateMic,
       flipBreathPolarity,
       breathProfile,
@@ -734,6 +741,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       toggleMic,
       selectMic,
       setMicMode,
+      setAcceptExhaleHum,
       recalibrateMic,
       flipBreathPolarity,
       breathProfile,
