@@ -1093,9 +1093,6 @@ export function Practice() {
           <Link to="/" className="pr-card-zero-link" title="Card 0 · Nadi Shodhana">
             Card 0 · Breath
           </Link>
-          <Link to="/zone2" className="pr-card-zero-link" title="Prescriptive Zone 2">
-            Zone 2
-          </Link>
           <div className="pr-stamp-strip" role="group" aria-label={stampSummary}>
           {poses.map((pose) => {
             const count = windowCounts[pose.id] ?? 0;

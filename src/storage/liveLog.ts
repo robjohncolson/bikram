@@ -1,6 +1,4 @@
 import { poses } from '../data';
-import { getAllZone2Sessions, loadZone2Prefs } from '../zone2';
-import type { Zone2Session } from '../zone2';
 import { buildLlmContextMarkdown } from './llmExport';
 import { getAllCardHits } from './practiceDb';
 import type { CardHit } from './types';
@@ -17,6 +15,9 @@ export interface LiveLogState {
 }
 
 export function liveLogHitLabel(hit: CardHit): string {
+  if (hit.activity === 'walking') {
+    return hit.segments[0]?.label || 'Walking Ujjayi';
+  }
   if (hit.poseOrder === 0 || hit.poseId === 'nadi-shodhana') {
     return hit.segments[0]?.label || 'Card 0 · Nadi Shodhana';
   }
@@ -73,15 +74,10 @@ export function saveLiveLogState(state: LiveLogState | null): void {
   }
 }
 
-export function buildAllSessionsMarkdown(
-  hits: readonly CardHit[],
-  zone2Sessions: readonly Zone2Session[] = [],
-): string {
+export function buildAllSessionsMarkdown(hits: readonly CardHit[]): string {
   return buildLlmContextMarkdown(hits, {
     scopeLabel: 'All sessions',
     labelForHit: liveLogHitLabel,
-    zone2Sessions,
-    zone2WeeklyTarget: loadZone2Prefs().weeklyTarget,
   });
 }
 
@@ -90,8 +86,7 @@ async function putLiveLog(
   hits: readonly CardHit[],
   fetchImpl: typeof fetch,
 ): Promise<LiveLogState> {
-  const zone2Sessions = await getAllZone2Sessions().catch(() => [] as Zone2Session[]);
-  const markdown = buildAllSessionsMarkdown(hits, zone2Sessions);
+  const markdown = buildAllSessionsMarkdown(hits);
   const res = await fetchImpl(`/api/log/${state.token}`, {
     method: 'PUT',
     headers: {
@@ -101,7 +96,7 @@ async function putLiveLog(
     body: JSON.stringify({
       writeKey: state.writeKey,
       markdown,
-      sessionCount: hits.length + zone2Sessions.length,
+      sessionCount: hits.length,
     }),
   });
   if (res.status === 503) {

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearAllZone2Sessions } from '../zone2/store';
 import {
   LIVE_LOG_STORAGE_KEY,
   loadLiveLogState,
@@ -52,7 +51,6 @@ describe('liveLog client', () => {
   beforeEach(async () => {
     vi.stubGlobal('localStorage', memoryStorage());
     vi.stubGlobal('location', { origin: 'https://bikram-chi.vercel.app' });
-    await clearAllZone2Sessions();
   });
 
   afterEach(() => {

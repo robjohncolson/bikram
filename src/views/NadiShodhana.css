@@ -3,7 +3,8 @@
   min-height: calc(100dvh - var(--nav-height));
   background: var(--trataka-bg);
   color: var(--cm-text);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   transition: color 0.8s ease;
 }
 
@@ -640,6 +641,33 @@
 .ns-deck-link:hover {
   color: var(--cm-text);
   border-color: var(--cm-ember);
+}
+
+.ns-walk-idle,
+.ns-walk-live {
+  width: min(100%, 420px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ns-walk-idle {
+  margin: 8px auto 0;
+  padding: 0 16px;
+}
+
+.ns-walk-telemetry {
+  margin: 0;
+  text-align: center;
+  color: var(--cm-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.ns-walk-idle .ns-pills button,
+.ns-walk-live .ns-pills button {
+  white-space: nowrap;
+  flex: 1 1 auto;
 }
 
 @media (prefers-reduced-motion: reduce) {

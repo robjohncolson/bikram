@@ -1,5 +1,3 @@
-import type { Zone2PaceUnit, Zone2RoutePoint } from './types';
-
 export const GPS_MAX_ACCURACY_M = 25;
 export const GPS_MIN_DISPLACEMENT_M = 4;
 export const GPS_OFF_PATH_M = 45;
@@ -15,6 +13,13 @@ export interface GpsFix {
   accuracy: number;
   ts: number;
   heading?: number | null;
+}
+
+export interface WalkRoutePoint {
+  lat: number;
+  lng: number;
+  ts: number;
+  hr: number | null;
 }
 
 export function haversineMeters(
@@ -55,26 +60,6 @@ export function cumulativeDistanceMeters(points: readonly { lat: number; lng: nu
   let total = 0;
   for (let i = 1; i < points.length; i++) total += haversineMeters(points[i - 1], points[i]);
   return total;
-}
-
-export function paceMinutes(
-  distanceMeters: number,
-  elapsedSec: number,
-  unit: Zone2PaceUnit,
-): number | null {
-  if (distanceMeters < 20 || elapsedSec <= 0) return null;
-  const units = unit === 'km' ? distanceMeters / 1000 : distanceMeters / 1609.344;
-  if (units <= 0) return null;
-  return elapsedSec / 60 / units;
-}
-
-export function formatPace(minutes: number | null, unit: Zone2PaceUnit): string {
-  if (minutes === null || !Number.isFinite(minutes) || minutes <= 0 || minutes > 40) return '—';
-  const whole = Math.floor(minutes);
-  const seconds = Math.round((minutes - whole) * 60);
-  const mm = seconds === 60 ? whole + 1 : whole;
-  const ss = seconds === 60 ? 0 : seconds;
-  return `${mm}:${String(ss).padStart(2, '0')} /${unit}`;
 }
 
 export function shouldFireTurnaround(
@@ -137,10 +122,13 @@ export function nextReturnWaypoint(
   return index <= 0 ? start : outbound[index - 1];
 }
 
-export function downsampleRoute(points: readonly Zone2RoutePoint[], cap = GPS_ROUTE_CAP): Zone2RoutePoint[] {
+export function downsampleRoute(
+  points: readonly WalkRoutePoint[],
+  cap = GPS_ROUTE_CAP,
+): WalkRoutePoint[] {
   if (points.length <= cap) return [...points];
   const stride = Math.ceil(points.length / cap);
-  const kept: Zone2RoutePoint[] = [];
+  const kept: WalkRoutePoint[] = [];
   for (let i = 0; i < points.length; i += stride) kept.push(points[i]);
   const last = points[points.length - 1];
   if (kept[kept.length - 1] !== last) kept.push(last);

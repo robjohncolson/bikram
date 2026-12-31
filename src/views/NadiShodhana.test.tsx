@@ -144,9 +144,10 @@ describe('NadiShodhana view', () => {
     expect(html).toContain('Settings');
     expect(html).toContain('26 &amp; 2 deck');
     expect(html).toContain('Nadi');
-    expect(html).toContain('Box');
-    expect(html).toContain('4–7–8');
     expect(html).toContain('Ujjayi');
+    expect(html).not.toContain('Box');
+    expect(html).not.toContain('4–7–8');
+    expect(html).not.toContain('Zone 2');
   });
 });
 

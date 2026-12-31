@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { googleMapsApiKey, loadGoogleMaps, mapsDirUrl } from '../zone2';
-import type { Zone2RoutePoint } from '../zone2';
+import { googleMapsApiKey, loadGoogleMaps, mapsDirUrl } from '../walk';
+import type { WalkRoutePoint } from '../walk';
+import './WalkRouteMap.css';
 
-export interface Zone2RouteMapProps {
+export interface WalkRouteMapProps {
   start: { lat: number; lng: number } | null;
-  outbound: readonly Zone2RoutePoint[];
-  returning: readonly Zone2RoutePoint[];
+  outbound: readonly WalkRoutePoint[];
+  returning: readonly WalkRoutePoint[];
   turnaround: { lat: number; lng: number } | null;
   current: { lat: number; lng: number } | null;
   headingDeg: number | null;
@@ -44,7 +45,7 @@ function FallbackMap({
   turnaround,
   current,
   headingDeg,
-}: Zone2RouteMapProps) {
+}: WalkRouteMapProps) {
   const width = 320;
   const height = 180;
   const all: MapPoint[] = [
@@ -70,22 +71,22 @@ function FallbackMap({
     pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 
   return (
-    <svg className="z2-map-fallback" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="GPS breadcrumb map">
-      {outPts.length > 1 && <polyline className="z2-map-out" points={line(outPts)} />}
-      {backPts.length > 1 && <polyline className="z2-map-back" points={line(backPts)} />}
-      {startPt && <circle className="z2-map-start" cx={startPt.x} cy={startPt.y} r="5" />}
-      {turnPt && <circle className="z2-map-turn" cx={turnPt.x} cy={turnPt.y} r="5" />}
+    <svg className="walk-map-fallback" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="GPS breadcrumb map">
+      {outPts.length > 1 && <polyline className="walk-map-out" points={line(outPts)} />}
+      {backPts.length > 1 && <polyline className="walk-map-back" points={line(backPts)} />}
+      {startPt && <circle className="walk-map-start" cx={startPt.x} cy={startPt.y} r="5" />}
+      {turnPt && <circle className="walk-map-turn" cx={turnPt.x} cy={turnPt.y} r="5" />}
       {livePt && (
         <g transform={`translate(${livePt.x} ${livePt.y}) rotate(${headingDeg ?? 0})`}>
-          <circle className="z2-map-live" r="4" />
-          <path className="z2-map-arrow" d="M0 -10 L4 4 L0 1 L-4 4 Z" />
+          <circle className="walk-map-live" r="4" />
+          <path className="walk-map-arrow" d="M0 -10 L4 4 L0 1 L-4 4 Z" />
         </g>
       )}
     </svg>
   );
 }
 
-export function Zone2RouteMap(props: Zone2RouteMapProps) {
+export function WalkRouteMap(props: WalkRouteMapProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [mapsReady, setMapsReady] = useState(false);
   const [mapsFailed, setMapsFailed] = useState(false);
@@ -130,9 +131,7 @@ export function Zone2RouteMap(props: Zone2RouteMapProps) {
         new g.maps.Polyline({
           map,
           path: outbound.map((p) => ({ lat: p.lat, lng: p.lng })),
-          strokeColor: outbound.some((p) => !p.inZone)
-            ? css.getPropertyValue('--zone-route-out').trim()
-            : css.getPropertyValue('--zone-route').trim(),
+          strokeColor: css.getPropertyValue('--walk-route-out').trim(),
           strokeWeight: 4,
         }),
       );
@@ -142,7 +141,7 @@ export function Zone2RouteMap(props: Zone2RouteMapProps) {
         new g.maps.Polyline({
           map,
           path: returning.map((p) => ({ lat: p.lat, lng: p.lng })),
-          strokeColor: css.getPropertyValue('--zone-route').trim(),
+          strokeColor: css.getPropertyValue('--walk-route').trim(),
           strokeWeight: 5,
         }),
       );
@@ -157,14 +156,14 @@ export function Zone2RouteMap(props: Zone2RouteMapProps) {
   const showFallback = !key || mapsFailed || !mapsReady;
 
   return (
-    <div className="z2-map">
+    <div className="walk-map">
       {showFallback ? (
         <FallbackMap {...props} />
       ) : (
-        <div ref={hostRef} className="z2-map-google" />
+        <div ref={hostRef} className="walk-map-google" />
       )}
       {props.start && (
-        <a className="z2-map-link" href={mapsDirUrl(props.start)} target="_blank" rel="noreferrer">
+        <a className="walk-map-link" href={mapsDirUrl(props.start)} target="_blank" rel="noreferrer">
           Open Start in Google Maps
         </a>
       )}

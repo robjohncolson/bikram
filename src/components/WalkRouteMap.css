@@ -1,0 +1,70 @@
+.walk-map,
+.walk-map-google,
+.walk-map-fallback {
+  width: 100%;
+}
+
+.walk-map-google,
+.walk-map-fallback {
+  height: 180px;
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+
+.walk-map-out {
+  fill: none;
+  stroke: var(--walk-route-out);
+  stroke-width: 3;
+}
+
+.walk-map-back {
+  fill: none;
+  stroke: var(--walk-route);
+  stroke-width: 3;
+}
+
+.walk-map-start,
+.walk-map-live {
+  fill: var(--walk-route);
+}
+
+.walk-map-turn {
+  fill: var(--walk-route-out);
+}
+
+.walk-map-arrow {
+  fill: var(--cm-text);
+}
+
+.walk-map-link {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--cm-soft);
+}
+
+.walk-pocket {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: var(--walk-pocket);
+  color: var(--walk-pocket-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  touch-action: none;
+}
+
+.walk-pocket-bpm {
+  margin: 0;
+  font-size: 96px;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+.walk-pocket-phase,
+.walk-pocket-time,
+.walk-pocket-hint {
+  margin: 0;
+}

@@ -20,8 +20,6 @@ import {
   syncLiveLogFromDevice,
 } from '../storage';
 import type { CardHit, LiveLogState } from '../storage';
-import { formatMmSs, formatPct, getAllZone2Sessions, loadZone2Prefs } from '../zone2';
-import type { Zone2Session } from '../zone2';
 import { CardTrace } from './CardTrace';
 import { DrawerSheet } from './DrawerSheet';
 import { ScatterLsrlSvg, TTestCurveSvg } from './StatsVisuals';
@@ -29,9 +27,16 @@ import { useStudioChrome } from './StudioChromeContext';
 import { TrendSparklines } from './TrendSparklines';
 import './StatsSheet.css';
 
-type FilterMode = 'all' | 'breath' | 'poses' | 'zone2';
+type FilterMode = 'all' | 'breath' | 'walk' | 'poses';
+
+function isWalkingHit(hit: CardHit): boolean {
+  return hit.activity === 'walking';
+}
 
 function hitLabel(hit: CardHit): string {
+  if (isWalkingHit(hit)) {
+    return hit.segments[0]?.label || 'Walking Ujjayi';
+  }
   if (hit.poseOrder === 0 || hit.poseId === 'nadi-shodhana') {
     return hit.segments[0]?.label || 'Card 0 · Nadi Shodhana';
   }
@@ -68,15 +73,11 @@ export function StatsSheet({
   const [transferMsg, setTransferMsg] = useState<string | null>(null);
   const [liveLog, setLiveLog] = useState<LiveLogState | null>(() => loadLiveLogState());
   const [liveBusy, setLiveBusy] = useState(false);
-  const [zone2Sessions, setZone2Sessions] = useState<Zone2Session[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setLiveLog(loadLiveLogState());
-    void getAllZone2Sessions()
-      .then(setZone2Sessions)
-      .catch(() => setZone2Sessions([]));
   }, [open, allHits.length]);
 
   const loggedPoses = useMemo(() => {
@@ -101,8 +102,12 @@ export function StatsSheet({
   const filtered = useMemo(() => {
     const base =
       filter === 'breath'
-        ? allHits.filter((h) => h.poseOrder === 0 || h.poseId === 'nadi-shodhana')
-        : filter === 'poses'
+        ? allHits.filter(
+            (h) => (h.poseOrder === 0 || h.poseId === 'nadi-shodhana') && !isWalkingHit(h),
+          )
+        : filter === 'walk'
+          ? allHits.filter(isWalkingHit)
+          : filter === 'poses'
           ? selectedPoseId
             ? allHits.filter((h) => h.poseId === selectedPoseId)
             : allHits.filter((h) => h.poseOrder > 0 && h.poseId !== 'nadi-shodhana')
@@ -113,9 +118,10 @@ export function StatsSheet({
   const previousHitById = useMemo(() => {
     const byPose = new Map<string, CardHit[]>();
     for (const hit of allHits) {
-      const list = byPose.get(hit.poseId);
+      const key = `${hit.poseId}:${isWalkingHit(hit) ? 'walking' : 'seated'}`;
+      const list = byPose.get(key);
       if (list) list.push(hit);
-      else byPose.set(hit.poseId, [hit]);
+      else byPose.set(key, [hit]);
     }
     const map = new Map<string, CardHit>();
     for (const list of byPose.values()) {
@@ -126,15 +132,16 @@ export function StatsSheet({
   }, [allHits]);
 
   // Never pool resting breath (Card 0) and hot-room postures (1–26), or different postures, into one test or scatter.
-  const canAggregate = filter === 'breath' || (filter === 'poses' && selectedPoseId !== null);
-  const aggMode = filter === 'breath' ? 'breath' : 'poses';
+  const canAggregate =
+    filter === 'breath' || filter === 'walk' || (filter === 'poses' && selectedPoseId !== null);
+  const aggMode = filter === 'breath' || filter === 'walk' ? 'breath' : 'poses';
   const scatter = useMemo(
     () => (canAggregate ? buildScatterPair(filtered, undefined, aggMode) : null),
     [aggMode, canAggregate, filtered],
   );
   const sessionTest = useMemo(
     () =>
-      filter === 'breath'
+      filter === 'breath' || filter === 'walk'
         ? (compareRecentVsEarlier(filtered, 'breath') ?? analyzeSettlingAcrossSessions(filtered))
         : filter === 'poses' && selectedPoseId !== null
           ? compareRecentVsEarlier(filtered, 'poses')
@@ -144,7 +151,7 @@ export function StatsSheet({
   const displayHits = useMemo(() => [...filtered].reverse().slice(0, 24), [filtered]);
   const exportScopeLabel = useMemo(() => {
     if (filter === 'breath') return 'Breath (Card 0)';
-    if (filter === 'zone2') return 'Prescriptive Zone 2';
+    if (filter === 'walk') return 'Walking Ujjayi';
     if (filter === 'poses') {
       if (selectedPoseId) {
         return loggedPoses.find((p) => p.poseId === selectedPoseId)?.label ?? selectedPoseId;
@@ -208,21 +215,14 @@ export function StatsSheet({
     URL.revokeObjectURL(url);
   }, []);
 
-  const exportZone2 = useMemo(
-    () => (filter === 'all' || filter === 'zone2' ? zone2Sessions : []),
-    [filter, zone2Sessions],
-  );
-  const exportHitCount = filter === 'zone2' ? 0 : filtered.length;
-  const exportCount = exportHitCount + exportZone2.length;
+  const exportCount = filtered.length;
 
   const buildScopedMarkdown = useCallback(() => {
-    return buildLlmContextMarkdown(filter === 'zone2' ? [] : filtered, {
+    return buildLlmContextMarkdown(filtered, {
       scopeLabel: exportScopeLabel,
       labelForHit: hitLabel,
-      zone2Sessions: exportZone2,
-      zone2WeeklyTarget: loadZone2Prefs().weeklyTarget,
     });
-  }, [exportScopeLabel, exportZone2, filter, filtered]);
+  }, [exportScopeLabel, filtered]);
 
   const handleDownloadLlmMd = useCallback(() => {
     if (exportCount === 0) return;
@@ -274,7 +274,7 @@ export function StatsSheet({
   }, []);
 
   const handlePublishLiveLog = useCallback(async () => {
-    if ((allHits.length === 0 && zone2Sessions.length === 0) || liveBusy) return;
+    if (allHits.length === 0 || liveBusy) return;
     setLiveBusy(true);
     try {
       const state = await publishLiveLog(allHits);
@@ -290,7 +290,7 @@ export function StatsSheet({
     } finally {
       setLiveBusy(false);
     }
-  }, [allHits, copyText, liveBusy, zone2Sessions.length]);
+  }, [allHits, copyText, liveBusy]);
 
   const handleCopyLiveLink = useCallback(async () => {
     const state = liveLog ?? loadLiveLogState();
@@ -370,7 +370,7 @@ export function StatsSheet({
     <DrawerSheet
       open={open}
       title="Observatory & log"
-      subtitle={`${allHits.length} yoga · ${zone2Sessions.length} Zone 2 · personal only · Esc to close`}
+      subtitle={`${allHits.length} session${allHits.length === 1 ? '' : 's'} · personal only · Esc to close`}
       onClose={closeSheet}
     >
       <div className="st-controls">
@@ -381,11 +381,11 @@ export function StatsSheet({
           <button type="button" aria-pressed={filter === 'breath'} onClick={() => handleSelectFilter('breath')}>
             Breath (Card 0)
           </button>
+          <button type="button" aria-pressed={filter === 'walk'} onClick={() => handleSelectFilter('walk')}>
+            Walking Ujjayi
+          </button>
           <button type="button" aria-pressed={filter === 'poses'} onClick={() => handleSelectFilter('poses')}>
             26 &amp; 2 (1–26)
-          </button>
-          <button type="button" aria-pressed={filter === 'zone2'} onClick={() => handleSelectFilter('zone2')}>
-            Zone 2
           </button>
         </div>
         <div className="st-pills" role="group" aria-label="Analysis voice">
@@ -427,26 +427,7 @@ export function StatsSheet({
         )}
       </div>
 
-      {filter === 'zone2' ? (
-        zone2Sessions.length === 0 ? (
-          <p className="st-empty">Zone 2 sessions collect here, separate from Card 0 and 26 &amp; 2.</p>
-        ) : (
-          <div className="st-list">
-            {[...zone2Sessions].reverse().slice(0, 24).map((session) => (
-              <article key={session.sessionId} className="st-note">
-                <strong>
-                  {session.dateKey} · Zone 2 {session.manual ? 'manual' : session.completedPrescription ? 'full' : 'partial'}
-                </strong>
-                <div>
-                  {session.manual
-                    ? 'Manual check-off, excluded from sensor baselines.'
-                    : `${formatMmSs(session.durationSec)} · ${formatPct(session.pctInZone)} in zone · ${session.z2LowBpm}–${session.z2HighBpm} bpm`}
-                </div>
-              </article>
-            ))}
-          </div>
-        )
-      ) : filtered.length === 0 ? (
+      {filtered.length === 0 ? (
         <p className="st-empty">Completed sessions, personal baselines, and field notes collect here.</p>
       ) : (
         <>
@@ -454,7 +435,7 @@ export function StatsSheet({
             <p className="st-note">
               {filter === 'all' ? (
                 <>
-                  Select <strong>Breath (Card 0)</strong> or <strong>26 &amp; 2</strong> above for trends, t-tests, and scatterplots so resting breath and hot-room poses stay separate. Zone 2 stays on its own filter.
+                  Select <strong>Breath (Card 0)</strong>, <strong>Walking Ujjayi</strong>, or <strong>26 &amp; 2</strong> above for trends, t-tests, and scatterplots so seated breath, walking, and hot-room poses stay separate.
                 </>
               ) : (
                 'Pick a posture above (or tap any card title) for pose-pure trends, tests, and scatterplots.'
@@ -549,7 +530,7 @@ export function StatsSheet({
           ) : (
             <button
               type="button"
-              disabled={(allHits.length === 0 && zone2Sessions.length === 0) || liveBusy}
+              disabled={allHits.length === 0 || liveBusy}
               onClick={() => void handlePublishLiveLog()}
             >
               Publish live link

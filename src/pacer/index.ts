@@ -159,3 +159,12 @@ export type {
   AssignedStarVoice,
   StarStepTrigger,
 } from './starOrchestra';
+export {
+  WALK_BEATS_PER_BREATH,
+  isWalkBeatsPerBreath,
+  walkBeatRatioLabel,
+  walkPhaseSec,
+} from './walkPace';
+export type { WalkBeatsPerBreath } from './walkPace';
+export { createUjjayiEngine } from './ujjayiEngine';
+export type { UjjayiEngine, UjjayiEngineState, UjjayiMixer } from './ujjayiEngine';

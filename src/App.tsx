@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { NadiShodhana } from './views/NadiShodhana';
 import { Practice } from './views/Practice';
-import { Zone2 } from './views/Zone2';
 import { PoseDetail } from './views/PoseDetail';
 import { NotFound } from './views/NotFound';
 import { SensorsSheet } from './components/SensorsSheet';
@@ -97,7 +96,6 @@ export default function App() {
             <Route path="*" element={<NotFound />} />
             <Route path="/" element={<HomeRoute />} />
             <Route path="/practice" element={<Practice />} />
-            <Route path="/zone2" element={<Zone2 />} />
             <Route
               path="/sequence"
               element={

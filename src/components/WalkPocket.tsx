@@ -1,25 +1,14 @@
 import { useRef } from 'react';
-import { Zone2Starfield } from './Zone2Starfield';
+import './WalkRouteMap.css';
 
-export interface Zone2PocketProps {
+export interface WalkPocketProps {
   bpm: number | null;
   elapsedLabel: string;
-  starsEarned: number;
-  locked: boolean;
-  dropout: boolean;
-  beatPhase: number;
+  phaseLabel: string;
   onUnlock: () => void;
 }
 
-export function Zone2Pocket({
-  bpm,
-  elapsedLabel,
-  starsEarned,
-  locked,
-  dropout,
-  beatPhase,
-  onUnlock,
-}: Zone2PocketProps) {
+export function WalkPocket({ bpm, elapsedLabel, phaseLabel, onUnlock }: WalkPocketProps) {
   const holdRef = useRef<number | null>(null);
   const startXRef = useRef(0);
 
@@ -30,9 +19,9 @@ export function Zone2Pocket({
 
   return (
     <div
-      className="z2-pocket"
+      className="walk-pocket"
       role="dialog"
-      aria-label="Pocket starfield"
+      aria-label="Pocket dim"
       onPointerDown={(event) => {
         startXRef.current = event.clientX;
         clearHold();
@@ -47,15 +36,10 @@ export function Zone2Pocket({
       onPointerUp={clearHold}
       onPointerCancel={clearHold}
     >
-      <Zone2Starfield
-        starsEarned={starsEarned}
-        locked={locked}
-        dropout={dropout}
-        beatPhase={beatPhase}
-      />
-      <p className="z2-pocket-bpm">{bpm ?? '—'}</p>
-      <p className="z2-pocket-time">{elapsedLabel}</p>
-      <p className="z2-pocket-hint">Hold or slide to unlock</p>
+      <p className="walk-pocket-bpm">{bpm ?? '—'}</p>
+      <p className="walk-pocket-phase">{phaseLabel}</p>
+      <p className="walk-pocket-time">{elapsedLabel}</p>
+      <p className="walk-pocket-hint">Hold or slide to unlock</p>
     </div>
   );
 }

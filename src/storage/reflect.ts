@@ -217,7 +217,12 @@ export function buildReflectPayload(
   style: ReflectStyle = 'technical',
 ): ReflectRequestPayload {
   const samePoseOthers = recentHits
-    .filter((h) => h.poseId === hit.poseId && h.id !== hit.id)
+    .filter(
+      (h) =>
+        h.poseId === hit.poseId &&
+        h.id !== hit.id &&
+        (h.activity === 'walking') === (hit.activity === 'walking'),
+    )
     .sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt);
   const recent = samePoseOthers.slice(-5).map((h) => summarizeHitForReflect(h, label));
 

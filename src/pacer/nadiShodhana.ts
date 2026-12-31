@@ -14,7 +14,8 @@ export interface PranayamaStyleMeta {
   closingLabel: string;
 }
 
-export const PRANAYAMA_STYLES: readonly PranayamaStyleMeta[] = [
+/** Historical protocols stay readable for stored sessions; the active picker uses PRANAYAMA_STYLES. */
+const PRANAYAMA_CATALOG: readonly PranayamaStyleMeta[] = [
   {
     id: 'nadi',
     name: 'Nadi Shodhana',
@@ -61,8 +62,12 @@ export const PRANAYAMA_STYLES: readonly PranayamaStyleMeta[] = [
   },
 ] as const;
 
+export const PRANAYAMA_STYLES: readonly PranayamaStyleMeta[] = PRANAYAMA_CATALOG.filter(
+  (style) => style.id === 'nadi' || style.id === 'ujjayi',
+);
+
 export function pranayamaMeta(kind: PranayamaKind): PranayamaStyleMeta {
-  return PRANAYAMA_STYLES.find((s) => s.id === kind) ?? PRANAYAMA_STYLES[0];
+  return PRANAYAMA_CATALOG.find((s) => s.id === kind) ?? PRANAYAMA_CATALOG[0];
 }
 
 export interface NadiStep {

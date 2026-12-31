@@ -28,7 +28,7 @@ export function SensorsSheet() {
     <DrawerSheet
       open={open}
       title="Sensors & calibration"
-      subtitle="Shared across Breath (Card 0), 26 & 2, and Zone 2 · Esc to close"
+      subtitle="Shared across Breath (Card 0) and 26 & 2 · Esc to close"
       onClose={chrome.closeSheet}
     >
       <div className="sh-section">

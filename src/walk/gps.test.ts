@@ -9,7 +9,7 @@ import {
 const start = { lat: 42.36, lng: -71.06 };
 const north = { lat: 42.361, lng: -71.06 };
 
-describe('Zone 2 GPS geometry', () => {
+describe('Walking Ujjayi GPS geometry', () => {
   it('measures a short northbound hop with Haversine', () => {
     const meters = haversineMeters(start, north);
     expect(meters).toBeGreaterThan(100);

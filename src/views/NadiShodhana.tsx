@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BreathSparkles } from '../components/BreathSparkles';
 import { HyperbolicTree } from '../components/HyperbolicTree';
+import { WalkPocket } from '../components/WalkPocket';
+import { WalkRouteMap } from '../components/WalkRouteMap';
 import { CardTrace } from '../components/CardTrace';
 import { DrawerSheet } from '../components/DrawerSheet';
 import { useStudioChrome } from '../components/StudioChromeContext';
@@ -24,12 +26,17 @@ import {
   completedNadiRoundsAt,
   createDubSynth,
   createNadiProgressionState,
+  createUjjayiEngine,
   createWakeLock,
+  isWalkBeatsPerBreath,
   nadiHapticPattern,
   pranayamaMeta,
   recordNadiOutcome,
   syncMediaSession,
   vibratePattern,
+  walkBeatRatioLabel,
+  walkPhaseSec,
+  WALK_BEATS_PER_BREATH,
 } from '../pacer';
 import type {
   DubSynth,
@@ -39,8 +46,25 @@ import type {
   NadiStep,
   PranayamaKind,
   StarVoiceInput,
+  UjjayiEngine,
   WakeLock,
+  WalkBeatsPerBreath,
 } from '../pacer';
+import {
+  GPS_OFF_PATH_COOLDOWN_MS,
+  GPS_OFF_PATH_M,
+  GPS_RETURN_NEAR_M,
+  acceptGpsFix,
+  bearingDeg,
+  cumulativeDistanceMeters,
+  distanceToTrackMeters,
+  haversineMeters,
+  nextReturnWaypoint,
+  playWalkOffPathCue,
+  playWalkTurnaroundCue,
+  shouldFireTurnaround,
+} from '../walk';
+import type { GpsFix, WalkRoutePoint } from '../walk';
 import {
   BREATH_BAND_COUNT,
   NEURAL_NONBREATH_CONFIDENCE,
@@ -74,6 +98,20 @@ const IMMERSE_DELAY_MS = 3200;
 const MANUAL_ROUND_PRESETS = [5, 8, 10, 12] as const;
 const HOLD_SEC_OPTIONS = [0, 2, 4, 6, 7, 8] as const;
 type NadiHoldSec = (typeof HOLD_SEC_OPTIONS)[number];
+const WALK_DURATIONS = [20, 30, 40, 45] as const;
+type WalkDurationMin = (typeof WALK_DURATIONS)[number];
+
+function formatWalkClock(sec: number): string {
+  const whole = Math.max(0, Math.floor(sec));
+  const minutes = Math.floor(whole / 60);
+  const seconds = whole % 60;
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+}
+
+function formatWalkDistance(meters: number): string {
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(2)} km`;
+}
 
 interface NadiPrefs {
   pranayama: PranayamaKind;
@@ -85,6 +123,16 @@ interface NadiPrefs {
   targetMode: NadiTargetMode;
   manualRounds: number;
   progression: NadiProgressionState;
+  outdoorWalk: boolean;
+  walkDurationMin: WalkDurationMin;
+  turnaroundRatio: 0.5 | 0.48;
+  walkBeatsPerBreath: WalkBeatsPerBreath;
+  drumOn: boolean;
+  orchestraOn: boolean;
+  breathToneOn: boolean;
+  drumVolume: number;
+  orchestraVolume: number;
+  breathToneVolume: number;
 }
 
 interface CompletedSummary {
@@ -106,7 +154,22 @@ const DEFAULT_PREFS: NadiPrefs = {
   targetMode: 'auto',
   manualRounds: NADI_DEFAULT_TARGET_ROUNDS,
   progression: createNadiProgressionState(NADI_DEFAULT_TARGET_ROUNDS),
+  outdoorWalk: false,
+  walkDurationMin: 30,
+  turnaroundRatio: 0.5,
+  walkBeatsPerBreath: 6,
+  drumOn: true,
+  orchestraOn: true,
+  breathToneOn: true,
+  drumVolume: 0.7,
+  orchestraVolume: 0.7,
+  breathToneVolume: 0.7,
 };
+
+function clampVolume(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(1, value));
+}
 
 function clampManualRounds(v: unknown): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) return NADI_DEFAULT_TARGET_ROUNDS;
@@ -132,10 +195,7 @@ function restorePrefs(): NadiPrefs {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS, progression: createNadiProgressionState() };
     const p = JSON.parse(raw) as Partial<NadiPrefs>;
-    const pranayama: PranayamaKind =
-      p.pranayama === 'box' || p.pranayama === '478' || p.pranayama === 'ujjayi'
-        ? p.pranayama
-        : 'nadi';
+    const pranayama: PranayamaKind = p.pranayama === 'ujjayi' ? 'ujjayi' : 'nadi';
     return {
       pranayama,
       countSec: p.countSec === 4 || p.countSec === 8 ? p.countSec : 6,
@@ -149,6 +209,19 @@ function restorePrefs(): NadiPrefs {
       targetMode: p.targetMode === 'manual' || p.targetMode === 'open' ? p.targetMode : 'auto',
       manualRounds: clampManualRounds(p.manualRounds),
       progression: restoreProgression(p.progression),
+      outdoorWalk: p.outdoorWalk === true,
+      walkDurationMin:
+        p.walkDurationMin === 20 || p.walkDurationMin === 40 || p.walkDurationMin === 45
+          ? p.walkDurationMin
+          : 30,
+      turnaroundRatio: p.turnaroundRatio === 0.48 ? 0.48 : 0.5,
+      walkBeatsPerBreath: isWalkBeatsPerBreath(p.walkBeatsPerBreath) ? p.walkBeatsPerBreath : 6,
+      drumOn: p.drumOn !== false,
+      orchestraOn: p.orchestraOn !== false,
+      breathToneOn: p.breathToneOn !== false,
+      drumVolume: clampVolume(p.drumVolume, 0.7),
+      orchestraVolume: clampVolume(p.orchestraVolume, 0.7),
+      breathToneVolume: clampVolume(p.breathToneVolume, 0.7),
     };
   } catch {
     return { ...DEFAULT_PREFS, progression: createNadiProgressionState() };
@@ -220,11 +293,25 @@ export function NadiShodhana() {
         : initial.progression.targetRounds;
   });
   const [heartPaceNote, setHeartPaceNote] = useState<string | null>(null);
+  const [pocketOpen, setPocketOpen] = useState(false);
+  const [routeNote, setRouteNote] = useState<string | null>(null);
+  const [outbound, setOutbound] = useState<WalkRoutePoint[]>([]);
+  const [returning, setReturning] = useState<WalkRoutePoint[]>([]);
+  const [startPoint, setStartPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [currentPoint, setCurrentPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [turnaroundPoint, setTurnaroundPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [headingDeg, setHeadingDeg] = useState<number | null>(null);
+  const [distanceMeters, setDistanceMeters] = useState(0);
+  const [returnMode, setReturnMode] = useState(false);
   const [nadiCalibNote, setNadiCalibNote] = useState<string | null>(null);
   const [nadiCalibSaved, setNadiCalibSaved] = useState(false);
 
   const lockRef = useRef<WakeLock | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const ujjayiEngineRef = useRef<UjjayiEngine | null>(null);
+  const liveBpmRef = useRef<number | null>(null);
+  liveBpmRef.current = sensors.hrStatus === 'connected' ? sensors.liveBpm : null;
+  const breathGateUntilRef = useRef(0);
   const prefsRef = useRef<NadiPrefs>(prefs);
   prefsRef.current = prefs;
   const sessionTargetRef = useRef<number | null>(sessionTargetRounds);
@@ -287,6 +374,24 @@ export function NadiShodhana() {
   const latchStepDuration = useCallback(
     (step: NadiStep): number => {
       const p = prefsRef.current;
+      if (p.pranayama === 'ujjayi' && p.outdoorWalk) {
+        const paced = walkPhaseSec(
+          p.walkBeatsPerBreath,
+          liveBpmRef.current,
+          (p.walkBeatsPerBreath / 2) * (60 / 72),
+        );
+        if (paced.live) usedLiveHeartPaceRef.current = true;
+        setHeartPaceNote(
+          paced.live
+            ? `${paced.phaseSec.toFixed(1)}s · ${walkBeatRatioLabel(p.walkBeatsPerBreath)}`
+            : `${paced.phaseSec.toFixed(1)}s · waiting for heart rate`,
+        );
+        if (step.phase === 'hold') {
+          const scaled = step.durationSec * (paced.phaseSec / Math.max(1, p.walkBeatsPerBreath / 2));
+          return Math.round(Math.max(1.2, Math.min(16, scaled)) * 100) / 100;
+        }
+        return paced.phaseSec;
+      }
       if (p.paceMode !== 'heart') {
         setHeartPaceNote(null);
         return step.durationSec;
@@ -408,6 +513,21 @@ export function NadiShodhana() {
     (phase: NadiPhase, nostril: NadiNostril, durationSec: number) => {
       const mode = prefsRef.current.audioMode;
       if (mode === 'silent') return;
+      if (prefsRef.current.pranayama === 'ujjayi') {
+        if (!prefsRef.current.breathToneOn || phase === 'hold') return;
+        if (!ujjayiEngineRef.current) {
+          ujjayiEngineRef.current = createUjjayiEngine({
+            onStarTrigger: (key) => {
+              starTriggerMapRef.current.set(key, performance.now());
+            },
+            onDrumTransient: (gateMs) => {
+              breathGateUntilRef.current = Math.max(breathGateUntilRef.current, Date.now() + gateMs);
+            },
+          });
+        }
+        ujjayiEngineRef.current.playBreathTone(phase === 'exhale' ? 'exhale' : 'inhale', durationSec);
+        return;
+      }
       const Ctor =
         typeof window !== 'undefined'
           ? (window.AudioContext ??
@@ -513,6 +633,7 @@ export function NadiShodhana() {
         frame.nonBreathRejected || timbreMismatch || neuralNonBreath,
       );
       if (!runningRef.current) return;
+      if (Date.now() < breathGateUntilRef.current) return;
       const sr = stepRunRef.current;
       const curStep = stepsRef.current[sr.stepIndex];
 
@@ -769,7 +890,10 @@ export function NadiShodhana() {
       const activeSteps = stepsRef.current;
       const meta = pranayamaMeta(prefsRef.current.pranayama);
       const cycleLen = activeSteps.reduce((sum, s) => sum + s.durationSec, 0);
-      const roundLabel = `${meta.name} · ${completedRounds} round${completedRounds === 1 ? '' : 's'}`;
+      const walking = prefsRef.current.pranayama === 'ujjayi' && prefsRef.current.outdoorWalk;
+      const roundLabel = walking
+        ? `Ujjayi · Walking · ${completedRounds} round${completedRounds === 1 ? '' : 's'}`
+        : `${meta.name} · ${completedRounds} round${completedRounds === 1 ? '' : 's'}`;
       const variablePace = usedLiveHeartPaceRef.current;
       const inhaleStep = activeSteps.find((s) => s.phase === 'inhale');
       const holdStep = activeSteps.find((s) => s.phase === 'hold');
@@ -831,11 +955,22 @@ export function NadiShodhana() {
         segments,
         ...(hrSamples.length > 0 ? { hrSamples: [...hrSamples], hrSummary } : {}),
         ...(breathSummary ? { breathEvents: [...breathEvents], breathSummary } : {}),
+        activity: walking ? 'walking' : 'seated',
+        ...(walking
+          ? {
+              walkDistanceM: Math.round(distanceMetersRef.current),
+              walkTurnaround: turnaroundFiredRef.current,
+              walkReturned: returnedNearRef.current,
+              walkTargetMin: prefsRef.current.walkDurationMin,
+            }
+          : {}),
       };
       return trace;
     },
     [],
   );
+
+  const resetWalkTrackRef = useRef<() => void>(() => {});
 
   const resetSession = useCallback((overridePrefs?: NadiPrefs) => {
     setRunning(false);
@@ -879,11 +1014,135 @@ export function NadiShodhana() {
     };
     stepRunRef.current = fresh;
     setStepRun(fresh);
+    resetWalkTrackRef.current();
   }, []);
+
+  const watchIdRef = useRef<number | null>(null);
+  const lastFixRef = useRef<GpsFix | null>(null);
+  const startRef = useRef<{ lat: number; lng: number } | null>(null);
+  const outboundRef = useRef<WalkRoutePoint[]>([]);
+  const returnRef = useRef<WalkRoutePoint[]>([]);
+  const turnaroundFiredRef = useRef(false);
+  const returnedNearRef = useRef(false);
+  const lastOffPathAtRef = useRef<number | null>(null);
+  const distanceMetersRef = useRef(0);
+  const returnModeRef = useRef(false);
+
+  const stopGps = useCallback(() => {
+    if (watchIdRef.current !== null && typeof navigator !== 'undefined') {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+  }, []);
+
+  const resetWalkTrack = useCallback(() => {
+    stopGps();
+    lastFixRef.current = null;
+    startRef.current = null;
+    outboundRef.current = [];
+    returnRef.current = [];
+    turnaroundFiredRef.current = false;
+    returnedNearRef.current = false;
+    lastOffPathAtRef.current = null;
+    distanceMetersRef.current = 0;
+    returnModeRef.current = false;
+    setOutbound([]);
+    setReturning([]);
+    setStartPoint(null);
+    setCurrentPoint(null);
+    setTurnaroundPoint(null);
+    setHeadingDeg(null);
+    setDistanceMeters(0);
+    setReturnMode(false);
+    setRouteNote(null);
+    setPocketOpen(false);
+  }, [stopGps]);
+  resetWalkTrackRef.current = resetWalkTrack;
+
+  const onGpsFix = useCallback((fix: GpsFix) => {
+    if (!runningRef.current) return;
+    if (!acceptGpsFix(lastFixRef.current, fix)) return;
+    lastFixRef.current = fix;
+    if (!startRef.current) {
+      startRef.current = { lat: fix.lat, lng: fix.lng };
+      setStartPoint(startRef.current);
+    }
+    const point: WalkRoutePoint = {
+      lat: fix.lat,
+      lng: fix.lng,
+      ts: fix.ts,
+      hr: liveBpmRef.current,
+    };
+    if (returnModeRef.current) {
+      returnRef.current = [...returnRef.current, point];
+      setReturning(returnRef.current);
+    } else {
+      outboundRef.current = [...outboundRef.current, point];
+      setOutbound(outboundRef.current);
+    }
+    setCurrentPoint({ lat: fix.lat, lng: fix.lng });
+    const path = [...outboundRef.current, ...returnRef.current];
+    const meters = cumulativeDistanceMeters(path);
+    distanceMetersRef.current = meters;
+    setDistanceMeters(meters);
+    const start = startRef.current;
+    if (returnModeRef.current && start) {
+      const waypoint = nextReturnWaypoint(outboundRef.current, fix, start);
+      setHeadingDeg(fix.heading ?? bearingDeg(fix, waypoint));
+      if (haversineMeters(fix, start) <= GPS_RETURN_NEAR_M) returnedNearRef.current = true;
+      const off = distanceToTrackMeters(outboundRef.current, fix);
+      const now = Date.now();
+      if (
+        off !== null &&
+        off > GPS_OFF_PATH_M &&
+        (lastOffPathAtRef.current === null || now - lastOffPathAtRef.current >= GPS_OFF_PATH_COOLDOWN_MS)
+      ) {
+        lastOffPathAtRef.current = now;
+        setRouteNote('You are off the outbound path. Ease back toward the recorded route.');
+        const Ctor =
+          typeof window !== 'undefined'
+            ? (window.AudioContext ??
+              (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+            : undefined;
+        if (!audioCtxRef.current && Ctor) audioCtxRef.current = new Ctor();
+        void playWalkOffPathCue(audioCtxRef.current).then((gate) => {
+          if (gate > 0) breathGateUntilRef.current = Date.now() + gate;
+        });
+      }
+    } else if (outboundRef.current.length >= 2) {
+      const prev = outboundRef.current[outboundRef.current.length - 2];
+      setHeadingDeg(fix.heading ?? bearingDeg(prev, fix));
+    }
+  }, []);
+
+  const startGps = useCallback(() => {
+    if (!(prefsRef.current.pranayama === 'ujjayi' && prefsRef.current.outdoorWalk)) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setRouteNote('GPS is unavailable on this browser. The walk can continue without the route.');
+      return;
+    }
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        onGpsFix({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          ts: pos.timestamp,
+          heading: pos.coords.heading,
+        });
+      },
+      () => {
+        setRouteNote('GPS permission was declined. The walk continues without the route.');
+      },
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 },
+    );
+  }, [onGpsFix]);
 
   const finishSession = useCallback(
     (opts: { completedRounds: number; naturalFinish: boolean }) => {
       flushCalibSample();
+      stopGps();
+      setPocketOpen(false);
       setRunning(false);
       const elapsed = stepRunRef.current.totalElapsedSec;
       if (!opts.naturalFinish && opts.completedRounds === 0 && elapsed < 10) {
@@ -938,7 +1197,7 @@ export function NadiShodhana() {
         }
       }
     },
-    [buildSessionTrace, flushCalibSample, playClosingChime, resetSession, upsertHit],
+    [buildSessionTrace, flushCalibSample, playClosingChime, resetSession, stopGps, upsertHit],
   );
   finishSessionRef.current = finishSession;
 
@@ -981,18 +1240,23 @@ export function NadiShodhana() {
   const toggleRun = useCallback(() => {
     if (runningRef.current) {
       flushCalibSample();
+      stopGps();
+      setPocketOpen(false);
       setRunning(false);
     } else {
       if (stepRunRef.current.totalElapsedSec === 0 || completedSummary !== null) {
         const p = prefsRef.current;
-        const target =
-          p.targetMode === 'open'
+        const walking = p.pranayama === 'ujjayi' && p.outdoorWalk;
+        const target = walking
+          ? null
+          : p.targetMode === 'open'
             ? null
             : p.targetMode === 'manual'
               ? p.manualRounds
               : p.progression.targetRounds;
         sessionTargetRef.current = target;
         setSessionTargetRounds(target);
+        if (walking) resetWalkTrack();
         sessionStartedAtRef.current = Date.now();
         sessionHrRef.current = [];
         sessionBreathRef.current = [];
@@ -1023,8 +1287,9 @@ export function NadiShodhana() {
       setSessionTrace(null);
       closeSheet();
       setRunning(true);
+      if (prefsRef.current.pranayama === 'ujjayi' && prefsRef.current.outdoorWalk) startGps();
     }
-  }, [completedSummary, flushCalibSample, latchStepDuration, closeSheet]);
+  }, [completedSummary, flushCalibSample, latchStepDuration, closeSheet, resetWalkTrack, startGps, stopGps]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -1049,6 +1314,31 @@ export function NadiShodhana() {
   }, [toggleRun]);
 
   const elapsedSec = stepRun.totalElapsedSec;
+
+  useEffect(() => {
+    if (!running) return;
+    if (!(prefs.pranayama === 'ujjayi' && prefs.outdoorWalk)) return;
+    const targetSec = prefs.walkDurationMin * 60;
+    if (!shouldFireTurnaround(elapsedSec, targetSec, prefs.turnaroundRatio, turnaroundFiredRef.current)) {
+      return;
+    }
+    turnaroundFiredRef.current = true;
+    returnModeRef.current = true;
+    setReturnMode(true);
+    const here = lastFixRef.current;
+    if (here) setTurnaroundPoint({ lat: here.lat, lng: here.lng });
+    setRouteNote('Halfway — turn around and head back the way you came.');
+    const Ctor =
+      typeof window !== 'undefined'
+        ? (window.AudioContext ??
+          (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+        : undefined;
+    if (!audioCtxRef.current && Ctor) audioCtxRef.current = new Ctor();
+    void playWalkTurnaroundCue(audioCtxRef.current).then((gate) => {
+      if (gate > 0) breathGateUntilRef.current = Date.now() + gate;
+    });
+    navigator.vibrate?.([200, 100, 200, 100, 400]);
+  }, [elapsedSec, prefs.outdoorWalk, prefs.pranayama, prefs.turnaroundRatio, prefs.walkDurationMin, running]);
   const currentStep = steps[stepRun.stepIndex] ?? steps[0];
   const phaseProgress =
     stepRun.stepDurationSec > 0
@@ -1109,17 +1399,55 @@ export function NadiShodhana() {
     starVoicesRef.current = stars;
     dubSynthRef.current?.setStars(stars);
   }, []);
-  const synthCycleBeats = Math.max(
-    2,
-    Math.min(16, Math.round(prefs.pranayama === '478' ? currentStep.durationSec : prefs.countSec)),
-  );
+  const synthCycleBeats = Math.max(2, Math.min(16, Math.round(prefs.countSec)));
+  const ujjayiAudio = prefs.pranayama === 'ujjayi';
   useEffect(() => {
     return () => {
       dubSynthRef.current?.dispose();
       dubSynthRef.current = null;
+      ujjayiEngineRef.current?.dispose();
+      ujjayiEngineRef.current = null;
     };
   }, []);
   useEffect(() => {
+    if (ujjayiAudio) {
+      dubSynthRef.current?.stop();
+      if (running && prefs.audioMode !== 'silent') {
+        if (!ujjayiEngineRef.current) {
+          ujjayiEngineRef.current = createUjjayiEngine({
+            onStarTrigger: (key) => {
+              starTriggerMapRef.current.set(key, performance.now());
+            },
+            onDrumTransient: (gateMs) => {
+              breathGateUntilRef.current = Math.max(breathGateUntilRef.current, Date.now() + gateMs);
+            },
+          });
+        }
+        ujjayiEngineRef.current.update({
+          active: true,
+          paused: false,
+          liveBpm: sensors.hrStatus === 'connected' ? sensors.liveBpm : null,
+          phase: snap.phase,
+          round: snap.round,
+          breathIndex: Math.max(0, snap.round - 1),
+          beatsPerBreath: prefs.outdoorWalk ? prefs.walkBeatsPerBreath : 6,
+          steadyBreaths: Math.max(0, snap.round - 1),
+          stars: starVoicesRef.current,
+          mixer: {
+            drums: prefs.drumVolume,
+            orchestra: prefs.orchestraVolume,
+            breath: prefs.breathToneVolume,
+            drumsOn: prefs.drumOn,
+            orchestraOn: prefs.orchestraOn && dubSynthEnabled,
+            breathOn: prefs.breathToneOn,
+          },
+        });
+      } else {
+        ujjayiEngineRef.current?.stop();
+      }
+      return;
+    }
+    ujjayiEngineRef.current?.stop();
     if (dubSynthEnabled && running && prefs.audioMode !== 'silent') {
       if (!dubSynthRef.current) {
         dubSynthRef.current = createDubSynth({
@@ -1148,17 +1476,31 @@ export function NadiShodhana() {
     dubSynthVolume,
     running,
     prefs.audioMode,
+    prefs.drumOn,
+    prefs.orchestraOn,
+    prefs.breathToneOn,
+    prefs.drumVolume,
+    prefs.orchestraVolume,
+    prefs.breathToneVolume,
+    prefs.outdoorWalk,
+    prefs.walkBeatsPerBreath,
     sensors.hrStatus,
     sensors.liveBpm,
     snap.phase,
     snap.nostril,
+    snap.round,
     kumbhakaCount,
     breathWarmth,
     synthCycleBeats,
+    ujjayiAudio,
   ]);
 
-  const roundPillText =
-    running || (elapsedSec > 0 && !completedSummary)
+  const walkingSelected = prefs.pranayama === 'ujjayi' && prefs.outdoorWalk;
+  const roundPillText = walkingSelected
+    ? running || (elapsedSec > 0 && !completedSummary)
+      ? `Round ${snap.round}`
+      : `${prefs.walkDurationMin} min walk`
+    : running || (elapsedSec > 0 && !completedSummary)
       ? `Round ${snap.round}${sessionTargetRounds ? ` / ${sessionTargetRounds}` : ''}`
       : effectiveTargetRounds !== null
         ? `${effectiveTargetRounds} rounds`
@@ -1252,14 +1594,12 @@ export function NadiShodhana() {
           ? 'right'
           : 'both';
 
-  const ratioLabel =
-    prefs.pranayama === 'box'
-      ? steps.map((s) => s.durationSec).join(':')
-      : prefs.pranayama === '478'
-        ? steps.map((s) => s.durationSec).join(':')
-        : prefs.holdSec > 0
-          ? `${prefs.countSec}:${prefs.holdSec}:${prefs.countSec}`
-          : null;
+  const walkingNow = prefs.pranayama === 'ujjayi' && prefs.outdoorWalk;
+  const ratioLabel = walkingNow
+    ? walkBeatRatioLabel(prefs.walkBeatsPerBreath)
+    : prefs.holdSec > 0
+      ? `${prefs.countSec}:${prefs.holdSec}:${prefs.countSec}`
+      : null;
 
   const previousHitById = useMemo(() => {
     const map = new Map<string, CardHit>();
@@ -1314,7 +1654,7 @@ export function NadiShodhana() {
             {ratioLabel && (
               <span className="ns-pace-pill">
                 {ratioLabel}
-                {prefs.paceMode === 'heart' ? ' ♥' : 's'}
+                {walkingNow || prefs.paceMode === 'heart' ? ' ♥' : 's'}
               </span>
             )}
             {prefs.paceMode === 'heart' && heartPaceNote && running && (
@@ -1346,6 +1686,59 @@ export function NadiShodhana() {
           </nav>
         )}
 
+        {!running && prefs.pranayama === 'ujjayi' && !completedSummary && (
+          <div className="ns-walk-idle">
+            <div className="ns-pills" role="group" aria-label="Outdoor Walk (GPS + Turnaround)">
+              <button
+                type="button"
+                aria-pressed={!prefs.outdoorWalk}
+                onClick={() => resetSession({ ...prefsRef.current, outdoorWalk: false })}
+              >
+                Seated
+              </button>
+              <button
+                type="button"
+                aria-pressed={prefs.outdoorWalk}
+                onClick={() => resetSession({ ...prefsRef.current, outdoorWalk: true, pranayama: 'ujjayi' })}
+              >
+                Outdoor Walk (GPS + Turnaround)
+              </button>
+            </div>
+            {prefs.outdoorWalk && (
+              <>
+                <div className="ns-pills" role="group" aria-label="Walk duration">
+                  {WALK_DURATIONS.map((min) => (
+                    <button
+                      key={min}
+                      type="button"
+                      aria-pressed={prefs.walkDurationMin === min}
+                      onClick={() => setPrefs((p) => ({ ...p, walkDurationMin: min }))}
+                    >
+                      {min} min
+                    </button>
+                  ))}
+                </div>
+                <div className="ns-pills" role="group" aria-label="Turnaround split">
+                  <button
+                    type="button"
+                    aria-pressed={prefs.turnaroundRatio === 0.5}
+                    onClick={() => setPrefs((p) => ({ ...p, turnaroundRatio: 0.5 }))}
+                  >
+                    Turn at 50%
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={prefs.turnaroundRatio === 0.48}
+                    onClick={() => setPrefs((p) => ({ ...p, turnaroundRatio: 0.48 }))}
+                  >
+                    Turn at 48%
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         <DrawerSheet
           open={settingsOpen}
           title={`${styleMeta.name} · pace & cues`}
@@ -1371,6 +1764,7 @@ export function NadiShodhana() {
               </div>
             </div>
 
+            {!(prefs.pranayama === 'ujjayi' && prefs.outdoorWalk) && (
             <div className="ns-field">
               <span className="ns-field-label">Session length (rounds)</span>
               <div className="ns-pills" role="group" aria-label="Session length">
@@ -1424,7 +1818,147 @@ export function NadiShodhana() {
                 </p>
               )}
             </div>
+            )}
 
+            {prefs.pranayama === 'ujjayi' && (
+              <div className="ns-field ns-field-divider">
+                <span className="ns-field-label">Outdoor Walk (GPS + Turnaround)</span>
+                <div className="ns-pills" role="group" aria-label="Outdoor walk">
+                  <button
+                    type="button"
+                    aria-pressed={!prefs.outdoorWalk}
+                    onClick={() => resetSession({ ...prefsRef.current, outdoorWalk: false })}
+                  >
+                    Seated
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={prefs.outdoorWalk}
+                    onClick={() => resetSession({ ...prefsRef.current, outdoorWalk: true, pranayama: 'ujjayi' })}
+                  >
+                    Outdoor Walk
+                  </button>
+                </div>
+                {prefs.outdoorWalk && (
+                  <>
+                    <div className="ns-pills" role="group" aria-label="Walk duration">
+                      {WALK_DURATIONS.map((min) => (
+                        <button
+                          key={min}
+                          type="button"
+                          aria-pressed={prefs.walkDurationMin === min}
+                          onClick={() => setPrefs((p) => ({ ...p, walkDurationMin: min }))}
+                        >
+                          {min} min
+                        </button>
+                      ))}
+                    </div>
+                    <div className="ns-pills" role="group" aria-label="Turnaround split">
+                      <button
+                        type="button"
+                        aria-pressed={prefs.turnaroundRatio === 0.5}
+                        onClick={() => setPrefs((p) => ({ ...p, turnaroundRatio: 0.5 }))}
+                      >
+                        Turn at 50%
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={prefs.turnaroundRatio === 0.48}
+                        onClick={() => setPrefs((p) => ({ ...p, turnaroundRatio: 0.48 }))}
+                      >
+                        Turn at 48%
+                      </button>
+                    </div>
+                    <div className="ns-pills" role="group" aria-label="Heartbeats per breath">
+                      {WALK_BEATS_PER_BREATH.map((beats) => (
+                        <button
+                          key={beats}
+                          type="button"
+                          aria-pressed={prefs.walkBeatsPerBreath === beats}
+                          onClick={() => setPrefs((p) => ({ ...p, walkBeatsPerBreath: beats }))}
+                        >
+                          {walkBeatRatioLabel(beats)}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="ns-note">
+                      Walking pace follows the live heartbeat. Heart rate is shown as it is, with no target band.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+
+            {prefs.pranayama === 'ujjayi' && (
+              <div className="ns-field">
+                <span className="ns-field-label">Ujjayi mix</span>
+                <div className="ns-pills" role="group" aria-label="Ujjayi mix">
+                  <button
+                    type="button"
+                    aria-pressed={prefs.drumOn}
+                    onClick={() => setPrefs((p) => ({ ...p, drumOn: !p.drumOn }))}
+                  >
+                    Drum Beat {prefs.drumOn ? 'On' : 'Off'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={prefs.orchestraOn}
+                    onClick={() => setPrefs((p) => ({ ...p, orchestraOn: !p.orchestraOn }))}
+                  >
+                    Star Orchestra {prefs.orchestraOn ? 'On' : 'Off'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={prefs.breathToneOn}
+                    onClick={() => setPrefs((p) => ({ ...p, breathToneOn: !p.breathToneOn }))}
+                  >
+                    Breath Tones {prefs.breathToneOn ? 'On' : 'Off'}
+                  </button>
+                </div>
+                <label className="ns-note">
+                  Drum Beat
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={prefs.drumVolume}
+                    onChange={(event) =>
+                      setPrefs((p) => ({ ...p, drumVolume: Number(event.target.value) }))
+                    }
+                  />
+                </label>
+                <label className="ns-note">
+                  Star Orchestra
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={prefs.orchestraVolume}
+                    onChange={(event) =>
+                      setPrefs((p) => ({ ...p, orchestraVolume: Number(event.target.value) }))
+                    }
+                  />
+                </label>
+                <label className="ns-note">
+                  Breath Tones
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={prefs.breathToneVolume}
+                    onChange={(event) =>
+                      setPrefs((p) => ({ ...p, breathToneVolume: Number(event.target.value) }))
+                    }
+                  />
+                </label>
+              </div>
+            )}
+
+            {!(prefs.pranayama === 'ujjayi' && prefs.outdoorWalk) && (
+            <>
             <div className="ns-field ns-field-divider">
               <span className="ns-field-label">Pace mode</span>
               <div className="ns-pills" role="group" aria-label="Pace mode">
@@ -1469,6 +2003,8 @@ export function NadiShodhana() {
                 ))}
               </div>
             </div>
+            </>
+            )}
 
             <div className="ns-field">
               <span className="ns-field-label">Top hold (Kumbhaka)</span>
@@ -1559,6 +2095,48 @@ export function NadiShodhana() {
                     : 'Rest your gaze on the center vertex'}
               </p>
             </div>
+
+            {walkingNow && (running || elapsedSec > 0) && !completedSummary && (
+              <div className="ns-walk-live">
+                <p className="ns-walk-telemetry">
+                  {sensors.hrStatus === 'connected' && sensors.liveBpm !== null
+                    ? `${Math.round(sensors.liveBpm)} bpm`
+                    : 'HR —'}
+                  {' · '}
+                  {formatWalkDistance(distanceMeters)}
+                  {' · '}
+                  {returnMode ? 'Return' : 'Outbound'}
+                  {' · '}
+                  {prefs.walkDurationMin} min
+                </p>
+                <div className="ns-pills" role="group" aria-label="Heartbeats per breath">
+                  {WALK_BEATS_PER_BREATH.map((beats) => (
+                    <button
+                      key={beats}
+                      type="button"
+                      aria-pressed={prefs.walkBeatsPerBreath === beats}
+                      onClick={() => setPrefs((p) => ({ ...p, walkBeatsPerBreath: beats }))}
+                    >
+                      {walkBeatRatioLabel(beats)}
+                    </button>
+                  ))}
+                </div>
+                <WalkRouteMap
+                  start={startPoint}
+                  outbound={outbound}
+                  returning={returning}
+                  turnaround={turnaroundPoint}
+                  current={currentPoint}
+                  headingDeg={headingDeg}
+                />
+                {routeNote && <p className="ns-note">{routeNote}</p>}
+                {running && (
+                  <button type="button" className="ns-secondary" onClick={() => setPocketOpen(true)}>
+                    Pocket / Dim
+                  </button>
+                )}
+              </div>
+            )}
 
             {!running && completedSummary && (
               <div className="ns-complete-banner" role="status">
@@ -1654,13 +2232,18 @@ export function NadiShodhana() {
               <Link to="/practice" className="ns-deck-link">
                 26 &amp; 2 deck →
               </Link>
-              <Link to="/zone2" className="ns-deck-link">
-                Zone 2 →
-              </Link>
             </nav>
           )}
         </footer>
       </div>
+      {pocketOpen && walkingNow && running && (
+        <WalkPocket
+          bpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
+          elapsedLabel={formatWalkClock(elapsedSec)}
+          phaseLabel={returnMode ? `${snap.label} · Return` : snap.label}
+          onUnlock={() => setPocketOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -170,7 +170,7 @@ describe('buildLlmContextMarkdown', () => {
     });
 
     // Separate baseline sections + cross-session test for 4 Card 0 sits
-    expect(md).toContain('### Card 0 · Breathwork Baselines');
+    expect(md).toContain('### Seated Card 0 · Breathwork Baselines');
     expect(md).toContain('Cross-session test (Mean settling across sits):');
     expect(md).toContain('### 26 & 2 Per-Posture Baselines');
     expect(md).toContain('| #16 Cobra Pose | 2 |');
@@ -194,7 +194,7 @@ describe('buildLlmContextMarkdown', () => {
     expect(md).toContain('longest gap 12s (1 holds >=10s)');
   });
 
-  it('keeps Zone 2 baselines out of Card 0 and 26 & 2 numbers, and drops manual checks from sensor averages', () => {
+  it('keeps Walking Ujjayi baselines out of seated Card 0 numbers and omits raw GPS', () => {
     const breath = makeHit('ns-iso', 'nadi-shodhana', 0, Date.UTC(2026, 11, 30, 14, 0), {
       durationSec: 180,
       hrSummary: {
@@ -226,7 +226,7 @@ describe('buildLlmContextMarkdown', () => {
       labelForHit: (h) => (h.poseId === 'cobra' ? '#16 Cobra Pose' : 'Card 0 · Nadi Shodhana'),
     });
     const card0 = yogaOnly.slice(
-      yogaOnly.indexOf('### Card 0 · Breathwork Baselines'),
+      yogaOnly.indexOf('### Seated Card 0 · Breathwork Baselines'),
       yogaOnly.indexOf('### 26 & 2 Per-Posture Baselines'),
     );
     const poses = yogaOnly.slice(
@@ -234,105 +234,66 @@ describe('buildLlmContextMarkdown', () => {
       yogaOnly.indexOf('## 4. Chronological Session Log'),
     );
 
-    const zone2 = {
-      sessionId: 'z2-sensor',
-      track: 'prescriptive_zone2' as const,
-      startedAt: Date.UTC(2026, 11, 31, 12, 0),
-      endedAt: Date.UTC(2026, 11, 31, 12, 40),
-      dateKey: '2026-12-31',
-      durationSec: 2400,
-      targetDurationSec: 1800,
-      prescribedBoxIndex: 0,
-      weekKey: '2026-12-28',
-      z2LowBpm: 122,
-      z2HighBpm: 135,
-      startBpm: 118,
-      avgBpm: 128,
-      minBpm: 116,
-      peakBpm: 136,
-      endBpm: 126,
-      timeBelowZoneSec: 120,
-      timeInZoneSec: 2160,
-      timeAboveZoneSec: 120,
-      timeDropoutSec: 0,
-      pctInZone: 0.9,
-      firstHalfAvgBpm: 126,
-      secondHalfAvgBpm: 130,
-      hrDriftBpm: 4,
-      hrAtStopBpm: 126,
-      hrAfter60sBpm: 108,
-      hrr60DropBpm: 18,
-      avgBreathsPerMin: 16,
-      breathConfidence: 'clear' as const,
-      micSource: 'earbud' as const,
-      contactQuality: 'good' as const,
-      rrAvailable: false,
-      completedPrescription: true,
-      manual: false,
-    };
-    const manual = {
-      ...zone2,
-      sessionId: 'z2-manual',
-      manual: true,
-      durationSec: 0,
-      avgBpm: 190,
-      pctInZone: 0,
-      completedPrescription: true,
-    };
-
-    const mixed = buildLlmContextMarkdown([breath, cobra], {
-      scopeLabel: 'All sessions',
-      exportedAt: '2026-12-31T12:00:00.000Z',
-      labelForHit: (h) => (h.poseId === 'cobra' ? '#16 Cobra Pose' : 'Card 0 · Nadi Shodhana'),
-      zone2Sessions: [zone2, manual],
-      zone2WeeklyTarget: 4,
-    });
-
-    expect(mixed).toContain('Prescriptive Zone 2: 2');
-    expect(mixed).toContain('### Prescriptive Practice · Zone 2 Baselines');
-    expect(mixed).toContain('Zone 2 Aerobic (full)');
-    expect(mixed).toContain('Zone 2 Aerobic (manual)');
-    expect(mixed).toContain('Avg HR:** 128.0 bpm');
-    expect(mixed).not.toContain('190.0');
-
-    const routed = buildLlmContextMarkdown([breath, cobra], {
-      scopeLabel: 'All sessions',
-      exportedAt: '2026-12-31T12:00:00.000Z',
-      labelForHit: (h) => (h.poseId === 'cobra' ? '#16 Cobra Pose' : 'Card 0 · Nadi Shodhana'),
-      zone2Sessions: [
+    const walk = makeHit('walk-1', 'nadi-shodhana', 0, Date.UTC(2026, 11, 31, 12, 40), {
+      durationSec: 1800,
+      activity: 'walking',
+      walkDistanceM: 2400,
+      walkTurnaround: true,
+      walkReturned: true,
+      walkTargetMin: 30,
+      hrSummary: {
+        startBpm: 96,
+        peakBpm: 118,
+        minBpm: 94,
+        endBpm: 110,
+        sampleCount: 1800,
+        hasRrIntervals: false,
+        contactQuality: 'good',
+      },
+      segments: [
         {
-          ...zone2,
-          pctBreathLocked: 0.7,
-          pctHrOnlyLocked: 0.1,
-          starsEarned: 12,
-          gpsEnabled: true,
-          distanceMeters: 2400,
-          turnaroundAtSec: 900,
-          returnedNearStart: true,
-          routePoints: [{ lat: 42.36, lng: -71.06, ts: 1, hr: 128, inZone: true }],
+          index: 0,
+          label: 'Ujjayi · Walking · 40 rounds',
+          kind: 'set',
+          startSec: 0,
+          endSec: 1800,
+          recommendedBreaths: 40,
+          breathSec: 6,
+          isPulse: false,
         },
       ],
-      zone2WeeklyTarget: 4,
     });
-    expect(routed).toContain('Route: 2400 m · turnaround at 900s · returned near start');
-    expect(routed).toContain('Star Synth notes 12 (descriptive, not a score)');
-    expect(routed).not.toContain('42.36');
-    expect(routed).not.toContain('-71.06');
-    const routedCard0 = routed.slice(
-      routed.indexOf('### Card 0 · Breathwork Baselines'),
-      routed.indexOf('### 26 & 2 Per-Posture Baselines'),
-    );
-    expect(routedCard0).toBe(card0);
+
+    const mixed = buildLlmContextMarkdown([breath, cobra, walk], {
+      scopeLabel: 'All sessions',
+      exportedAt: '2026-12-31T12:00:00.000Z',
+      labelForHit: (h) =>
+        h.activity === 'walking'
+          ? 'Walking Ujjayi'
+          : h.poseId === 'cobra'
+            ? '#16 Cobra Pose'
+            : 'Card 0 · Nadi Shodhana',
+    });
+
+    expect(mixed).toContain('Walking Ujjayi: 1');
+    expect(mixed).toContain('### Walking Ujjayi Baselines');
+    expect(mixed).toContain('distance 2400 m');
+    expect(mixed).toContain('turnaround reached');
+    expect(mixed).not.toContain('42.36');
+    expect(mixed).not.toContain('-71.06');
+    expect(mixed).not.toContain('Zone 2');
 
     const mixedCard0 = mixed.slice(
-      mixed.indexOf('### Card 0 · Breathwork Baselines'),
-      mixed.indexOf('### 26 & 2 Per-Posture Baselines'),
+      mixed.indexOf('### Seated Card 0 · Breathwork Baselines'),
+      mixed.indexOf('### Walking Ujjayi Baselines'),
     );
+    expect(mixedCard0).toContain('Closing HR:** 68.0 bpm');
+    expect(mixedCard0).not.toContain('110');
     const mixedPoses = mixed.slice(
       mixed.indexOf('### 26 & 2 Per-Posture Baselines'),
-      mixed.indexOf('### Prescriptive Practice · Zone 2 Baselines'),
+      mixed.indexOf('### Walking Ujjayi Baselines'),
     );
-    expect(mixedCard0).toBe(card0);
     expect(mixedPoses).toBe(poses);
+    expect(card0).toContain('Closing HR:** 68.0 bpm');
   });
 });

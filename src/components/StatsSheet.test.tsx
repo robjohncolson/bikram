@@ -113,7 +113,7 @@ describe('StatsSheet (pose-pure 26 & 2 honesty gate)', () => {
   it('refuses aggregate trends, t-tests, and scatter on All', () => {
     mockHitsState.current = [...cobraHits, ...halfMoonHits, ...breathHits];
     const html = renderToStaticMarkup(<StatsSheet initialFilter="all" />);
-    expect(html).toContain('Select <strong>Breath (Card 0)</strong> or <strong>26 &amp; 2</strong>');
+    expect(html).toContain('Select <strong>Breath (Card 0)</strong>, <strong>Walking Ujjayi</strong>, or <strong>26 &amp; 2</strong>');
     expect(html).not.toContain('sv-svg--scatter');
     expect(html).not.toContain('sv-curve--t');
     expect(html).not.toContain('ts-grid');

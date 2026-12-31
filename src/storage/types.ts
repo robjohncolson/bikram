@@ -91,6 +91,12 @@ export interface CardHit {
   breathSummary?: BreathSummary;
   reflection?: string;
   reflectionAt?: number;
+  /** Seated Card 0 is the default. Walking Ujjayi is kept out of seated baselines. */
+  activity?: 'seated' | 'walking';
+  walkDistanceM?: number;
+  walkTurnaround?: boolean;
+  walkReturned?: boolean;
+  walkTargetMin?: number;
 }
 
 export interface DeckStats {
