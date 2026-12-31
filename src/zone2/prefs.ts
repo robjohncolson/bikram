@@ -6,6 +6,9 @@ import {
 } from './prescription';
 import type {
   Zone2AudioMode,
+  Zone2BreathCount,
+  Zone2BreathCueStyle,
+  Zone2BreathPaceMode,
   Zone2CueMode,
   Zone2DurationMin,
   Zone2Estimator,
@@ -29,6 +32,9 @@ export const DEFAULT_ZONE2_PREFS: Zone2Prefs = {
   estimator: 'karvonen',
   cueMode: 'chimes',
   audioMode: 'synth-cues',
+  breathCueStyle: 'chimes',
+  breathPaceMode: 'fixed',
+  breathCount: 4,
   synthVolume: 0.55,
   hrOnlyFallback: true,
   turnaroundRatio: 0.5,
@@ -51,6 +57,18 @@ function asCueMode(value: unknown): Zone2CueMode {
 function asAudioMode(value: unknown, cueMode: Zone2CueMode): Zone2AudioMode {
   if (value === 'synth-cues' || value === 'cues' || value === 'silent') return value;
   return cueMode === 'off' ? 'silent' : 'synth-cues';
+}
+
+function asBreathCueStyle(value: unknown): Zone2BreathCueStyle {
+  return value === 'swell' || value === 'off' || value === 'chimes' ? value : 'chimes';
+}
+
+function asBreathPaceMode(value: unknown): Zone2BreathPaceMode {
+  return value === 'heart' ? 'heart' : 'fixed';
+}
+
+function asBreathCount(value: unknown): Zone2BreathCount {
+  return value === 6 || value === 8 ? value : 4;
 }
 
 function asPaceUnit(value: unknown): Zone2PaceUnit {
@@ -133,6 +151,9 @@ export function normalizeZone2Prefs(raw: Partial<Zone2Prefs> | null | undefined)
     estimator: asEstimator(src.estimator),
     cueMode,
     audioMode: asAudioMode(src.audioMode, cueMode),
+    breathCueStyle: asBreathCueStyle(src.breathCueStyle),
+    breathPaceMode: asBreathPaceMode(src.breathPaceMode),
+    breathCount: asBreathCount(src.breathCount),
     synthVolume,
     hrOnlyFallback: src.hrOnlyFallback !== false,
     turnaroundRatio,

@@ -1,8 +1,14 @@
 import type { ZoneCueKind } from './zone';
-import type { Zone2CueMode } from './types';
+import type {
+  Zone2BreathCount,
+  Zone2BreathCueStyle,
+  Zone2BreathPaceMode,
+  Zone2CueMode,
+} from './types';
 
 export const ZONE2_BREATH_GATE_MS = 1800;
 export const ZONE2_VOICE_GATE_MS = 2000;
+export const ZONE2_BREATH_CHIME_GATE_MS = 320;
 
 const VOICE_LINE: Record<ZoneCueKind, string> = {
   above: 'Ease back, above zone two',
@@ -34,22 +40,88 @@ function tone(
 function playChime(ctx: AudioContext, kind: ZoneCueKind): void {
   const now = ctx.currentTime;
   if (kind === 'above') {
-    tone(ctx, 620, now, 0.16, 0.05);
-    tone(ctx, 440, now + 0.18, 0.2, 0.045);
+    tone(ctx, 620, now, 0.16, 0.12);
+    tone(ctx, 440, now + 0.18, 0.22, 0.11);
     return;
   }
   if (kind === 'below') {
-    tone(ctx, 440, now, 0.16, 0.045);
-    tone(ctx, 620, now + 0.18, 0.2, 0.05);
+    tone(ctx, 440, now, 0.16, 0.11);
+    tone(ctx, 620, now + 0.18, 0.22, 0.12);
     return;
   }
   if (kind === 'back') {
-    tone(ctx, 523, now, 0.14, 0.04);
+    tone(ctx, 523, now, 0.16, 0.11);
     return;
   }
-  tone(ctx, 523, now, 0.12, 0.045);
-  tone(ctx, 659, now + 0.14, 0.12, 0.045);
-  tone(ctx, 784, now + 0.28, 0.22, 0.05);
+  tone(ctx, 523, now, 0.14, 0.11);
+  tone(ctx, 659, now + 0.14, 0.14, 0.12);
+  tone(ctx, 784, now + 0.28, 0.24, 0.13);
+}
+
+/**
+ * Duration in seconds for one Zone 2 inhale or exhale phase.
+ * In heart mode, scales `count` beats smoothly to the live BPM (clamped 2–9 s).
+ */
+export function zone2BreathPhaseSec(
+  count: Zone2BreathCount,
+  paceMode: Zone2BreathPaceMode,
+  liveBpm: number | null,
+): number {
+  if (
+    paceMode === 'heart' &&
+    typeof liveBpm === 'number' &&
+    Number.isFinite(liveBpm) &&
+    liveBpm >= 40 &&
+    liveBpm <= 200
+  ) {
+    return Math.round(Math.min(9, Math.max(2, (count * 60) / liveBpm)) * 100) / 100;
+  }
+  return count;
+}
+
+/**
+ * Plays Pranayama's warm 432/396 Hz inhale/exhale indicator (and optional
+ * gentle breath swell) inside Zone 2. Returns the brief mic-gate duration in ms.
+ */
+export async function playZone2BreathCue(
+  phase: 'inhale' | 'exhale',
+  style: Zone2BreathCueStyle,
+  durationSec: number,
+  ctx: AudioContext | null,
+): Promise<number> {
+  if (style === 'off' || !ctx) return 0;
+  if (ctx.state === 'suspended') {
+    await ctx.resume().catch(() => {});
+  }
+  const now = ctx.currentTime;
+  const freq = phase === 'inhale' ? 432 : 396;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freq, now);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(0.13, now + 0.08);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.0);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 2.08);
+
+  if (style === 'swell') {
+    const swell = ctx.createOscillator();
+    const sg = ctx.createGain();
+    swell.type = 'sine';
+    swell.frequency.setValueAtTime(phase === 'inhale' ? 174 : 146, now);
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.exponentialRampToValueAtTime(0.045, now + Math.max(0.25, durationSec * 0.45));
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.5, durationSec - 0.1));
+    swell.connect(sg);
+    sg.connect(ctx.destination);
+    swell.start(now);
+    swell.stop(now + durationSec + 0.08);
+  }
+
+  return ZONE2_BREATH_CHIME_GATE_MS;
 }
 
 function speak(kind: ZoneCueKind): void {

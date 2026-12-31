@@ -36,6 +36,7 @@ import {
   nextReturnWaypoint,
   paceMinutes,
   parseDraftNumber,
+  playZone2BreathCue,
   playZone2Cue,
   playZone2OffPathCue,
   playZone2TurnaroundCue,
@@ -46,6 +47,7 @@ import {
   upsertZone2Session,
   weekIsComplete,
   weekKeyFor,
+  zone2BreathPhaseSec,
   zoneBoundsReady,
   ZONE2_BREATH_MIN,
 } from '../zone2';
@@ -55,6 +57,9 @@ import type {
   StarEarner,
   StarSynthHandle,
   Zone2AudioMode,
+  Zone2BreathCount,
+  Zone2BreathCueStyle,
+  Zone2BreathPaceMode,
   Zone2CueMode,
   Zone2DurationMin,
   Zone2Engine,
@@ -68,6 +73,12 @@ import './Zone2.css';
 type Phase = 'idle' | 'live' | 'paused' | 'cooldown' | 'review';
 
 const DURATIONS: Zone2DurationMin[] = [30, 35, 40, 45];
+const BREATH_COUNTS: Zone2BreathCount[] = [4, 6, 8];
+const BREATH_CUE_STYLES: Array<{ id: Zone2BreathCueStyle; label: string }> = [
+  { id: 'chimes', label: 'Chimes' },
+  { id: 'swell', label: 'Swell' },
+  { id: 'off', label: 'Off' },
+];
 const AUDIO_MODES: Array<{ id: Zone2AudioMode; label: string }> = [
   { id: 'synth-cues', label: 'Star Synth + Cues' },
   { id: 'cues', label: 'Cues Only' },
@@ -155,6 +166,7 @@ export function Zone2() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [snap, setSnap] = useState<Zone2LiveSnapshot | null>(null);
   const [liveBreaths, setLiveBreaths] = useState<number | null>(null);
+  const [pacerPhase, setPacerPhase] = useState<'inhale' | 'exhale'>('inhale');
   const [breathConfidence, setBreathConfidence] = useState<BreathProbeConfidence | null>(null);
   const [cooldownLeft, setCooldownLeft] = useState(60);
   const [status, setStatus] = useState<string | null>(null);
@@ -181,6 +193,10 @@ export function Zone2() {
   const synthRef = useRef<StarSynthHandle | null>(null);
   const earnerRef = useRef<StarEarner>(createStarEarner());
   const breathGateUntilRef = useRef(0);
+  const breathPhaseRef = useRef<'inhale' | 'exhale'>('inhale');
+  const breathPhaseElapsedRef = useRef(0);
+  const breathPhaseDurRef = useRef(4);
+  const lastBreathTickRef = useRef<number | null>(null);
   const breathEventsRef = useRef<number[]>([]);
   const confidenceCountsRef = useRef(emptyConfidence());
   const lastBreathCountRef = useRef<number | null>(null);
@@ -273,6 +289,23 @@ export function Zone2() {
     async (kind: 'above' | 'below' | 'back' | 'done') => {
       const gate = await playZone2Cue(kind, effectiveCueMode(prefsRef.current), audioRef.current);
       if (gate > 0) breathGateUntilRef.current = Date.now() + gate;
+    },
+    [],
+  );
+
+  const fireBreathCue = useCallback(
+    async (nextPhase: 'inhale' | 'exhale', durationSec: number) => {
+      const p = prefsRef.current;
+      if (p.audioMode === 'silent' || p.breathCueStyle === 'off') return;
+      const gate = await playZone2BreathCue(
+        nextPhase,
+        p.breathCueStyle,
+        durationSec,
+        audioRef.current,
+      );
+      if (gate > 0) {
+        breathGateUntilRef.current = Math.max(breathGateUntilRef.current, Date.now() + gate);
+      }
     },
     [],
   );
@@ -476,9 +509,32 @@ export function Zone2() {
       refreshLock(now, false);
       void maybeTurnaround(liveSnap.elapsedSec);
       if (cue) void fireCue(cue);
+
+      const dtSec =
+        lastBreathTickRef.current === null
+          ? 0
+          : Math.max(0, Math.min(1, (now - lastBreathTickRef.current) / 1000));
+      lastBreathTickRef.current = now;
+      breathPhaseElapsedRef.current += dtSec;
+      if (breathPhaseElapsedRef.current >= breathPhaseDurRef.current) {
+        const prevDur = breathPhaseDurRef.current;
+        const nextPhase: 'inhale' | 'exhale' =
+          breathPhaseRef.current === 'inhale' ? 'exhale' : 'inhale';
+        const p = prefsRef.current;
+        const nextDur = zone2BreathPhaseSec(
+          p.breathCount,
+          p.breathPaceMode,
+          liveSnap.bpm ?? liveBpmRef.current,
+        );
+        breathPhaseRef.current = nextPhase;
+        breathPhaseDurRef.current = nextDur;
+        breathPhaseElapsedRef.current = Math.min(0.25, Math.max(0, breathPhaseElapsedRef.current - prevDur));
+        setPacerPhase(nextPhase);
+        void fireBreathCue(nextPhase, nextDur);
+      }
     }, 250);
     return () => window.clearInterval(id);
-  }, [fireCue, maybeTurnaround, phase, refreshLock]);
+  }, [fireBreathCue, fireCue, maybeTurnaround, phase, refreshLock]);
 
   useEffect(() => {
     if (phase !== 'cooldown') return;
@@ -562,6 +618,17 @@ export function Zone2() {
     });
     engine.start(now);
     engineRef.current = engine;
+    const firstBreathDur = zone2BreathPhaseSec(
+      prefs.breathCount,
+      prefs.breathPaceMode,
+      liveBpmRef.current,
+    );
+    breathPhaseRef.current = 'inhale';
+    breathPhaseElapsedRef.current = 0;
+    breathPhaseDurRef.current = firstBreathDur;
+    lastBreathTickRef.current = now;
+    setPacerPhase('inhale');
+    void fireBreathCue('inhale', firstBreathDur);
     setSnap(engine.snapshot());
     setPhase('live');
     setStatus(null);
@@ -570,6 +637,7 @@ export function Zone2() {
   }
 
   function pauseSession(): void {
+    lastBreathTickRef.current = null;
     engineRef.current?.pause(Date.now());
     setSnap(engineRef.current?.snapshot() ?? null);
     setPhase('paused');
@@ -584,7 +652,9 @@ export function Zone2() {
   }
 
   function resumeSession(): void {
-    engineRef.current?.resume(Date.now());
+    const now = Date.now();
+    lastBreathTickRef.current = now;
+    engineRef.current?.resume(now);
     setPhase('live');
   }
 
@@ -1030,6 +1100,50 @@ export function Zone2() {
                   />
                 </label>
                 <fieldset>
+                  <legend>Breath indicators</legend>
+                  <div className="z2-pills">
+                    {BREATH_CUE_STYLES.map((style) => (
+                      <button
+                        key={style.id}
+                        type="button"
+                        aria-pressed={prefs.breathCueStyle === style.id}
+                        onClick={() => persistPrefs({ ...prefs, breathCueStyle: style.id })}
+                      >
+                        {style.label}
+                      </button>
+                    ))}
+                  </div>
+                  {prefs.breathCueStyle !== 'off' && (
+                    <>
+                      <div className="z2-pills">
+                        {BREATH_COUNTS.map((count) => (
+                          <button
+                            key={count}
+                            type="button"
+                            aria-pressed={prefs.breathCount === count}
+                            onClick={() => persistPrefs({ ...prefs, breathCount: count })}
+                          >
+                            {count}
+                            {prefs.breathPaceMode === 'heart' ? '♥' : 's'}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="z2-pills">
+                        {(['fixed', 'heart'] as Zone2BreathPaceMode[]).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={prefs.breathPaceMode === mode}
+                            onClick={() => persistPrefs({ ...prefs, breathPaceMode: mode })}
+                          >
+                            {mode === 'fixed' ? 'Fixed' : 'Heart ♥'}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </fieldset>
+                <fieldset>
                   <legend>Eyes-free cues</legend>
                   <div className="z2-pills">
                     {(['chimes', 'voice', 'off'] as Zone2CueMode[]).map((mode) => (
@@ -1199,6 +1313,9 @@ export function Zone2() {
             )}
             {routeNote && <p className="z2-note">{routeNote}</p>}
             <p className="z2-breath" data-steady={lock.breathSteady ? 'true' : 'false'}>
+              {prefs.breathCueStyle !== 'off'
+                ? `${pacerPhase === 'inhale' ? 'Inhale' : 'Exhale'} · `
+                : ''}
               Breath {liveBreaths ?? '—'} br/min
               {breathConfidence ? ` · ${breathConfidence}` : ''}
               {sensors.micActive ? '' : ' · mic off'}

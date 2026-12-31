@@ -3,6 +3,9 @@ export type {
   ZoneBand,
   Zone2CueMode,
   Zone2AudioMode,
+  Zone2BreathCueStyle,
+  Zone2BreathPaceMode,
+  Zone2BreathCount,
   Zone2PaceUnit,
   Zone2LockKind,
   Zone2Estimator,
@@ -71,9 +74,12 @@ export {
 export { dominantConfidence, breathsPerMin, formatMmSs, formatPct } from './summarize';
 export {
   playZone2Cue,
+  playZone2BreathCue,
   playZone2TurnaroundCue,
   playZone2OffPathCue,
+  zone2BreathPhaseSec,
   ZONE2_BREATH_GATE_MS,
+  ZONE2_BREATH_CHIME_GATE_MS,
   ZONE2_VOICE_GATE_MS,
   ZONE2_TURNAROUND_GATE_MS,
 } from './cues';
