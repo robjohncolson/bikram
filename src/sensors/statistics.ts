@@ -1,4 +1,4 @@
-import type { CardHit, HeartRateSample } from '../storage/types';
+import type { CardHit, HeartRateSample, SegmentSnapshot } from '../storage/types';
 
 /** Abramowitz & Stegun 7.1.26 error function approximation (max |err| < 1.5e-7). */
 export function erf(x: number): number {
@@ -436,13 +436,113 @@ export function computeLinearRegression(
   return { n, slope, intercept, r, r2, tStat, df, pTwoSided };
 }
 
+export interface BreathWaveFitPoint {
+  tSec: number;
+  residualBpm: number;
+  fittedBpm: number;
+}
+
+export interface BreathWaveFit {
+  breathSec: number;
+  rsaAmplitudeBpm: number;
+  /** R² in [0, 1] of a breath-period sine wave fitted to linearly detrended HR. */
+  r2: number;
+  points: BreathWaveFitPoint[];
+}
+
+/**
+ * Fits a sine wave at the planned breath cycle period (omega = 2π / breathSec)
+ * to linearly detrended HR samples, returning residuals + fitted curve for plotting.
+ */
+export function computeBreathWaveFit(
+  hrSamples?: readonly HeartRateSample[],
+  segments?: readonly SegmentSnapshot[],
+): BreathWaveFit | null {
+  if (!hrSamples || !segments) return null;
+  const primarySeg = segments.find((s) => s.kind !== 'rest' && !s.isPulse && s.breathSec >= 4);
+  if (!primarySeg) return null;
+
+  const valid = hrSamples
+    .filter((s) => Number.isFinite(s.bpm) && s.bpm > 0 && Number.isFinite(s.tSec))
+    .sort((a, b) => a.tSec - b.tSec);
+  if (valid.length < 12) return null;
+  const span = valid[valid.length - 1].tSec - valid[0].tSec;
+  if (span < primarySeg.breathSec * 1.8) return null;
+
+  const n = valid.length;
+  const meanT = valid.reduce((acc, s) => acc + s.tSec, 0) / n;
+  const meanY = valid.reduce((acc, s) => acc + s.bpm, 0) / n;
+  let stt = 0;
+  let sty = 0;
+  for (const s of valid) {
+    const dt = s.tSec - meanT;
+    stt += dt * dt;
+    sty += dt * (s.bpm - meanY);
+  }
+  const slope = stt > 0 ? sty / stt : 0;
+  const intercept = meanY - slope * meanT;
+
+  const omega = (2 * Math.PI) / primarySeg.breathSec;
+  let sCC = 0;
+  let sSS = 0;
+  let sCS = 0;
+  let sCR = 0;
+  let sSR = 0;
+  let totalVar = 0;
+  const residuals: number[] = [];
+  for (const s of valid) {
+    const r = s.bpm - (intercept + slope * s.tSec);
+    residuals.push(r);
+    const c = Math.cos(omega * s.tSec);
+    const sin = Math.sin(omega * s.tSec);
+    sCC += c * c;
+    sSS += sin * sin;
+    sCS += c * sin;
+    sCR += c * r;
+    sSR += sin * r;
+    totalVar += r * r;
+  }
+  const det = sCC * sSS - sCS * sCS;
+  if (det <= 1e-6 || totalVar <= 0) return null;
+
+  const a = (sSS * sCR - sCS * sSR) / det;
+  const b = (-sCS * sCR + sCC * sSR) / det;
+  const amp = Math.hypot(a, b);
+  const rsaAmplitudeBpm = Math.round(2 * amp * 10) / 10;
+
+  let fittedVar = 0;
+  const fullPts: BreathWaveFitPoint[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = valid[i].tSec;
+    const f = a * Math.cos(omega * t) + b * Math.sin(omega * t);
+    fittedVar += f * f;
+    fullPts.push({ tSec: t, residualBpm: residuals[i], fittedBpm: f });
+  }
+  const r2 = totalVar / n > 0.25 ? Math.max(0, Math.min(1, fittedVar / totalVar)) : 0;
+
+  // Downsample to at most 80 points for compact SVG rendering
+  const stride = fullPts.length > 80 ? Math.ceil(fullPts.length / 80) : 1;
+  const points = stride === 1 ? fullPts : fullPts.filter((_, i) => i % stride === 0 || i === fullPts.length - 1);
+
+  return {
+    breathSec: primarySeg.breathSec,
+    rsaAmplitudeBpm,
+    r2: Math.round(r2 * 100) / 100,
+    points,
+  };
+}
+
 export type MetricKey =
   | 'rsaAmplitudeBpm'
   | 'rmssdMs'
   | 'settlingDeltaBpm'
   | 'coherence'
   | 'breathsPerMin'
-  | 'endBpm';
+  | 'endBpm'
+  | 'peakRiseBpm'
+  | 'recoveryDropBpm'
+  | 'recoveryRateBpmPerMin'
+  | 'breathCoveragePct';
 
 export const PERSONAL_NORMAL_MIN_OTHER_SESSIONS = 5;
 
@@ -493,6 +593,21 @@ function readMetricFromHit(hit: CardHit, key: MetricKey): number | undefined {
       return hit.breathSummary?.breathsPerMin;
     case 'endBpm':
       return hit.hrSummary?.endBpm;
+    case 'peakRiseBpm':
+      return hit.hrSummary
+        ? Math.max(0, hit.hrSummary.peakBpm - hit.hrSummary.startBpm)
+        : undefined;
+    case 'recoveryDropBpm':
+      return hit.hrSummary?.recoveryDropBpm;
+    case 'recoveryRateBpmPerMin':
+      return hit.hrSummary?.recoveryRateBpmPerMin;
+    case 'breathCoveragePct':
+      return hit.breathSummary && hit.breathSummary.recommendedCount > 0
+        ? Math.min(
+            100,
+            Math.round((hit.breathSummary.heardCount / hit.breathSummary.recommendedCount) * 100),
+          )
+        : undefined;
   }
 }
 
@@ -510,33 +625,50 @@ function plainMeaningFor(key: MetricKey, value: number): string {
       return `Beat-to-beat flexibility: consecutive heartbeats varied by ${Math.round(value)} ms — higher usually reflects calmer autonomic tone in the moment.`;
     case 'settlingDeltaBpm':
       if (value >= 3) {
-        return `Session settling: your pulse eased down by ${Math.round(value)} bpm from the opening quarter to the closing quarter.`;
+        return `HR change: your pulse eased down by ${Math.round(value)} bpm from the opening quarter to the closing quarter.`;
       }
       if (value <= -3) {
-        return `Session settling: your pulse ran ${Math.abs(Math.round(value))} bpm higher near the close than the start — typical of effort or warming.`;
+        return `HR change: your pulse ran ${Math.abs(Math.round(value))} bpm higher near the close than the start — typical of effort or warming.`;
       }
-      return `Session settling: your pulse finished within ${Math.abs(Math.round(value))} bpm of where it opened.`;
+      return `HR change: your pulse finished within ${Math.abs(Math.round(value))} bpm of where it opened.`;
     case 'coherence':
       if (value < 25) {
-        return `Breath–heart lock: ${Math.round(value)}% of your HR variation followed the breath cycle — mostly independent rhythm this time.`;
+        return `Breath-wave R²: ${Math.round(value)}% of your detrended HR wiggle is explained by a sine wave at your breath pace — mostly independent rhythm this sit.`;
       }
       if (value < 55) {
-        return `Breath–heart lock: ${Math.round(value)}% of your HR variation aligned with the breath cycle — partial resonance.`;
+        return `Breath-wave R²: ${Math.round(value)}% of your detrended HR wiggle is explained by a sine wave at your breath pace — partial coupling.`;
       }
-      return `Breath–heart lock: ${Math.round(value)}% of your HR variation moved in step with your breathing — strong coherence.`;
+      return `Breath-wave R²: ${Math.round(value)}% of your detrended HR wiggle is explained by a sine wave at your breath pace — strong coupling.`;
     case 'breathsPerMin':
       return `Average pace: about ${value.toFixed(1)} breaths per minute across this sit.`;
     case 'endBpm':
       return `Closing pulse: your heart finished around ${Math.round(value)} bpm at the end of this sit.`;
+    case 'peakRiseBpm':
+      return `Effort rise: your pulse climbed ${Math.round(value)} bpm above its opening pace during the posture.`;
+    case 'recoveryDropBpm':
+      return `Rest recovery: your pulse dropped ${Math.round(value)} bpm during the rest window after peak effort.`;
+    case 'recoveryRateBpmPerMin':
+      return `Recovery speed: your pulse came down at roughly ${Math.round(value)} bpm per minute in rest.`;
+    case 'breathCoveragePct':
+      return `Breath steadiness: about ${Math.round(value)}% of the recommended breaths were heard across the posture.`;
   }
 }
 
-const METRIC_META: readonly { key: MetricKey; label: string; unit: string }[] = [
+const BREATH_METRIC_META: readonly { key: MetricKey; label: string; unit: string }[] = [
   { key: 'rsaAmplitudeBpm', label: 'RSA amplitude', unit: 'bpm' },
-  { key: 'coherence', label: 'Breath–heart coherence', unit: '%' },
+  { key: 'coherence', label: 'Breath-wave R²', unit: '%' },
   { key: 'rmssdMs', label: 'HRV (RMSSD)', unit: 'ms' },
-  { key: 'settlingDeltaBpm', label: 'Settling delta', unit: 'bpm' },
+  { key: 'settlingDeltaBpm', label: 'HR change', unit: 'bpm' },
   { key: 'breathsPerMin', label: 'Breath rate', unit: 'br/min' },
+  { key: 'endBpm', label: 'Closing HR', unit: 'bpm' },
+];
+
+const POSE_METRIC_META: readonly { key: MetricKey; label: string; unit: string }[] = [
+  { key: 'recoveryDropBpm', label: 'Rest recovery', unit: 'bpm' },
+  { key: 'recoveryRateBpmPerMin', label: 'Recovery speed', unit: 'bpm/min' },
+  { key: 'peakRiseBpm', label: 'Peak rise', unit: 'bpm' },
+  { key: 'breathCoveragePct', label: 'Breath steadiness', unit: '%' },
+  { key: 'rmssdMs', label: 'HRV (RMSSD)', unit: 'ms' },
   { key: 'endBpm', label: 'Closing HR', unit: 'bpm' },
 ];
 
@@ -544,15 +676,20 @@ const METRIC_META: readonly { key: MetricKey; label: string; unit: string }[] = 
  * Pure personal, leave-one-out distribution comparisons against OTHER sessions
  * of the exact same `poseId`. Never includes `hit` in its own baseline, and
  * never fits a Normal bell curve until at least 5 other sits exist.
+ * Selects posture-native metrics (Peak rise, Rest recovery, Breath steadiness)
+ * for 26 & 2 poses and seated-breath metrics (HR change, RSA, Breath-wave R²)
+ * for Nadi Shodhana.
  */
 export function computeMetricDistributions(
   hit: CardHit,
   allHits: readonly CardHit[],
 ): MetricDistribution[] {
+  const isBreathCard = hit.poseOrder === 0 || hit.poseId === 'nadi-shodhana';
+  const metaList = isBreathCard ? BREATH_METRIC_META : POSE_METRIC_META;
   const otherSamePose = allHits.filter((h) => h.poseId === hit.poseId && h.id !== hit.id);
   const out: MetricDistribution[] = [];
 
-  for (const meta of METRIC_META) {
+  for (const meta of metaList) {
     const val = readMetricFromHit(hit, meta.key);
     if (val === undefined || !Number.isFinite(val)) continue;
 

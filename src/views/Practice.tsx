@@ -30,7 +30,6 @@ import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } 
 import { CardTrace } from '../components/CardTrace';
 import { DrawerSheet } from '../components/DrawerSheet';
 import { useStudioChrome } from '../components/StudioChromeContext';
-import { TrendSparklines } from '../components/TrendSparklines';
 import { PoseFigure } from '../components/PoseFigure';
 import { PoseMotion } from '../components/PoseMotion';
 import { preloadRig } from '../components/rigPreload';
@@ -151,7 +150,12 @@ function formatCardDuration(sec: number): string {
 function compactHitSummary(hit: CardHit): string {
   const parts: string[] = [];
   if (hit.hrSummary) {
-    parts.push(`${hit.hrSummary.startBpm}→${hit.hrSummary.peakBpm}→${hit.hrSummary.endBpm} bpm`);
+    const rise = hit.hrSummary.peakBpm - hit.hrSummary.startBpm;
+    if (hit.hrSummary.recoveryDropBpm !== undefined && hit.hrSummary.recoveryDropBpm > 0) {
+      parts.push(`+${Math.max(0, rise)} peak · −${hit.hrSummary.recoveryDropBpm} rest`);
+    } else {
+      parts.push(`${hit.hrSummary.startBpm}→${hit.hrSummary.peakBpm}→${hit.hrSummary.endBpm} bpm`);
+    }
   }
   if (hit.breathSummary) {
     parts.push(`~${hit.breathSummary.heardCount}/${hit.breathSummary.recommendedCount} br`);
@@ -922,10 +926,6 @@ export function Practice() {
   }, [cardHits, prefs.coverageWindow]);
 
   cardHitsRef.current = cardHits;
-  const poseTrendHits = useMemo(
-    () => cardHits.filter((h) => h.poseOrder > 0).slice(-14),
-    [cardHits],
-  );
 
   const handleReflectHit = useCallback(async (hit: CardHit, label: string) => {
     setReflectingId(hit.id);
@@ -1504,7 +1504,6 @@ export function Practice() {
               </button>
             </span>
           </div>
-          <TrendSparklines hits={poseTrendHits} tone="surface" />
           <div className="pr-rail-list">
             {recentWindowHits.map((hit) => {
               const pose = poses.find((p) => p.id === hit.poseId);

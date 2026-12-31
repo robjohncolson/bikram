@@ -95,17 +95,58 @@ describe('TrendSparklines', () => {
       }),
     ];
 
-    const series = buildTrendSeries(hits);
+    const series = buildTrendSeries(hits, 'breath');
     expect(series.map((s) => s.key)).toEqual(['settling', 'rmssd', 'coherence', 'nostril']);
+    expect(series[0].label).toBe('HR change');
+    expect(series[2].label).toBe('Breath-wave R²');
     expect(series[0].values).toEqual([3, 6]);
     expect(series[2].values).toEqual([62, 78]);
     expect(series[3].values).toEqual([2, -1.5]);
 
-    const html = renderToStaticMarkup(<TrendSparklines hits={hits} tone="stage" />);
+    const html = renderToStaticMarkup(<TrendSparklines hits={hits} mode="breath" tone="stage" />);
     expect(html).toContain('ts-grid');
     expect(html).toContain('data-tone="stage"');
+    expect(html).toContain('HR change');
+    expect(html).toContain('Breath-wave R²');
     expect(html).toContain('HRV (RMSSD)');
     expect(html).toContain('+3 bpm → +6 bpm');
     expect(html).toContain('+2 dB → -1.5 dB');
+
+    const poseHits: CardHit[] = [
+      makeHit('p1', 1000, {
+        poseId: 'half-moon',
+        poseOrder: 2,
+        hrSummary: {
+          startBpm: 80,
+          peakBpm: 110,
+          minBpm: 80,
+          endBpm: 94,
+          recoveryDropBpm: 16,
+          rmssdMs: 28,
+          sampleCount: 30,
+          hasRrIntervals: true,
+          contactQuality: 'good',
+        },
+        breathSummary: { heardCount: 8, recommendedCount: 10, confidence: 'clear', micSource: 'earbud', cueGated: false },
+      }),
+      makeHit('p2', 2000, {
+        poseId: 'half-moon',
+        poseOrder: 2,
+        hrSummary: {
+          startBpm: 82,
+          peakBpm: 118,
+          minBpm: 82,
+          endBpm: 96,
+          recoveryDropBpm: 22,
+          rmssdMs: 32,
+          sampleCount: 30,
+          hasRrIntervals: true,
+          contactQuality: 'good',
+        },
+        breathSummary: { heardCount: 9, recommendedCount: 10, confidence: 'clear', micSource: 'earbud', cueGated: false },
+      }),
+    ];
+    const poseSeries = buildTrendSeries(poseHits, 'poses');
+    expect(poseSeries.map((s) => s.key)).toEqual(['recovery', 'peakRise', 'rmssd', 'steadiness']);
   });
 });

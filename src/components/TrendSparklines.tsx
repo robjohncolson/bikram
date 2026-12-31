@@ -2,7 +2,7 @@ import type { CardHit } from '../storage';
 import './TrendSparklines.css';
 
 export interface TrendSeries {
-  key: 'settling' | 'rmssd' | 'coherence' | 'nostril';
+  key: 'settling' | 'rmssd' | 'coherence' | 'nostril' | 'recovery' | 'peakRise' | 'steadiness';
   label: string;
   unit: string;
   values: number[];
@@ -20,10 +20,52 @@ function formatVal(v: number, unit: string, signed?: boolean): string {
   return unit === '%' ? `${sign}${rounded}%` : `${sign}${rounded} ${unit}`;
 }
 
-export function buildTrendSeries(hits: readonly CardHit[]): TrendSeries[] {
+export function buildTrendSeries(
+  hits: readonly CardHit[],
+  mode: 'breath' | 'poses' = 'breath',
+): TrendSeries[] {
   const recent = [...hits]
     .sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt)
     .slice(-14);
+
+  const out: TrendSeries[] = [];
+
+  if (mode === 'poses') {
+    const recovery: number[] = [];
+    const peakRise: number[] = [];
+    const rmssd: number[] = [];
+    const steadiness: number[] = [];
+    for (const h of recent) {
+      if (typeof h.hrSummary?.recoveryDropBpm === 'number' && Number.isFinite(h.hrSummary.recoveryDropBpm)) {
+        recovery.push(h.hrSummary.recoveryDropBpm);
+      }
+      if (h.hrSummary) {
+        const rise = h.hrSummary.peakBpm - h.hrSummary.startBpm;
+        if (Number.isFinite(rise) && rise >= 0) peakRise.push(rise);
+      }
+      if (typeof h.hrSummary?.rmssdMs === 'number' && Number.isFinite(h.hrSummary.rmssdMs)) {
+        rmssd.push(h.hrSummary.rmssdMs);
+      }
+      if (h.breathSummary && h.breathSummary.recommendedCount > 0) {
+        steadiness.push(
+          Math.min(100, Math.round((h.breathSummary.heardCount / h.breathSummary.recommendedCount) * 100)),
+        );
+      }
+    }
+    if (recovery.length >= 2) {
+      out.push({ key: 'recovery', label: 'Rest recovery', unit: 'bpm', values: recovery });
+    }
+    if (peakRise.length >= 2) {
+      out.push({ key: 'peakRise', label: 'Peak rise', unit: 'bpm', values: peakRise, signed: true });
+    }
+    if (rmssd.length >= 2) {
+      out.push({ key: 'rmssd', label: 'HRV (RMSSD)', unit: 'ms', values: rmssd });
+    }
+    if (steadiness.length >= 2) {
+      out.push({ key: 'steadiness', label: 'Breath steadiness', unit: '%', values: steadiness });
+    }
+    return out;
+  }
 
   const settling: number[] = [];
   const rmssd: number[] = [];
@@ -52,15 +94,14 @@ export function buildTrendSeries(hits: readonly CardHit[]): TrendSeries[] {
     }
   }
 
-  const out: TrendSeries[] = [];
   if (settling.length >= 2) {
-    out.push({ key: 'settling', label: 'Settling', unit: 'bpm', values: settling, signed: true });
+    out.push({ key: 'settling', label: 'HR change', unit: 'bpm', values: settling, signed: true });
   }
   if (rmssd.length >= 2) {
     out.push({ key: 'rmssd', label: 'HRV (RMSSD)', unit: 'ms', values: rmssd });
   }
   if (coherence.length >= 2) {
-    out.push({ key: 'coherence', label: 'Coherence', unit: '%', values: coherence });
+    out.push({ key: 'coherence', label: 'Breath-wave R²', unit: '%', values: coherence });
   }
   if (nostril.length >= 2) {
     out.push({ key: 'nostril', label: 'Nostril L−R', unit: 'dB', values: nostril, signed: true });
@@ -70,11 +111,12 @@ export function buildTrendSeries(hits: readonly CardHit[]): TrendSeries[] {
 
 export interface TrendSparklinesProps {
   hits: readonly CardHit[];
+  mode?: 'breath' | 'poses';
   tone?: 'surface' | 'stage';
 }
 
-export function TrendSparklines({ hits, tone = 'surface' }: TrendSparklinesProps) {
-  const series = buildTrendSeries(hits);
+export function TrendSparklines({ hits, mode = 'breath', tone = 'surface' }: TrendSparklinesProps) {
+  const series = buildTrendSeries(hits, mode);
   if (series.length === 0) return null;
 
   return (

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { CardHit } from '../storage';
-import { PriorDotplotSvg, SessionStatsPanel } from './StatsVisuals';
-import { computeMetricDistributions } from '../sensors/statistics';
+import { BreathWaveFitSvg, PriorDotplotSvg, SessionStatsPanel } from './StatsVisuals';
+import { computeBreathWaveFit, computeMetricDistributions } from '../sensors/statistics';
 
 function makeHit(id: string, rsa: number, completedAt: number): CardHit {
   return {
@@ -63,11 +63,45 @@ describe('StatsVisuals (personal-only)', () => {
     expect(dotHtml).toContain('Normal curve unlocks at 5+ other sits');
   });
 
-  it('renders compact LOO personal Normal curve once 5+ other sits exist', () => {
+  it('renders compact LOO personal Normal curve once 5+ other sits exist and BreathWaveFitSvg for Nadi', () => {
     const hits = [4, 5, 6, 7, 8, 2.5].map((rsa, i) => makeHit(`h-${i}`, rsa, (i + 1) * 1000));
     const html = renderToStaticMarkup(
       <SessionStatsPanel hit={hits[5]} allHits={hits} tone="surface" />,
     );
     expect(html).toContain('sv-svg--compact');
+
+    const breathSec = 12;
+    const fit = computeBreathWaveFit(
+      Array.from({ length: 48 }, (_, i) => ({
+        tSec: i,
+        bpm: 72 + 3.5 * Math.sin((2 * Math.PI * i) / breathSec),
+      })),
+      [{ index: 0, label: 'Rounds', kind: 'set', startSec: 0, endSec: 48, recommendedBreaths: 4, breathSec, isPulse: false }],
+    )!;
+    const waveHtml = renderToStaticMarkup(<BreathWaveFitSvg fit={fit} tone="stage" />);
+    expect(waveHtml).toContain('sv-svg--wave');
+    expect(waveHtml).toContain('Breath-wave R²');
+    expect(waveHtml).toContain('sv-wave-fit');
+
+    const poseHit: CardHit = {
+      ...makeHit('pose-1', 2.5, 5000),
+      poseId: 'half-moon',
+      poseOrder: 2,
+      hrSummary: {
+        startBpm: 80,
+        peakBpm: 112,
+        minBpm: 80,
+        endBpm: 94,
+        recoveryDropBpm: 18,
+        sampleCount: 30,
+        hasRrIntervals: true,
+        contactQuality: 'good',
+      },
+    };
+    const poseHtml = renderToStaticMarkup(
+      <SessionStatsPanel hit={poseHit} allHits={[poseHit]} tone="surface" />,
+    );
+    expect(poseHtml).toContain('Rest recovery: 18 bpm');
+    expect(poseHtml).not.toContain('Within-sit HR');
   });
 });

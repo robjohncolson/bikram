@@ -3,6 +3,7 @@ import {
   PERSONAL_NORMAL_MIN_OTHER_SESSIONS,
   analyzeSettlingAcrossSessions,
   buildScatterPair,
+  computeBreathWaveFit,
   computeMetricDistributions,
   describeSessionHrDrift,
   formatPValue,
@@ -10,6 +11,7 @@ import {
   studentTPdf,
 } from '../sensors/statistics';
 import type {
+  BreathWaveFit,
   MetricDistribution,
   ScatterDataset,
   SessionHrDrift,
@@ -392,6 +394,71 @@ export function ScatterLsrlSvg({ dataset, tone = 'surface' }: ScatterLsrlSvgProp
   );
 }
 
+export interface BreathWaveFitSvgProps {
+  fit: BreathWaveFit;
+  tone?: 'surface' | 'stage';
+}
+
+export function BreathWaveFitSvg({ fit, tone = 'surface' }: BreathWaveFitSvgProps) {
+  if (fit.points.length < 4) return null;
+  const w = 240;
+  const h = 72;
+  const padL = 26;
+  const padR = 10;
+  const padT = 8;
+  const padB = 18;
+  const tMin = fit.points[0].tSec;
+  const tMax = fit.points[fit.points.length - 1].tSec;
+  const tSpan = Math.max(1, tMax - tMin);
+  let maxAbs = 1;
+  for (const p of fit.points) {
+    maxAbs = Math.max(maxAbs, Math.abs(p.residualBpm), Math.abs(p.fittedBpm));
+  }
+  const yMid = padT + (h - padT - padB) / 2;
+  const yScale = (h - padT - padB) * 0.46;
+  const xAt = (t: number) => padL + ((t - tMin) / tSpan) * (w - padL - padR);
+  const yAt = (v: number) => yMid - (v / maxAbs) * yScale;
+
+  const actualLine = fit.points
+    .map((p) => `${xAt(p.tSec).toFixed(1)},${yAt(p.residualBpm).toFixed(1)}`)
+    .join(' ');
+  const fittedLine = fit.points
+    .map((p) => `${xAt(p.tSec).toFixed(1)},${yAt(p.fittedBpm).toFixed(1)}`)
+    .join(' ');
+  const r2Pct = Math.round(fit.r2 * 100);
+
+  return (
+    <div className="sv-card" data-tone={tone}>
+      <div className="sv-card-head">
+        <span className="sv-card-title">Breath-wave R² = {r2Pct}%</span>
+        <span className="sv-card-stat">RSA {fit.rsaAmplitudeBpm.toFixed(1)} bpm · {fit.breathSec}s cycle</span>
+      </div>
+      <svg
+        className="sv-svg sv-svg--wave"
+        viewBox={`0 0 ${w} ${h}`}
+        role="img"
+        aria-label={`Detrended heart rate with fitted ${fit.breathSec}-second sine wave, R squared ${r2Pct}%, RSA ${fit.rsaAmplitudeBpm.toFixed(1)} bpm`}
+      >
+        <line className="sv-axis" x1={padL} y1={yMid} x2={w - padR} y2={yMid} />
+        <polyline className="sv-wave-actual" points={actualLine} />
+        <polyline className="sv-wave-fit" points={fittedLine} />
+        <text className="sv-tick-label" x={padL - 4} y={padT + 8} textAnchor="end">
+          +{maxAbs.toFixed(0)}
+        </text>
+        <text className="sv-tick-label" x={padL - 4} y={h - padB} textAnchor="end">
+          −{maxAbs.toFixed(0)}
+        </text>
+        <text className="sv-tick-label" x={(padL + w - padR) / 2} y={h - 3} textAnchor="middle">
+          Solid: detrended HR · Dashed: breath sine wave
+        </text>
+      </svg>
+      <p className="sv-meta">
+        R² is the % of detrended HR wiggle explained by a sine wave at your {fit.breathSec}s breath cycle; RSA is its peak-to-trough swing.
+      </p>
+    </div>
+  );
+}
+
 export interface SessionStatsPanelProps {
   hit: CardHit;
   allHits: readonly CardHit[];
@@ -405,19 +472,27 @@ export function SessionStatsPanel({
 }: SessionStatsPanelProps) {
   const [expanded, setExpanded] = useState(false);
 
+  const isBreathCard = hit.poseOrder === 0 || hit.poseId === 'nadi-shodhana';
+
   // Strictly pose-pure comparisons: never pool Card 0 with 26 & 2 or mix different postures.
   const samePoseHits = allHits.filter((h) => h.poseId === hit.poseId);
   if (!samePoseHits.some((h) => h.id === hit.id)) samePoseHits.push(hit);
 
-  const drift = describeSessionHrDrift(hit.hrSamples);
-  const acrossSettling = analyzeSettlingAcrossSessions(samePoseHits);
+  const drift = isBreathCard ? describeSessionHrDrift(hit.hrSamples) : null;
+  const waveFit = isBreathCard ? computeBreathWaveFit(hit.hrSamples, hit.segments) : null;
+  const acrossSettling = isBreathCard ? analyzeSettlingAcrossSessions(samePoseHits) : null;
   const dists = computeMetricDistributions(hit, samePoseHits);
   const scatter = buildScatterPair(samePoseHits, hit.id);
 
-  if (!drift && !acrossSettling && dists.length === 0) return null;
+  if (!drift && !waveFit && !acrossSettling && dists.length === 0) return null;
 
   const previewDist = dists.find((d) => Boolean(d.personal)) ?? null;
-  const primarySynthesis = drift?.shortLabel ?? dists[0]?.plainMeaning ?? '';
+  const primarySynthesis = isBreathCard
+    ? (drift?.shortLabel ??
+      (waveFit ? `Breath-wave R² ${Math.round(waveFit.r2 * 100)}%` : dists[0]?.plainMeaning ?? ''))
+    : (dists[0]
+        ? `${dists[0].label}: ${formatMetricVal(dists[0].value, dists[0].unit)}`
+        : '');
 
   return (
     <div className="sv-panel" data-tone={tone}>
@@ -438,6 +513,7 @@ export function SessionStatsPanel({
 
       {expanded && (
         <div className="sv-body">
+          {waveFit && <BreathWaveFitSvg fit={waveFit} tone={tone} />}
           {drift && <WithinSessionDriftCard drift={drift} tone={tone} />}
           {acrossSettling && <TTestCurveSvg test={acrossSettling} tone={tone} />}
 

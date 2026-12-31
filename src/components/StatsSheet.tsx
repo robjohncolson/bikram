@@ -168,7 +168,11 @@ export function StatsSheet() {
             </p>
           ) : (
             <>
-              <TrendSparklines hits={filtered.slice(-14)} tone="surface" />
+              <TrendSparklines
+                hits={filtered.slice(-14)}
+                mode={filter === 'breath' ? 'breath' : 'poses'}
+                tone="surface"
+              />
               {sessionTest && <TTestCurveSvg test={sessionTest} tone="surface" />}
               {scatter && <ScatterLsrlSvg dataset={scatter} tone="surface" />}
             </>

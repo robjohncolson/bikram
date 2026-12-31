@@ -194,14 +194,16 @@ describe('CardTrace', () => {
     expect(prevPoints).not.toBe(currPoints);
   });
 
-  it('renders derived HR + breath insights calmly when present and omits the line when absent', () => {
+  it('renders breath-specific insights on Card 0 and effort/recovery insights on 26 & 2 cards', () => {
     const empty = renderToStaticMarkup(<CardTrace hit={baseHit} />);
     expect(empty).not.toContain('ct-insights');
 
-    const rich = renderToStaticMarkup(
+    const nadiRich = renderToStaticMarkup(
       <CardTrace
         hit={{
           ...baseHit,
+          poseId: 'nadi-shodhana',
+          poseOrder: 0,
           hrSummary: {
             startBpm: 76,
             peakBpm: 78,
@@ -212,7 +214,6 @@ describe('CardTrace', () => {
             coherence: 0.84,
             rmssdEarlyMs: 32,
             rmssdLateMs: 48,
-            recoveryRateBpmPerMin: 24,
             sampleCount: 48,
             hasRrIntervals: true,
             contactQuality: 'good',
@@ -225,21 +226,51 @@ describe('CardTrace', () => {
             cueGated: false,
             breathsPerMin: 5.0,
             nostrilBalance: 'balanced',
+          },
+        }}
+      />,
+    );
+    expect(nadiRich).toContain('ct-insights');
+    expect(nadiRich).toContain('HR −6 bpm');
+    expect(nadiRich).toContain('RSA 7.4 bpm · R² 84%');
+    expect(nadiRich).toContain('HRV 32 → 48 ms');
+    expect(nadiRich).toContain('5 br/min');
+    expect(nadiRich).toContain('Nostrils balanced');
+    expect(nadiRich).toContain('Stats &amp; curves');
+
+    const poseRich = renderToStaticMarkup(
+      <CardTrace
+        hit={{
+          ...baseHit,
+          hrSummary: {
+            startBpm: 80,
+            peakBpm: 112,
+            minBpm: 80,
+            endBpm: 94,
+            settlingDeltaBpm: -6,
+            coherence: 0.08,
+            recoveryRateBpmPerMin: 24,
+            sampleCount: 48,
+            hasRrIntervals: true,
+            contactQuality: 'good',
+          },
+          breathSummary: {
+            heardCount: 8,
+            recommendedCount: 10,
+            confidence: 'clear',
+            micSource: 'earbud',
+            cueGated: false,
             holdGapCount: 1,
             longestGapSec: 12,
           },
         }}
       />,
     );
-    expect(rich).toContain('ct-insights');
-    expect(rich).toContain('Settled −6 bpm');
-    expect(rich).toContain('RSA 7.4 bpm · 84% coherent');
-    expect(rich).toContain('HRV 32 → 48 ms');
-    expect(rich).toContain('24 bpm/min recovery');
-    expect(rich).toContain('5 br/min');
-    expect(rich).toContain('Nostrils balanced');
-    expect(rich).toContain('1 breath pause (12s)');
-    expect(rich).toContain('Stats &amp; curves');
+    expect(poseRich).toContain('Peak +32 bpm');
+    expect(poseRich).toContain('24 bpm/min recovery');
+    expect(poseRich).toContain('1 breath pause (12s)');
+    expect(poseRich).not.toContain('coherent');
+    expect(poseRich).not.toContain('Settled');
   });
 
   it('renders cached reflection prose or an optional Field note button', () => {

@@ -5,6 +5,7 @@ import {
   analyzeSettlingAcrossSessions,
   buildScatterPair,
   compareRecentVsEarlier,
+  computeBreathWaveFit,
   computeLinearRegression,
   computeMetricDistributions,
   describeSessionHrDrift,
@@ -220,5 +221,58 @@ describe('statistics engine (personal-only & session-level rigor)', () => {
     expect(cmp.kind).toBe('two-sample');
     expect(cmp.diff).toBeGreaterThan(15);
     expect(cmp.pTwoSided).toBeLessThan(0.01);
+  });
+
+  it('fits a breath-period sine wave to detrended HR and splits posture vs breath metric families', () => {
+    const breathSec = 12;
+    const segs = [
+      { index: 0, label: 'Rounds', kind: 'set', startSec: 0, endSec: 48, recommendedBreaths: 4, breathSec, isPulse: false },
+    ];
+    const sineSamples = Array.from({ length: 48 }, (_, i) => ({
+      tSec: i,
+      bpm: 72 + 4 * Math.sin((2 * Math.PI * i) / breathSec),
+    }));
+    const fit = computeBreathWaveFit(sineSamples, segs)!;
+    expect(fit.r2).toBeGreaterThan(0.95);
+    expect(fit.rsaAmplitudeBpm).toBeGreaterThan(7.5);
+    expect(fit.rsaAmplitudeBpm).toBeLessThan(8.2);
+    expect(fit.points.length).toBeGreaterThan(20);
+
+    const flatFit = computeBreathWaveFit(
+      Array.from({ length: 48 }, (_, i) => ({ tSec: i, bpm: 72 })),
+      segs,
+    );
+    expect(flatFit).toBeNull();
+
+    const poseHit = makeHit('hm-1', 5000, {
+      poseId: 'half-moon',
+      poseOrder: 2,
+      hrSummary: {
+        startBpm: 80,
+        peakBpm: 112,
+        minBpm: 80,
+        endBpm: 94,
+        recoveryDropBpm: 18,
+        recoveryRateBpmPerMin: 24,
+        settlingDeltaBpm: -10,
+        coherence: 0.08,
+        sampleCount: 40,
+        hasRrIntervals: true,
+        contactQuality: 'good',
+      },
+      breathSummary: {
+        heardCount: 9,
+        recommendedCount: 12,
+        confidence: 'clear',
+        micSource: 'earbud',
+        cueGated: false,
+      },
+    });
+    const poseKeys = computeMetricDistributions(poseHit, [poseHit]).map((d) => d.key);
+    expect(poseKeys).toContain('recoveryDropBpm');
+    expect(poseKeys).toContain('peakRiseBpm');
+    expect(poseKeys).toContain('breathCoveragePct');
+    expect(poseKeys).not.toContain('coherence');
+    expect(poseKeys).not.toContain('settlingDeltaBpm');
   });
 });
