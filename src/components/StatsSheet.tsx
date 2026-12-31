@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { poses } from '../data';
 import {
   analyzeSettlingAcrossSessions,
@@ -10,11 +10,16 @@ import {
   deleteCardHit,
   exportCardHitsJson,
   importCardHitsJson,
+  loadLiveLogState,
   localDateKey,
+  publishLiveLog,
   recordCardHit,
   requestSessionReflection,
+  setLiveLogAutoUpdate,
+  stopLiveLog,
+  syncLiveLogFromDevice,
 } from '../storage';
-import type { CardHit } from '../storage';
+import type { CardHit, LiveLogState } from '../storage';
 import { CardTrace } from './CardTrace';
 import { DrawerSheet } from './DrawerSheet';
 import { ScatterLsrlSvg, TTestCurveSvg } from './StatsVisuals';
@@ -59,7 +64,13 @@ export function StatsSheet({
   const [reflectingId, setReflectingId] = useState<string | null>(null);
   const [reflectErrors, setReflectErrors] = useState<Record<string, string>>({});
   const [transferMsg, setTransferMsg] = useState<string | null>(null);
+  const [liveLog, setLiveLog] = useState<LiveLogState | null>(() => loadLiveLogState());
+  const [liveBusy, setLiveBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) setLiveLog(loadLiveLogState());
+  }, [open, allHits.length]);
 
   const loggedPoses = useMemo(() => {
     const byPose = new Map<string, { poseId: string; poseOrder: number; label: string; count: number }>();
@@ -231,6 +242,78 @@ export function StatsSheet({
       setTransferMsg('Could not copy or download LLM log.');
     }
   }, [downloadMarkdownFile, exportScopeLabel, filtered]);
+
+  const copyText = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Phone browsers sometimes block clipboard writes.
+    }
+    return false;
+  }, []);
+
+  const handlePublishLiveLog = useCallback(async () => {
+    if (allHits.length === 0 || liveBusy) return;
+    setLiveBusy(true);
+    try {
+      const state = await publishLiveLog(allHits);
+      setLiveLog(state);
+      const copied = await copyText(state.url);
+      setTransferMsg(
+        copied
+          ? 'Live log link copied — paste it into any chat. The URL stays current as you save sessions.'
+          : `Live log published. Copy this URL: ${state.url}`,
+      );
+    } catch (err) {
+      setTransferMsg(err instanceof Error ? err.message : 'Could not publish the live log link.');
+    } finally {
+      setLiveBusy(false);
+    }
+  }, [allHits, copyText, liveBusy]);
+
+  const handleCopyLiveLink = useCallback(async () => {
+    const state = liveLog ?? loadLiveLogState();
+    if (!state) return;
+    const copied = await copyText(state.url);
+    setTransferMsg(copied ? 'Live log link copied.' : `Copy this URL: ${state.url}`);
+  }, [copyText, liveLog]);
+
+  const handleUpdateLiveLog = useCallback(async () => {
+    if (liveBusy) return;
+    setLiveBusy(true);
+    try {
+      const state = await syncLiveLogFromDevice();
+      setLiveLog(state);
+      setTransferMsg(state ? 'Live log updated with the newest sessions.' : 'No live log is published.');
+    } catch (err) {
+      setTransferMsg(err instanceof Error ? err.message : 'Could not update the live log.');
+    } finally {
+      setLiveBusy(false);
+    }
+  }, [liveBusy]);
+
+  const handleStopLiveLog = useCallback(async () => {
+    if (liveBusy) return;
+    setLiveBusy(true);
+    try {
+      await stopLiveLog();
+      setLiveLog(null);
+      setTransferMsg('Stopped sharing. The live log URL no longer works.');
+    } catch (err) {
+      setLiveLog(loadLiveLogState());
+      setTransferMsg(err instanceof Error ? err.message : 'Could not stop sharing the live log.');
+    } finally {
+      setLiveBusy(false);
+    }
+  }, [liveBusy]);
+
+  const handleToggleAutoUpdate = useCallback(() => {
+    const next = setLiveLogAutoUpdate(!(liveLog?.autoUpdate ?? true));
+    setLiveLog(next);
+  }, [liveLog]);
 
   const handleExport = useCallback(async () => {
     try {
@@ -410,6 +493,58 @@ export function StatsSheet({
           {filtered.length} {exportScopeLabel.toLowerCase()} session
           {filtered.length === 1 ? '' : 's'}.
         </p>
+        <div className="st-pills">
+          {liveLog ? (
+            <>
+              <button type="button" disabled={liveBusy} onClick={() => void handleCopyLiveLink()}>
+                Copy link
+              </button>
+              <button type="button" disabled={liveBusy} onClick={() => void handleUpdateLiveLog()}>
+                Update live log
+              </button>
+              <button type="button" disabled={liveBusy} onClick={() => void handleStopLiveLog()}>
+                Stop sharing
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={allHits.length === 0 || liveBusy}
+              onClick={() => void handlePublishLiveLog()}
+            >
+              Publish live link
+            </button>
+          )}
+        </div>
+        {liveLog && (
+          <>
+            <input
+              className="st-live-url"
+              readOnly
+              value={liveLog.url}
+              aria-label="Live log URL"
+              onFocus={(e) => e.currentTarget.select()}
+            />
+            <label className="st-check">
+              <input
+                type="checkbox"
+                checked={liveLog.autoUpdate}
+                onChange={handleToggleAutoUpdate}
+              />
+              Auto-update after each saved session
+            </label>
+            <p className="st-note">
+              Anyone with this link can read the all-sessions summary. Stop sharing deletes the
+              server copy.
+            </p>
+          </>
+        )}
+        {!liveLog && (
+          <p className="st-note">
+            Publish a private URL an LLM can fetch. It always uses all sessions, not the filter
+            above.
+          </p>
+        )}
 
         <span className="st-label">Local log backup</span>
         <div className="st-pills">

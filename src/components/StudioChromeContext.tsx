@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { getAllCardHits } from '../storage';
+import { getAllCardHits, scheduleLiveLogSync } from '../storage';
 import type { CardHit } from '../storage';
 
 export type StudioSheetKind =
@@ -121,6 +121,7 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
       setAllHits(
         [...hits].sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt),
       );
+      scheduleLiveLogSync();
     } catch {
       // storage optional
     }
@@ -148,10 +149,12 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
       }
       return [...prev, hit].sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt);
     });
+    scheduleLiveLogSync();
   }, []);
 
   const removeHit = useCallback((id: string) => {
     setAllHits((prev) => prev.filter((h) => h.id !== id));
+    scheduleLiveLogSync();
   }, []);
 
   const value = useMemo<StudioChromeContextValue>(

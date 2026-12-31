@@ -51,3 +51,15 @@ export {
 
 export type { LlmExportOptions } from './llmExport';
 export { buildLlmContextMarkdown } from './llmExport';
+
+export type { LiveLogState } from './liveLog';
+export {
+  buildAllSessionsMarkdown,
+  liveLogHitLabel,
+  loadLiveLogState,
+  publishLiveLog,
+  scheduleLiveLogSync,
+  setLiveLogAutoUpdate,
+  stopLiveLog,
+  syncLiveLogFromDevice,
+} from './liveLog';

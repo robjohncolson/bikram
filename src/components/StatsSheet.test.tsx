@@ -124,6 +124,7 @@ describe('StatsSheet (pose-pure 26 & 2 honesty gate)', () => {
     expect(html).toContain('Share with an LLM');
     expect(html).toContain('Copy for LLM');
     expect(html).toContain('Download .md');
+    expect(html).toContain('Publish live link');
     expect(html).toContain('Export JSON');
     expect(html).toContain('Import JSON');
   });
