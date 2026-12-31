@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { CardHit } from '../storage';
-import { BreathWaveFitSvg, PriorDotplotSvg, SessionStatsPanel } from './StatsVisuals';
-import { computeBreathWaveFit, computeMetricDistributions } from '../sensors/statistics';
+import { BreathWaveFitSvg, PriorDotplotSvg, SessionStatsPanel, SetComparisonSvg } from './StatsVisuals';
+import {
+  computeBreathWaveFit,
+  computeMetricDistributions,
+  extractSetComparisonPairs,
+} from '../sensors/statistics';
 
 function makeHit(id: string, rsa: number, completedAt: number): CardHit {
   return {
@@ -103,5 +107,37 @@ describe('StatsVisuals (personal-only)', () => {
     );
     expect(poseHtml).toContain('Rest recovery: 18 bpm');
     expect(poseHtml).not.toContain('Within-sit HR');
+  });
+
+  it('renders SetComparisonSvg with dashed Set 1, solid Set 2, true-seconds clock, and part pills', () => {
+    const segs = [
+      { index: 0, label: 'First set — right side', kind: 'side', startSec: 0, endSec: 60, recommendedBreaths: 5, breathSec: 12, isPulse: false },
+      { index: 1, label: 'First set — left side', kind: 'side', startSec: 60, endSec: 120, recommendedBreaths: 5, breathSec: 12, isPulse: false },
+      { index: 2, label: 'Second set — right side', kind: 'side', startSec: 120, endSec: 156, recommendedBreaths: 3, breathSec: 12, isPulse: false },
+      { index: 3, label: 'Second set — left side', kind: 'side', startSec: 156, endSec: 192, recommendedBreaths: 3, breathSec: 12, isPulse: false },
+    ];
+    const samples = [
+      { tSec: 5, bpm: 84 },
+      { tSec: 50, bpm: 110 },
+      { tSec: 65, bpm: 98 },
+      { tSec: 115, bpm: 116 },
+      { tSec: 125, bpm: 92 },
+      { tSec: 150, bpm: 114 },
+      { tSec: 162, bpm: 100 },
+      { tSec: 185, bpm: 120 },
+    ];
+    const pairs = extractSetComparisonPairs(samples, segs);
+    const html = renderToStaticMarkup(<SetComparisonSvg pairs={pairs} tone="stage" />);
+    expect(html).toContain('sv-svg--sets');
+    expect(html).toContain('sv-set1-line');
+    expect(html).toContain('sv-set2-line');
+    expect(html).toContain('Shared clock (0–60s: Set 1 60s, Set 2 36s).');
+    expect(html).toContain('aria-label="Posture segment"');
+    expect(html).toContain('Right side');
+    expect(html).toContain('Left side');
+
+    const cobraOnly = renderToStaticMarkup(<SetComparisonSvg pairs={[pairs[0]]} tone="surface" />);
+    expect(cobraOnly).toContain('Set 1 vs. Set 2 · Right side');
+    expect(cobraOnly).not.toContain('aria-label="Posture segment"');
   });
 });

@@ -6,6 +6,7 @@ import {
   computeBreathWaveFit,
   computeMetricDistributions,
   describeSessionHrDrift,
+  extractSetComparisonPairs,
   formatPValue,
   normalPdf,
   studentTPdf,
@@ -16,6 +17,7 @@ import type {
   ScatterDataset,
   SessionHrDrift,
   SessionLevelTTest,
+  SetComparisonPair,
 } from '../sensors/statistics';
 import type { CardHit } from '../storage';
 import './StatsVisuals.css';
@@ -459,6 +461,108 @@ export function BreathWaveFitSvg({ fit, tone = 'surface' }: BreathWaveFitSvgProp
   );
 }
 
+export interface SetComparisonSvgProps {
+  pairs: readonly SetComparisonPair[];
+  tone?: 'surface' | 'stage';
+}
+
+export function SetComparisonSvg({ pairs, tone = 'surface' }: SetComparisonSvgProps) {
+  const [activeIdx, setActiveIdx] = useState(0);
+  if (pairs.length === 0) return null;
+
+  const safeIdx = Math.min(activeIdx, pairs.length - 1);
+  const pair = pairs[safeIdx];
+
+  const w = 240;
+  const h = 76;
+  const padL = 28;
+  const padR = 10;
+  const padT = 8;
+  const padB = 20;
+
+  let minBpm = Infinity;
+  let maxBpm = -Infinity;
+  for (const p of pair.set1Points) {
+    if (p.bpm < minBpm) minBpm = p.bpm;
+    if (p.bpm > maxBpm) maxBpm = p.bpm;
+  }
+  for (const p of pair.set2Points) {
+    if (p.bpm < minBpm) minBpm = p.bpm;
+    if (p.bpm > maxBpm) maxBpm = p.bpm;
+  }
+  const lo = minBpm - 3;
+  const hi = maxBpm + 3;
+  const bpmSpan = Math.max(1, hi - lo);
+  const tSpan = Math.max(1, pair.maxDurationSec);
+  const xAt = (tSec: number) => padL + (tSec / tSpan) * (w - padL - padR);
+  const yAt = (bpm: number) => h - padB - ((bpm - lo) / bpmSpan) * (h - padT - padB);
+
+  const set1Line = pair.set1Points
+    .map((p) => `${xAt(p.tSec).toFixed(1)},${yAt(p.bpm).toFixed(1)}`)
+    .join(' ');
+  const set2Line = pair.set2Points
+    .map((p) => `${xAt(p.tSec).toFixed(1)},${yAt(p.bpm).toFixed(1)}`)
+    .join(' ');
+  const title =
+    pairs.length === 1 && pair.label !== 'Hold'
+      ? `Set 1 vs. Set 2 · ${pair.label}`
+      : 'Set 1 vs. Set 2';
+
+  return (
+    <div className="sv-card" data-tone={tone}>
+      <div className="sv-card-head">
+        <span className="sv-card-title">{title}</span>
+        <span className="sv-card-stat">
+          S1 {pair.set1StartBpm}→{pair.set1PeakBpm} · S2 {pair.set2StartBpm}→{pair.set2PeakBpm} bpm
+        </span>
+      </div>
+      {pairs.length > 1 && (
+        <div className="sv-pills" role="group" aria-label="Posture segment">
+          {pairs.map((p, i) => (
+            <button
+              key={p.key || `seg-${i}`}
+              type="button"
+              aria-pressed={i === safeIdx}
+              onClick={() => setActiveIdx(i)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <svg
+        className="sv-svg sv-svg--sets"
+        viewBox={`0 0 ${w} ${h}`}
+        role="img"
+        aria-label={`${title}: Set 1 ${pair.set1StartBpm} to ${pair.set1PeakBpm} bpm over ${Math.round(pair.set1DurationSec)}s, Set 2 ${pair.set2StartBpm} to ${pair.set2PeakBpm} bpm over ${Math.round(pair.set2DurationSec)}s`}
+      >
+        <line className="sv-axis" x1={padL} y1={padT} x2={padL} y2={h - padB} />
+        <line className="sv-axis" x1={padL} y1={h - padB} x2={w - padR} y2={h - padB} />
+        <polyline className="sv-set1-line" points={set1Line} />
+        <polyline className="sv-set2-line" points={set2Line} />
+        <text className="sv-tick-label" x={padL - 4} y={padT + 8} textAnchor="end">
+          {Math.round(hi)}
+        </text>
+        <text className="sv-tick-label" x={padL - 4} y={h - padB} textAnchor="end">
+          {Math.round(lo)}
+        </text>
+        <text className="sv-tick-label" x={padL} y={h - 4} textAnchor="start">
+          0s
+        </text>
+        <text className="sv-tick-label" x={(padL + w - padR) / 2} y={h - 4} textAnchor="middle">
+          Dashed: Set 1 · Solid: Set 2
+        </text>
+        <text className="sv-tick-label" x={w - padR} y={h - 4} textAnchor="end">
+          {Math.round(pair.maxDurationSec)}s
+        </text>
+      </svg>
+      <p className="sv-meta">
+        Shared clock (0–{Math.round(pair.maxDurationSec)}s: Set 1 {Math.round(pair.set1DurationSec)}s, Set 2 {Math.round(pair.set2DurationSec)}s).
+      </p>
+    </div>
+  );
+}
+
 export interface SessionStatsPanelProps {
   hit: CardHit;
   allHits: readonly CardHit[];
@@ -473,6 +577,7 @@ export function SessionStatsPanel({
   const [expanded, setExpanded] = useState(false);
 
   const isBreathCard = hit.poseOrder === 0 || hit.poseId === 'nadi-shodhana';
+  const mode = isBreathCard ? 'breath' : 'poses';
 
   // Strictly pose-pure comparisons: never pool Card 0 with 26 & 2 or mix different postures.
   const samePoseHits = allHits.filter((h) => h.poseId === hit.poseId);
@@ -481,10 +586,11 @@ export function SessionStatsPanel({
   const drift = isBreathCard ? describeSessionHrDrift(hit.hrSamples) : null;
   const waveFit = isBreathCard ? computeBreathWaveFit(hit.hrSamples, hit.segments) : null;
   const acrossSettling = isBreathCard ? analyzeSettlingAcrossSessions(samePoseHits) : null;
+  const setPairs = !isBreathCard ? extractSetComparisonPairs(hit.hrSamples, hit.segments) : [];
   const dists = computeMetricDistributions(hit, samePoseHits);
-  const scatter = buildScatterPair(samePoseHits, hit.id);
+  const scatter = buildScatterPair(samePoseHits, hit.id, mode);
 
-  if (!drift && !waveFit && !acrossSettling && dists.length === 0) return null;
+  if (!drift && !waveFit && !acrossSettling && setPairs.length === 0 && dists.length === 0) return null;
 
   const previewDist = dists.find((d) => Boolean(d.personal)) ?? null;
   const primarySynthesis = isBreathCard
@@ -492,7 +598,9 @@ export function SessionStatsPanel({
       (waveFit ? `Breath-wave R² ${Math.round(waveFit.r2 * 100)}%` : dists[0]?.plainMeaning ?? ''))
     : (dists[0]
         ? `${dists[0].label}: ${formatMetricVal(dists[0].value, dists[0].unit)}`
-        : '');
+        : setPairs.length > 0
+          ? 'Set 1 vs. Set 2 available'
+          : '');
 
   return (
     <div className="sv-panel" data-tone={tone}>
@@ -513,6 +621,7 @@ export function SessionStatsPanel({
 
       {expanded && (
         <div className="sv-body">
+          {setPairs.length > 0 && <SetComparisonSvg pairs={setPairs} tone={tone} />}
           {waveFit && <BreathWaveFitSvg fit={waveFit} tone={tone} />}
           {drift && <WithinSessionDriftCard drift={drift} tone={tone} />}
           {acrossSettling && <TTestCurveSvg test={acrossSettling} tone={tone} />}

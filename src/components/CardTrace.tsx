@@ -12,6 +12,7 @@ export interface CardTraceProps {
   onReflect?: () => void;
   reflecting?: boolean;
   reflectError?: string | null;
+  onSelectPose?: () => void;
 }
 
 const SVG_W = 320;
@@ -49,6 +50,7 @@ export function CardTrace({
   onReflect,
   reflecting = false,
   reflectError = null,
+  onSelectPose,
 }: CardTraceProps) {
   const hrSamples = hit.hrSamples ?? [];
   const prevHrSamples = previousHit?.hrSamples ?? [];
@@ -209,7 +211,13 @@ export function CardTrace({
   return (
     <article className="ct">
       <div className="ct-head">
-        <span className="ct-title">{label ?? `#${hit.poseOrder}`}</span>
+        {onSelectPose ? (
+          <button type="button" className="ct-title ct-title-btn" onClick={onSelectPose}>
+            {label ?? `#${hit.poseOrder}`}
+          </button>
+        ) : (
+          <span className="ct-title">{label ?? `#${hit.poseOrder}`}</span>
+        )}
         <span className="ct-meta">
           {formatTimestamp(hit.completedAt, showDate)} · {hit.sets} {hit.sets === 1 ? 'set' : 'sets'}
           {partialSuffix}

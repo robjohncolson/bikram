@@ -30,24 +30,56 @@ function hitLabel(hit: CardHit): string {
   return pose ? `#${hit.poseOrder} ${pose.englishName}` : `Card #${hit.poseOrder}`;
 }
 
-export function StatsSheet() {
+export interface StatsSheetProps {
+  initialFilter?: FilterMode;
+  initialPoseId?: string | null;
+}
+
+export function StatsSheet({
+  initialFilter = 'all',
+  initialPoseId = null,
+}: StatsSheetProps = {}) {
   const { activeSheet, closeSheet, allHits, refreshHits, upsertHit } = useStudioChrome();
   const open = activeSheet === 'stats';
-  const [filter, setFilter] = useState<FilterMode>('all');
+  const [filter, setFilter] = useState<FilterMode>(initialFilter);
+  const [selectedPoseId, setSelectedPoseId] = useState<string | null>(
+    initialFilter === 'poses' ? initialPoseId : null,
+  );
   const [reflectingId, setReflectingId] = useState<string | null>(null);
   const [reflectErrors, setReflectErrors] = useState<Record<string, string>>({});
   const [transferMsg, setTransferMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const loggedPoses = useMemo(() => {
+    const byPose = new Map<string, { poseId: string; poseOrder: number; label: string; count: number }>();
+    for (const hit of allHits) {
+      if (hit.poseOrder <= 0 || hit.poseId === 'nadi-shodhana') continue;
+      const existing = byPose.get(hit.poseId);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        byPose.set(hit.poseId, {
+          poseId: hit.poseId,
+          poseOrder: hit.poseOrder,
+          label: hitLabel(hit),
+          count: 1,
+        });
+      }
+    }
+    return [...byPose.values()].sort((a, b) => a.poseOrder - b.poseOrder);
+  }, [allHits]);
 
   const filtered = useMemo(() => {
     const base =
       filter === 'breath'
         ? allHits.filter((h) => h.poseOrder === 0 || h.poseId === 'nadi-shodhana')
         : filter === 'poses'
-          ? allHits.filter((h) => h.poseOrder > 0 && h.poseId !== 'nadi-shodhana')
+          ? selectedPoseId
+            ? allHits.filter((h) => h.poseId === selectedPoseId)
+            : allHits.filter((h) => h.poseOrder > 0 && h.poseId !== 'nadi-shodhana')
           : allHits;
     return [...base].sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt);
-  }, [allHits, filter]);
+  }, [allHits, filter, selectedPoseId]);
 
   const previousHitById = useMemo(() => {
     const byPose = new Map<string, CardHit[]>();
@@ -64,20 +96,28 @@ export function StatsSheet() {
     return map;
   }, [allHits]);
 
-  // Never pool resting breath (Card 0) and hot-room postures (1–26) into one test or scatter.
-  const canAggregate = filter === 'breath' || filter === 'poses';
+  // Never pool resting breath (Card 0) and hot-room postures (1–26), or different postures, into one test or scatter.
+  const canAggregate = filter === 'breath' || (filter === 'poses' && selectedPoseId !== null);
+  const aggMode = filter === 'breath' ? 'breath' : 'poses';
   const scatter = useMemo(
-    () => (canAggregate ? buildScatterPair(filtered) : null),
-    [canAggregate, filtered],
+    () => (canAggregate ? buildScatterPair(filtered, undefined, aggMode) : null),
+    [aggMode, canAggregate, filtered],
   );
   const sessionTest = useMemo(
     () =>
-      canAggregate
-        ? (compareRecentVsEarlier(filtered) ?? analyzeSettlingAcrossSessions(filtered))
-        : null,
-    [canAggregate, filtered],
+      filter === 'breath'
+        ? (compareRecentVsEarlier(filtered, 'breath') ?? analyzeSettlingAcrossSessions(filtered))
+        : filter === 'poses' && selectedPoseId !== null
+          ? compareRecentVsEarlier(filtered, 'poses')
+          : null,
+    [filter, filtered, selectedPoseId],
   );
   const displayHits = useMemo(() => [...filtered].reverse().slice(0, 24), [filtered]);
+
+  const handleSelectFilter = useCallback((next: FilterMode) => {
+    setFilter(next);
+    if (next !== 'poses') setSelectedPoseId(null);
+  }, []);
 
   const handleReflect = useCallback(
     async (hit: CardHit) => {
@@ -146,31 +186,58 @@ export function StatsSheet() {
     >
       <div className="st-controls">
         <div className="st-pills" role="group" aria-label="Filter sessions">
-          <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
+          <button type="button" aria-pressed={filter === 'all'} onClick={() => handleSelectFilter('all')}>
             All
           </button>
-          <button type="button" aria-pressed={filter === 'breath'} onClick={() => setFilter('breath')}>
+          <button type="button" aria-pressed={filter === 'breath'} onClick={() => handleSelectFilter('breath')}>
             Breath (Card 0)
           </button>
-          <button type="button" aria-pressed={filter === 'poses'} onClick={() => setFilter('poses')}>
+          <button type="button" aria-pressed={filter === 'poses'} onClick={() => handleSelectFilter('poses')}>
             26 &amp; 2 (1–26)
           </button>
         </div>
+        {filter === 'poses' && loggedPoses.length > 0 && (
+          <div className="st-pills st-pose-chips" role="group" aria-label="Filter by posture">
+            <button
+              type="button"
+              aria-pressed={selectedPoseId === null}
+              onClick={() => setSelectedPoseId(null)}
+            >
+              All poses
+            </button>
+            {loggedPoses.map((p) => (
+              <button
+                key={p.poseId}
+                type="button"
+                aria-pressed={selectedPoseId === p.poseId}
+                onClick={() => setSelectedPoseId(p.poseId)}
+              >
+                {p.label} ({p.count})
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {filtered.length === 0 ? (
         <p className="st-empty">Completed sessions, personal baselines, and field notes collect here.</p>
       ) : (
         <>
-          {filter === 'all' ? (
+          {!canAggregate ? (
             <p className="st-note">
-              Select <strong>Breath (Card 0)</strong> or <strong>26 &amp; 2</strong> above for trends, t-tests, and scatterplots so resting breath and hot-room poses stay separate.
+              {filter === 'all' ? (
+                <>
+                  Select <strong>Breath (Card 0)</strong> or <strong>26 &amp; 2</strong> above for trends, t-tests, and scatterplots so resting breath and hot-room poses stay separate.
+                </>
+              ) : (
+                'Pick a posture above (or tap any card title) for pose-pure trends, tests, and scatterplots.'
+              )}
             </p>
           ) : (
             <>
               <TrendSparklines
                 hits={filtered.slice(-14)}
-                mode={filter === 'breath' ? 'breath' : 'poses'}
+                mode={aggMode}
                 tone="surface"
               />
               {sessionTest && <TTestCurveSvg test={sessionTest} tone="surface" />}
@@ -179,19 +246,33 @@ export function StatsSheet() {
           )}
 
           <div className="st-list">
-            {displayHits.map((hit) => (
-              <CardTrace
-                key={hit.id}
-                hit={hit}
-                previousHit={previousHitById.get(hit.id)}
-                allHits={allHits}
-                label={hitLabel(hit)}
-                showDate
-                onReflect={() => void handleReflect(hit)}
-                reflecting={reflectingId === hit.id}
-                reflectError={reflectErrors[hit.id] ?? null}
-              />
-            ))}
+            {displayHits.map((hit) => {
+              const isBreath = hit.poseOrder === 0 || hit.poseId === 'nadi-shodhana';
+              return (
+                <CardTrace
+                  key={hit.id}
+                  hit={hit}
+                  previousHit={previousHitById.get(hit.id)}
+                  allHits={allHits}
+                  label={hitLabel(hit)}
+                  showDate
+                  onSelectPose={
+                    isBreath
+                      ? () => {
+                          setFilter('breath');
+                          setSelectedPoseId(null);
+                        }
+                      : () => {
+                          setFilter('poses');
+                          setSelectedPoseId(hit.poseId);
+                        }
+                  }
+                  onReflect={() => void handleReflect(hit)}
+                  reflecting={reflectingId === hit.id}
+                  reflectError={reflectErrors[hit.id] ?? null}
+                />
+              );
+            })}
           </div>
         </>
       )}

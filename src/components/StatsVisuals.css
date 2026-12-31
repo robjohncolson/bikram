@@ -204,6 +204,36 @@
   height: 72px;
 }
 
+.sv-svg--sets {
+  width: 100%;
+  height: 76px;
+}
+
+.sv-set1-line {
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sv-set2-line {
+  fill: none;
+  stroke: var(--ember);
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sv-card[data-tone='stage'] .sv-set1-line {
+  stroke: var(--cm-faint);
+}
+
+.sv-card[data-tone='stage'] .sv-set2-line {
+  stroke: var(--cm-ember);
+}
+
 .sv-wave-actual {
   fill: none;
   stroke: var(--stretches);

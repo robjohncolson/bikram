@@ -120,4 +120,29 @@ describe('reflect helpers', () => {
       requestSessionReflection(hit, [], 'Nadi Shodhana', failFetch),
     ).rejects.toThrow(/could not reach/i);
   });
+
+  it('omits withinSessionDrift and acrossSessionsSettlingTest for 26 & 2 posture hits', () => {
+    const poseHits = Array.from({ length: 5 }, (_, i) =>
+      makeHit(`hm-${i}`, 'half-moon', (i + 1) * 1000, {
+        poseOrder: 2,
+        hrSummary: {
+          startBpm: 80,
+          peakBpm: 112 + i,
+          minBpm: 80,
+          endBpm: 94,
+          settlingDeltaBpm: -8,
+          recoveryDropBpm: 18,
+          sampleCount: 10,
+          hasRrIntervals: false,
+          contactQuality: 'good',
+        },
+      }),
+    );
+    const payload = buildReflectPayload(poseHits[4], poseHits, '#2 Half Moon');
+    expect(payload.statsContext?.withinSessionDrift).toBeUndefined();
+    expect(payload.statsContext?.acrossSessionsSettlingTest).toBeUndefined();
+    const labels = payload.statsContext?.distributions.map((d) => d.label) ?? [];
+    expect(labels).toContain('Rest recovery');
+    expect(labels).toContain('Peak rise');
+  });
 });

@@ -1,3 +1,4 @@
+import { segmentKey } from '../pacer/grid';
 import type { CardHit, HeartRateSample, SegmentSnapshot } from '../storage/types';
 
 /** Abramowitz & Stegun 7.1.26 error function approximation (max |err| < 1.5e-7). */
@@ -749,6 +750,8 @@ export function computeMetricDistributions(
   return out;
 }
 
+export type StatsMode = 'breath' | 'poses';
+
 export interface ScatterPoint {
   x: number;
   y: number;
@@ -765,52 +768,92 @@ export interface ScatterDataset {
   regression: LinearRegressionResult;
 }
 
+interface ScatterCandidate {
+  xLabel: string;
+  yLabel: string;
+  xUnit: string;
+  yUnit: string;
+  xOf: (h: CardHit) => number | undefined;
+  yOf: (h: CardHit) => number | undefined;
+}
+
+const BREATH_SCATTER_CANDIDATES: readonly ScatterCandidate[] = [
+  {
+    xLabel: 'Breath rate',
+    yLabel: 'RSA amplitude',
+    xUnit: 'br/min',
+    yUnit: 'bpm',
+    xOf: (h) => h.breathSummary?.breathsPerMin,
+    yOf: (h) => h.hrSummary?.rsaAmplitudeBpm,
+  },
+  {
+    xLabel: 'Duration',
+    yLabel: 'Settling delta',
+    xUnit: 'min',
+    yUnit: 'bpm',
+    xOf: (h) => (h.durationSec > 0 ? Math.round((h.durationSec / 60) * 10) / 10 : undefined),
+    yOf: (h) => h.hrSummary?.settlingDeltaBpm,
+  },
+  {
+    xLabel: 'HRV (RMSSD)',
+    yLabel: 'Closing HR',
+    xUnit: 'ms',
+    yUnit: 'bpm',
+    xOf: (h) => h.hrSummary?.rmssdMs,
+    yOf: (h) => h.hrSummary?.endBpm,
+  },
+  {
+    xLabel: 'Breath rate',
+    yLabel: 'Closing HR',
+    xUnit: 'br/min',
+    yUnit: 'bpm',
+    xOf: (h) => h.breathSummary?.breathsPerMin,
+    yOf: (h) => h.hrSummary?.endBpm,
+  },
+];
+
+const POSE_SCATTER_CANDIDATES: readonly ScatterCandidate[] = [
+  {
+    xLabel: 'Peak rise',
+    yLabel: 'Rest recovery',
+    xUnit: 'bpm',
+    yUnit: 'bpm',
+    xOf: (h) => readMetricFromHit(h, 'peakRiseBpm'),
+    yOf: (h) => readMetricFromHit(h, 'recoveryDropBpm'),
+  },
+  {
+    xLabel: 'Breath steadiness',
+    yLabel: 'Rest recovery',
+    xUnit: '%',
+    yUnit: 'bpm',
+    xOf: (h) => readMetricFromHit(h, 'breathCoveragePct'),
+    yOf: (h) => readMetricFromHit(h, 'recoveryDropBpm'),
+  },
+  {
+    xLabel: 'Peak rise',
+    yLabel: 'Closing HR',
+    xUnit: 'bpm',
+    yUnit: 'bpm',
+    xOf: (h) => readMetricFromHit(h, 'peakRiseBpm'),
+    yOf: (h) => readMetricFromHit(h, 'endBpm'),
+  },
+  {
+    xLabel: 'HRV (RMSSD)',
+    yLabel: 'Closing HR',
+    xUnit: 'ms',
+    yUnit: 'bpm',
+    xOf: (h) => readMetricFromHit(h, 'rmssdMs'),
+    yOf: (h) => readMetricFromHit(h, 'endBpm'),
+  },
+];
+
 /** Build an LSRL scatterplot from the caller's homogeneous list of sessions. */
 export function buildScatterPair(
   hits: readonly CardHit[],
   currentHitId?: string,
+  mode: StatsMode = 'breath',
 ): ScatterDataset | null {
-  const candidates: readonly {
-    xLabel: string;
-    yLabel: string;
-    xUnit: string;
-    yUnit: string;
-    xOf: (h: CardHit) => number | undefined;
-    yOf: (h: CardHit) => number | undefined;
-  }[] = [
-    {
-      xLabel: 'Breath rate',
-      yLabel: 'RSA amplitude',
-      xUnit: 'br/min',
-      yUnit: 'bpm',
-      xOf: (h) => h.breathSummary?.breathsPerMin,
-      yOf: (h) => h.hrSummary?.rsaAmplitudeBpm,
-    },
-    {
-      xLabel: 'Duration',
-      yLabel: 'Settling delta',
-      xUnit: 'min',
-      yUnit: 'bpm',
-      xOf: (h) => (h.durationSec > 0 ? Math.round((h.durationSec / 60) * 10) / 10 : undefined),
-      yOf: (h) => h.hrSummary?.settlingDeltaBpm,
-    },
-    {
-      xLabel: 'HRV (RMSSD)',
-      yLabel: 'Closing HR',
-      xUnit: 'ms',
-      yUnit: 'bpm',
-      xOf: (h) => h.hrSummary?.rmssdMs,
-      yOf: (h) => h.hrSummary?.endBpm,
-    },
-    {
-      xLabel: 'Breath rate',
-      yLabel: 'Closing HR',
-      xUnit: 'br/min',
-      yUnit: 'bpm',
-      xOf: (h) => h.breathSummary?.breathsPerMin,
-      yOf: (h) => h.hrSummary?.endBpm,
-    },
-  ];
+  const candidates = mode === 'poses' ? POSE_SCATTER_CANDIDATES : BREATH_SCATTER_CANDIDATES;
 
   for (const c of candidates) {
     const pts: ScatterPoint[] = [];
@@ -836,18 +879,31 @@ export function buildScatterPair(
   return null;
 }
 
+const BREATH_COMPARE_CANDIDATES: readonly { key: MetricKey; label: string; unit: string }[] = [
+  { key: 'rmssdMs', label: 'HRV (RMSSD) · recent vs. earlier sits', unit: 'ms' },
+  { key: 'rsaAmplitudeBpm', label: 'RSA amplitude · recent vs. earlier sits', unit: 'bpm' },
+  { key: 'settlingDeltaBpm', label: 'Settling delta · recent vs. earlier sits', unit: 'bpm' },
+  { key: 'endBpm', label: 'Closing HR · recent vs. earlier sits', unit: 'bpm' },
+];
+
+const POSE_COMPARE_CANDIDATES: readonly { key: MetricKey; label: string; unit: string }[] = [
+  { key: 'recoveryDropBpm', label: 'Rest recovery · recent vs. earlier sits', unit: 'bpm' },
+  { key: 'peakRiseBpm', label: 'Peak rise · recent vs. earlier sits', unit: 'bpm' },
+  { key: 'rmssdMs', label: 'HRV (RMSSD) · recent vs. earlier sits', unit: 'ms' },
+  { key: 'breathCoveragePct', label: 'Breath steadiness · recent vs. earlier sits', unit: '%' },
+  { key: 'endBpm', label: 'Closing HR · recent vs. earlier sits', unit: 'bpm' },
+];
+
 /**
  * Compare the earlier half vs. recent half of independent sessions from a
  * homogeneous list (same pose or category) using Welch's two-sample t-test.
  */
-export function compareRecentVsEarlier(hits: readonly CardHit[]): SessionLevelTTest | null {
+export function compareRecentVsEarlier(
+  hits: readonly CardHit[],
+  mode: StatsMode = 'breath',
+): SessionLevelTTest | null {
   const sorted = [...hits].sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt);
-  const candidates: readonly { key: MetricKey; label: string; unit: string }[] = [
-    { key: 'rmssdMs', label: 'HRV (RMSSD) · recent vs. earlier sits', unit: 'ms' },
-    { key: 'rsaAmplitudeBpm', label: 'RSA amplitude · recent vs. earlier sits', unit: 'bpm' },
-    { key: 'settlingDeltaBpm', label: 'Settling delta · recent vs. earlier sits', unit: 'bpm' },
-    { key: 'endBpm', label: 'Closing HR · recent vs. earlier sits', unit: 'bpm' },
-  ];
+  const candidates = mode === 'poses' ? POSE_COMPARE_CANDIDATES : BREATH_COMPARE_CANDIDATES;
 
   for (const c of candidates) {
     const vals = sorted
@@ -879,4 +935,100 @@ export function compareRecentVsEarlier(hits: readonly CardHit[]): SessionLevelTT
     };
   }
   return null;
+}
+
+export interface SetComparisonPoint {
+  tSec: number;
+  bpm: number;
+}
+
+export interface SetComparisonPair {
+  key: string;
+  label: string;
+  set1DurationSec: number;
+  set2DurationSec: number;
+  maxDurationSec: number;
+  set1StartBpm: number;
+  set1PeakBpm: number;
+  set2StartBpm: number;
+  set2PeakBpm: number;
+  set1Points: SetComparisonPoint[];
+  set2Points: SetComparisonPoint[];
+}
+
+function formatSegmentPairLabel(key: string): string {
+  if (!key) return 'Hold';
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+/**
+ * Extracts matching Set 1 vs. Set 2 work segments on a shared local elapsed clock
+ * (true seconds from segment start). Rest and sit-up segments are excluded.
+ */
+export function extractSetComparisonPairs(
+  hrSamples?: readonly HeartRateSample[],
+  segments?: readonly SegmentSnapshot[],
+): SetComparisonPair[] {
+  if (!hrSamples || !segments || hrSamples.length < 4) return [];
+
+  const valid = hrSamples
+    .filter((s) => Number.isFinite(s.bpm) && s.bpm > 0 && Number.isFinite(s.tSec))
+    .sort((a, b) => a.tSec - b.tSec);
+  if (valid.length < 4) return [];
+
+  const firstOrder: string[] = [];
+  const firstByKey = new Map<string, SegmentSnapshot>();
+  const secondByKey = new Map<string, SegmentSnapshot>();
+
+  for (const seg of segments) {
+    if (seg.kind === 'rest' || seg.kind === 'situp') continue;
+    const norm = seg.label.toLowerCase().replace(/\s+/g, ' ').trim();
+    const isFirst = /^first set(?:\s*[—–-]|$)/.test(norm);
+    const isSecond = /^second set(?:\s*[—–-]|$)/.test(norm);
+    if (!isFirst && !isSecond) continue;
+
+    const key = segmentKey(seg.label);
+    if (isFirst && !firstByKey.has(key)) {
+      firstOrder.push(key);
+      firstByKey.set(key, seg);
+    } else if (isSecond && !secondByKey.has(key)) {
+      secondByKey.set(key, seg);
+    }
+  }
+
+  const pairs: SetComparisonPair[] = [];
+  for (const key of firstOrder) {
+    const s1 = firstByKey.get(key);
+    const s2 = secondByKey.get(key);
+    if (!s1 || !s2) continue;
+
+    const set1Points = valid
+      .filter((s) => s.tSec >= s1.startSec && s.tSec <= s1.endSec)
+      .map((s) => ({ tSec: s.tSec - s1.startSec, bpm: s.bpm }));
+    const set2Points = valid
+      .filter((s) => s.tSec >= s2.startSec && s.tSec <= s2.endSec)
+      .map((s) => ({ tSec: s.tSec - s2.startSec, bpm: s.bpm }));
+
+    if (set1Points.length < 2 || set2Points.length < 2) continue;
+
+    const set1DurationSec = Math.max(1, s1.endSec - s1.startSec);
+    const set2DurationSec = Math.max(1, s2.endSec - s2.startSec);
+    const maxDurationSec = Math.max(set1DurationSec, set2DurationSec);
+
+    pairs.push({
+      key,
+      label: formatSegmentPairLabel(key),
+      set1DurationSec,
+      set2DurationSec,
+      maxDurationSec,
+      set1StartBpm: Math.round(set1Points[0].bpm),
+      set1PeakBpm: Math.round(Math.max(...set1Points.map((p) => p.bpm))),
+      set2StartBpm: Math.round(set2Points[0].bpm),
+      set2PeakBpm: Math.round(Math.max(...set2Points.map((p) => p.bpm))),
+      set1Points,
+      set2Points,
+    });
+  }
+
+  return pairs;
 }

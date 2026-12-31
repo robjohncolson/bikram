@@ -290,4 +290,16 @@ describe('CardTrace', () => {
     expect(withNote).toContain('Your exhale stayed unhurried across the pose.');
     expect(withNote).not.toContain('ct-reflect-btn');
   });
+
+  it('renders a clickable card title button only when onSelectPose is passed', () => {
+    const plain = renderToStaticMarkup(<CardTrace hit={baseHit} label="#2 Half Moon" />);
+    expect(plain).toContain('<span class="ct-title">#2 Half Moon</span>');
+    expect(plain).not.toContain('ct-title-btn');
+
+    const clickable = renderToStaticMarkup(
+      <CardTrace hit={baseHit} label="#2 Half Moon" onSelectPose={() => {}} />,
+    );
+    expect(clickable).toContain('class="ct-title ct-title-btn"');
+    expect(clickable).toContain('<button');
+  });
 });

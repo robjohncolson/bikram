@@ -9,6 +9,7 @@ import {
   computeLinearRegression,
   computeMetricDistributions,
   describeSessionHrDrift,
+  extractSetComparisonPairs,
   normalCdf,
   oneSampleTTest,
   studentTCdf,
@@ -274,5 +275,157 @@ describe('statistics engine (personal-only & session-level rigor)', () => {
     expect(poseKeys).toContain('breathCoveragePct');
     expect(poseKeys).not.toContain('coherence');
     expect(poseKeys).not.toContain('settlingDeltaBpm');
+  });
+
+  it('uses posture-native scatter order and Welch tests (never settlingDeltaBpm on poses)', () => {
+    const floorHits = [10, 12, 14, 18, 22, 26].map((recoveryDropBpm, i) =>
+      makeHit(`fl-${i}`, (i + 1) * 1000, {
+        poseId: 'cobra',
+        poseOrder: 16,
+        hrSummary: {
+          startBpm: 80,
+          peakBpm: 100 + i * 4,
+          minBpm: 78,
+          endBpm: 84 + i,
+          recoveryDropBpm,
+          settlingDeltaBpm: -8 + i,
+          sampleCount: 30,
+          hasRrIntervals: false,
+          contactQuality: 'good',
+        },
+        breathSummary: {
+          heardCount: 6,
+          recommendedCount: 8,
+          confidence: 'clear',
+          micSource: 'earbud',
+          cueGated: false,
+          breathsPerMin: 5 + i * 0.2,
+        },
+      }),
+    );
+
+    const floorScatter = buildScatterPair(floorHits, 'fl-5', 'poses')!;
+    expect(floorScatter.xLabel).toBe('Peak rise');
+    expect(floorScatter.yLabel).toBe('Rest recovery');
+    expect(floorScatter.regression.r).toBeGreaterThan(0.98);
+
+    const floorCmp = compareRecentVsEarlier(floorHits, 'poses')!;
+    expect(floorCmp.label).toContain('Rest recovery');
+    expect(floorCmp.label).not.toContain('Settling');
+
+    const standingHits = [0, 1, 2, 3, 4, 5].map((i) =>
+      makeHit(`st-${i}`, (i + 1) * 1000, {
+        poseId: 'half-moon',
+        poseOrder: 2,
+        hrSummary: {
+          startBpm: 82,
+          peakBpm: 104 + i * 3,
+          minBpm: 82,
+          endBpm: 92 + i * 2,
+          settlingDeltaBpm: -10 - i,
+          sampleCount: 30,
+          hasRrIntervals: false,
+          contactQuality: 'good',
+        },
+      }),
+    );
+    const standingScatter = buildScatterPair(standingHits, undefined, 'poses')!;
+    expect(standingScatter.xLabel).toBe('Peak rise');
+    expect(standingScatter.yLabel).toBe('Closing HR');
+
+    const standingCmp = compareRecentVsEarlier(standingHits, 'poses')!;
+    expect(standingCmp.label).toContain('Peak rise');
+    expect(standingCmp.label).not.toContain('Settling');
+  });
+
+  it('extracts matching Set 1 vs Set 2 segments on a shared true-seconds clock', () => {
+    // Bare sets (#16 Cobra)
+    const cobraSegs = [
+      { index: 0, label: 'First set', kind: 'set', startSec: 0, endSec: 12, recommendedBreaths: 2, breathSec: 6, isPulse: false },
+      { index: 1, label: 'Prone rest', kind: 'rest', startSec: 12, endSec: 32, recommendedBreaths: 2, breathSec: 10, isPulse: false },
+      { index: 2, label: 'Second set', kind: 'set', startSec: 32, endSec: 44, recommendedBreaths: 2, breathSec: 6, isPulse: false },
+    ];
+    const cobraSamples = [
+      { tSec: 2, bpm: 84 },
+      { tSec: 10, bpm: 98 },
+      { tSec: 20, bpm: 82 },
+      { tSec: 34, bpm: 86 },
+      { tSec: 42, bpm: 104 },
+    ];
+    const cobraPairs = extractSetComparisonPairs(cobraSamples, cobraSegs);
+    expect(cobraPairs).toHaveLength(1);
+    expect(cobraPairs[0].label).toBe('Hold');
+    expect(cobraPairs[0].set1StartBpm).toBe(84);
+    expect(cobraPairs[0].set2PeakBpm).toBe(104);
+    expect(cobraPairs[0].set1Points[0].tSec).toBe(2);
+    expect(cobraPairs[0].set2Points[0].tSec).toBe(2);
+
+    // Multi-part unequal durations (#2 Half Moon: 60s vs 36s)
+    const hmSegs = [
+      { index: 0, label: 'First set — right side', kind: 'side', startSec: 0, endSec: 60, recommendedBreaths: 5, breathSec: 12, isPulse: false },
+      { index: 1, label: 'First set — left side', kind: 'side', startSec: 60, endSec: 120, recommendedBreaths: 5, breathSec: 12, isPulse: false },
+      { index: 2, label: 'Second set — right side', kind: 'side', startSec: 120, endSec: 156, recommendedBreaths: 3, breathSec: 12, isPulse: false },
+      { index: 3, label: 'Second set — left side', kind: 'side', startSec: 156, endSec: 192, recommendedBreaths: 3, breathSec: 12, isPulse: false },
+    ];
+    const hmSamples = [
+      { tSec: 5, bpm: 85 },
+      { tSec: 55, bpm: 112 },
+      { tSec: 65, bpm: 100 },
+      { tSec: 115, bpm: 118 },
+      { tSec: 125, bpm: 94 },
+      { tSec: 152, bpm: 116 },
+      { tSec: 162, bpm: 102 },
+      { tSec: 188, bpm: 121 },
+    ];
+    const hmPairs = extractSetComparisonPairs(hmSamples, hmSegs);
+    expect(hmPairs.map((p) => p.label)).toEqual(['Right side', 'Left side']);
+    expect(hmPairs[0].set1DurationSec).toBe(60);
+    expect(hmPairs[0].set2DurationSec).toBe(36);
+    expect(hmPairs[0].maxDurationSec).toBe(60);
+
+    // Two-set breath cards (#1 Pranayama, #26 Kapalbhati)
+    const pranayamaSegs = [
+      { index: 0, label: 'First set — 10 breaths', kind: 'breath', startSec: 0, endSec: 60, recommendedBreaths: 10, breathSec: 6, isPulse: false },
+      { index: 1, label: 'Second set — 10 breaths', kind: 'breath', startSec: 60, endSec: 120, recommendedBreaths: 10, breathSec: 6, isPulse: false },
+    ];
+    const pranayamaSamples = [
+      { tSec: 10, bpm: 78 },
+      { tSec: 50, bpm: 82 },
+      { tSec: 70, bpm: 76 },
+      { tSec: 110, bpm: 80 },
+    ];
+    expect(extractSetComparisonPairs(pranayamaSamples, pranayamaSegs).map((p) => p.label)).toEqual([
+      '10 breaths',
+    ]);
+
+    const kapSegs = [
+      { index: 0, label: 'First set — 60 exhalations', kind: 'breath', startSec: 0, endSec: 66, recommendedBreaths: 60, breathSec: 1, isPulse: true },
+      { index: 1, label: 'Second set — 60 exhalations', kind: 'breath', startSec: 66, endSec: 102, recommendedBreaths: 60, breathSec: 1, isPulse: true },
+    ];
+    const kapSamples = [
+      { tSec: 10, bpm: 90 },
+      { tSec: 55, bpm: 108 },
+      { tSec: 72, bpm: 96 },
+      { tSec: 98, bpm: 114 },
+    ];
+    expect(extractSetComparisonPairs(kapSamples, kapSegs).map((p) => p.label)).toEqual([
+      '60 exhalations',
+    ]);
+
+    // Single-set poses (Tree, Sit-up) and partial / sets: 1 hits return []
+    const treeSegs = [
+      { index: 0, label: 'Right side', kind: 'side', startSec: 0, endSec: 30, recommendedBreaths: 3, breathSec: 10, isPulse: false },
+      { index: 1, label: 'Left side', kind: 'side', startSec: 30, endSec: 60, recommendedBreaths: 3, breathSec: 10, isPulse: false },
+    ];
+    expect(extractSetComparisonPairs(hmSamples, treeSegs)).toEqual([]);
+
+    const situpSegs = [
+      { index: 0, label: 'Twenty-second savasana', kind: 'rest', startSec: 0, endSec: 20, recommendedBreaths: 2, breathSec: 10, isPulse: false },
+      { index: 1, label: 'Sit-up', kind: 'situp', startSec: 20, endSec: 35, recommendedBreaths: 1, breathSec: 15, isPulse: false },
+    ];
+    expect(extractSetComparisonPairs(cobraSamples, situpSegs)).toEqual([]);
+
+    // Partial checkout before Set 2
+    expect(extractSetComparisonPairs(cobraSamples, [cobraSegs[0], cobraSegs[1]])).toEqual([]);
   });
 });

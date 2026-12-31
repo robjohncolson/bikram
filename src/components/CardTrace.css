@@ -22,6 +22,21 @@
   color: var(--text);
 }
 
+.ct-title-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ct-title-btn:hover,
+.ct-title-btn:focus-visible {
+  color: var(--ember-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .ct-meta {
   font-size: 12px;
   color: var(--text-faint);

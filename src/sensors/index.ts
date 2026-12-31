@@ -85,8 +85,11 @@ export type {
   PersonalBaselineEstimate,
   PriorRangeSummary,
   MetricDistribution,
+  StatsMode,
   ScatterPoint,
   ScatterDataset,
+  SetComparisonPoint,
+  SetComparisonPair,
 } from './statistics';
 
 export {
@@ -109,4 +112,5 @@ export {
   computeMetricDistributions,
   buildScatterPair,
   compareRecentVsEarlier,
+  extractSetComparisonPairs,
 } from './statistics';

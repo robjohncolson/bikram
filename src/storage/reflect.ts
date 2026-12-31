@@ -87,8 +87,9 @@ export function buildReflectPayload(
   const recent = samePoseOthers.slice(-5).map((h) => summarizeHitForReflect(h, label));
 
   const samePoseAll = [...samePoseOthers, hit];
-  const drift = describeSessionHrDrift(hit.hrSamples);
-  const settlingAcross = analyzeSettlingAcrossSessions(samePoseAll);
+  const isBreathCard = hit.poseOrder === 0 || hit.poseId === 'nadi-shodhana';
+  const drift = isBreathCard ? describeSessionHrDrift(hit.hrSamples) : null;
+  const settlingAcross = isBreathCard ? analyzeSettlingAcrossSessions(samePoseAll) : null;
   const dists = computeMetricDistributions(hit, samePoseAll);
 
   const statsContext: ReflectStatsContext | undefined =
