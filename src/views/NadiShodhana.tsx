@@ -1654,6 +1654,9 @@ export function NadiShodhana() {
               <Link to="/practice" className="ns-deck-link">
                 26 &amp; 2 deck →
               </Link>
+              <Link to="/zone2" className="ns-deck-link">
+                Zone 2 →
+              </Link>
             </nav>
           )}
         </footer>

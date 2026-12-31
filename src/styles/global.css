@@ -26,6 +26,15 @@
   --stretches: #2468a4;
   --focus-ring: #c05621;
 
+  /* Zone 2 prescription and live coaching. */
+  --zone-due: #9b2c2c;
+  --zone-due-soft: #f6d6d2;
+  --zone-done: #1f6b45;
+  --zone-done-soft: #d7efe3;
+  --zone-below: #8a5a12;
+  --zone-in: #1f6b45;
+  --zone-above: #9b2c2c;
+
   /* Class mode stays warm-dark in both themes. */
   --cm-bg: #16110d;
   --cm-bg-top: #201811;
@@ -113,6 +122,14 @@
     --strengthens: #e8763d;
     --stretches: #5ba3dd;
     --focus-ring: #e8763d;
+
+    --zone-due: #f0a0a0;
+    --zone-due-soft: #3a1c1c;
+    --zone-done: #8ddeb4;
+    --zone-done-soft: #163326;
+    --zone-below: #e0b15a;
+    --zone-in: #8ddeb4;
+    --zone-above: #f0a0a0;
 
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.25);
     --shadow-pop: 0 2px 6px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.45);

@@ -1,0 +1,105 @@
+import {
+  ZONE2_DEFAULT_DURATION_MIN,
+  ZONE2_DEFAULT_PCT,
+  ZONE2_DEFAULT_WEEKLY,
+  clampWeeklyTarget,
+} from './prescription';
+import type { Zone2CueMode, Zone2DurationMin, Zone2Estimator, Zone2Prefs } from './types';
+
+export const ZONE2_PREFS_KEY = 'bikram-zone2-prefs-v1';
+
+const DURATIONS: readonly Zone2DurationMin[] = [30, 35, 40, 45];
+
+export const DEFAULT_ZONE2_PREFS: Zone2Prefs = {
+  weeklyTarget: ZONE2_DEFAULT_WEEKLY,
+  targetDurationMin: ZONE2_DEFAULT_DURATION_MIN,
+  pctInZoneThreshold: ZONE2_DEFAULT_PCT,
+  z2LowBpm: null,
+  z2HighBpm: null,
+  age: null,
+  restingHr: null,
+  maxHr: null,
+  estimator: 'karvonen',
+  cueMode: 'chimes',
+  strictInZoneCountdown: false,
+  breathPaceMax: 20,
+};
+
+function asDuration(value: unknown): Zone2DurationMin {
+  return DURATIONS.includes(value as Zone2DurationMin)
+    ? (value as Zone2DurationMin)
+    : ZONE2_DEFAULT_DURATION_MIN;
+}
+
+function asCueMode(value: unknown): Zone2CueMode {
+  return value === 'voice' || value === 'off' || value === 'chimes' ? value : 'chimes';
+}
+
+function asEstimator(value: unknown): Zone2Estimator {
+  return value === 'hrmax' ? 'hrmax' : 'karvonen';
+}
+
+function asOptionalInt(value: unknown, min: number, max: number): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const rounded = Math.round(value);
+  if (rounded < min || rounded > max) return null;
+  return rounded;
+}
+
+export function normalizeZone2Prefs(raw: Partial<Zone2Prefs> | null | undefined): Zone2Prefs {
+  const src = raw ?? {};
+  const low = asOptionalInt(src.z2LowBpm, 40, 220);
+  const high = asOptionalInt(src.z2HighBpm, 40, 220);
+  const threshold =
+    typeof src.pctInZoneThreshold === 'number' && Number.isFinite(src.pctInZoneThreshold)
+      ? Math.min(1, Math.max(0.5, src.pctInZoneThreshold))
+      : ZONE2_DEFAULT_PCT;
+  const breathPaceMax =
+    typeof src.breathPaceMax === 'number' && Number.isFinite(src.breathPaceMax)
+      ? Math.min(40, Math.max(6, Math.round(src.breathPaceMax)))
+      : 20;
+  return {
+    weeklyTarget: clampWeeklyTarget(
+      typeof src.weeklyTarget === 'number' ? src.weeklyTarget : ZONE2_DEFAULT_WEEKLY,
+    ),
+    targetDurationMin: asDuration(src.targetDurationMin),
+    pctInZoneThreshold: threshold,
+    z2LowBpm: low !== null && high !== null && low < high ? low : low,
+    z2HighBpm: low !== null && high !== null && low < high ? high : high,
+    age: asOptionalInt(src.age, 10, 100),
+    restingHr: asOptionalInt(src.restingHr, 30, 120),
+    maxHr: asOptionalInt(src.maxHr, 100, 230),
+    estimator: asEstimator(src.estimator),
+    cueMode: asCueMode(src.cueMode),
+    strictInZoneCountdown: src.strictInZoneCountdown === true,
+    breathPaceMax,
+  };
+}
+
+export function zoneBoundsReady(prefs: Zone2Prefs): boolean {
+  return (
+    prefs.z2LowBpm !== null &&
+    prefs.z2HighBpm !== null &&
+    prefs.z2LowBpm < prefs.z2HighBpm
+  );
+}
+
+export function loadZone2Prefs(): Zone2Prefs {
+  try {
+    const raw = localStorage.getItem(ZONE2_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_ZONE2_PREFS };
+    return normalizeZone2Prefs(JSON.parse(raw) as Partial<Zone2Prefs>);
+  } catch {
+    return { ...DEFAULT_ZONE2_PREFS };
+  }
+}
+
+export function saveZone2Prefs(prefs: Zone2Prefs): Zone2Prefs {
+  const next = normalizeZone2Prefs(prefs);
+  try {
+    localStorage.setItem(ZONE2_PREFS_KEY, JSON.stringify(next));
+  } catch {
+    // storage optional
+  }
+  return next;
+}

@@ -193,4 +193,117 @@ describe('buildLlmContextMarkdown', () => {
     expect(md).not.toContain('"hrSamples"');
     expect(md).toContain('longest gap 12s (1 holds >=10s)');
   });
+
+  it('keeps Zone 2 baselines out of Card 0 and 26 & 2 numbers, and drops manual checks from sensor averages', () => {
+    const breath = makeHit('ns-iso', 'nadi-shodhana', 0, Date.UTC(2026, 11, 30, 14, 0), {
+      durationSec: 180,
+      hrSummary: {
+        startBpm: 70,
+        peakBpm: 74,
+        minBpm: 64,
+        endBpm: 68,
+        settlingDeltaBpm: 3,
+        sampleCount: 180,
+        hasRrIntervals: false,
+        contactQuality: 'good',
+      },
+    });
+    const cobra = makeHit('cobra-iso', 'cobra', 16, Date.UTC(2026, 11, 30, 15, 0), {
+      durationSec: 64,
+      hrSummary: {
+        startBpm: 84,
+        peakBpm: 108,
+        minBpm: 82,
+        endBpm: 104,
+        sampleCount: 8,
+        hasRrIntervals: false,
+        contactQuality: 'good',
+      },
+    });
+    const yogaOnly = buildLlmContextMarkdown([breath, cobra], {
+      scopeLabel: 'All sessions',
+      exportedAt: '2026-12-31T12:00:00.000Z',
+      labelForHit: (h) => (h.poseId === 'cobra' ? '#16 Cobra Pose' : 'Card 0 · Nadi Shodhana'),
+    });
+    const card0 = yogaOnly.slice(
+      yogaOnly.indexOf('### Card 0 · Breathwork Baselines'),
+      yogaOnly.indexOf('### 26 & 2 Per-Posture Baselines'),
+    );
+    const poses = yogaOnly.slice(
+      yogaOnly.indexOf('### 26 & 2 Per-Posture Baselines'),
+      yogaOnly.indexOf('## 4. Chronological Session Log'),
+    );
+
+    const zone2 = {
+      sessionId: 'z2-sensor',
+      track: 'prescriptive_zone2' as const,
+      startedAt: Date.UTC(2026, 11, 31, 12, 0),
+      endedAt: Date.UTC(2026, 11, 31, 12, 40),
+      dateKey: '2026-12-31',
+      durationSec: 2400,
+      targetDurationSec: 1800,
+      prescribedBoxIndex: 0,
+      weekKey: '2026-12-28',
+      z2LowBpm: 122,
+      z2HighBpm: 135,
+      startBpm: 118,
+      avgBpm: 128,
+      minBpm: 116,
+      peakBpm: 136,
+      endBpm: 126,
+      timeBelowZoneSec: 120,
+      timeInZoneSec: 2160,
+      timeAboveZoneSec: 120,
+      timeDropoutSec: 0,
+      pctInZone: 0.9,
+      firstHalfAvgBpm: 126,
+      secondHalfAvgBpm: 130,
+      hrDriftBpm: 4,
+      hrAtStopBpm: 126,
+      hrAfter60sBpm: 108,
+      hrr60DropBpm: 18,
+      avgBreathsPerMin: 16,
+      breathConfidence: 'clear' as const,
+      micSource: 'earbud' as const,
+      contactQuality: 'good' as const,
+      rrAvailable: false,
+      completedPrescription: true,
+      manual: false,
+    };
+    const manual = {
+      ...zone2,
+      sessionId: 'z2-manual',
+      manual: true,
+      durationSec: 0,
+      avgBpm: 190,
+      pctInZone: 0,
+      completedPrescription: true,
+    };
+
+    const mixed = buildLlmContextMarkdown([breath, cobra], {
+      scopeLabel: 'All sessions',
+      exportedAt: '2026-12-31T12:00:00.000Z',
+      labelForHit: (h) => (h.poseId === 'cobra' ? '#16 Cobra Pose' : 'Card 0 · Nadi Shodhana'),
+      zone2Sessions: [zone2, manual],
+      zone2WeeklyTarget: 4,
+    });
+
+    expect(mixed).toContain('Prescriptive Zone 2: 2');
+    expect(mixed).toContain('### Prescriptive Practice · Zone 2 Baselines');
+    expect(mixed).toContain('Zone 2 Aerobic (full)');
+    expect(mixed).toContain('Zone 2 Aerobic (manual)');
+    expect(mixed).toContain('Avg HR:** 128.0 bpm');
+    expect(mixed).not.toContain('190.0');
+
+    const mixedCard0 = mixed.slice(
+      mixed.indexOf('### Card 0 · Breathwork Baselines'),
+      mixed.indexOf('### 26 & 2 Per-Posture Baselines'),
+    );
+    const mixedPoses = mixed.slice(
+      mixed.indexOf('### 26 & 2 Per-Posture Baselines'),
+      mixed.indexOf('### Prescriptive Practice · Zone 2 Baselines'),
+    );
+    expect(mixedCard0).toBe(card0);
+    expect(mixedPoses).toBe(poses);
+  });
 });

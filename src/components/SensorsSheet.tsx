@@ -28,7 +28,7 @@ export function SensorsSheet() {
     <DrawerSheet
       open={open}
       title="Sensors & calibration"
-      subtitle="Shared across Breath (Card 0) and 26 & 2 · Esc to close"
+      subtitle="Shared across Breath (Card 0), 26 & 2, and Zone 2 · Esc to close"
       onClose={chrome.closeSheet}
     >
       <div className="sh-section">
@@ -69,6 +69,10 @@ export function SensorsSheet() {
         {sensors.hrStatus === 'connected' && sensors.hrDeviceName && (
           <p className="sh-note">{sensors.hrDeviceName} connected · tap HR button to disconnect.</p>
         )}
+        <p className="sh-note">
+          Powerbeats Pro 2: ensure Heart Rate Sensor is enabled, then double-press and hold the “b”
+          button on either earbud to advertise Powerbeats HR.
+        </p>
         {sensors.hrError && <p className="sh-note">{sensors.hrError}</p>}
         {sensors.micActive && sensors.micLabel && (
           <p className="sh-note">Active mic: {sensors.micLabel}</p>

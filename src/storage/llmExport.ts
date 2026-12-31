@@ -4,6 +4,8 @@ import {
 } from '../sensors/statistics';
 import type { SessionLevelTTest } from '../sensors/statistics';
 import type { CardHit, HeartRateSample, SegmentSnapshot } from './types';
+import type { Zone2Session } from '../zone2/types';
+import { weekKeyFor } from '../zone2/prescription';
 
 export interface LlmExportOptions {
   /** Human-readable scope description, e.g. "All sessions", "Breath (Card 0)", or "#16 Cobra Pose". */
@@ -14,6 +16,10 @@ export interface LlmExportOptions {
   exportedAt?: string;
   /** Optional max number of recent sessions to list in full detail (default: all hits). */
   maxSessions?: number;
+  /** Prescriptive Zone 2 sessions. Kept out of Card 0 and 26 & 2 baselines. */
+  zone2Sessions?: readonly Zone2Session[];
+  /** Weekly prescription size used for the Zone 2 compliance line. */
+  zone2WeeklyTarget?: number;
 }
 
 function isBreathHit(hit: CardHit): boolean {
@@ -138,11 +144,16 @@ export function buildLlmContextMarkdown(
   const breathHits = sorted.filter(isBreathHit);
   const poseHits = sorted.filter((h) => !isBreathHit(h));
   const distinctPoseIds = new Set(poseHits.map((h) => h.poseId));
+  const zone2Sessions = [...(opts.zone2Sessions ?? [])].sort(
+    (a, b) => a.endedAt - b.endedAt || a.startedAt - b.startedAt,
+  );
+  const zone2WeeklyTarget = opts.zone2WeeklyTarget ?? 4;
 
-  const dateRange =
-    sorted.length > 0
-      ? `${sorted[0].dateKey} → ${sorted[sorted.length - 1].dateKey}`
-      : 'none';
+  const dateKeys = [
+    ...sorted.map((h) => h.dateKey),
+    ...zone2Sessions.map((s) => s.dateKey),
+  ].sort();
+  const dateRange = dateKeys.length > 0 ? `${dateKeys[0]} → ${dateKeys[dateKeys.length - 1]}` : 'none';
 
   const lines: string[] = [];
 
@@ -151,10 +162,10 @@ export function buildLlmContextMarkdown(
   lines.push('');
   lines.push(`- **Scope:** ${scopeLabel}`);
   lines.push(`- **Exported:** ${exportedAt}`);
-  lines.push(`- **Total sessions:** ${sorted.length}`);
+  lines.push(`- **Total sessions:** ${sorted.length + zone2Sessions.length}`);
   lines.push(`- **Date range:** ${dateRange}`);
   lines.push(
-    `- **Split:** Card 0 · Pranayama: ${breathHits.length} | 26 & 2 Postures: ${poseHits.length} across ${distinctPoseIds.size} distinct pose${distinctPoseIds.size === 1 ? '' : 's'}`,
+    `- **Split:** Card 0 · Pranayama: ${breathHits.length} | 26 & 2 Postures: ${poseHits.length} across ${distinctPoseIds.size} distinct pose${distinctPoseIds.size === 1 ? '' : 's'} | Prescriptive Zone 2: ${zone2Sessions.length}`,
   );
   lines.push('');
 
@@ -162,13 +173,16 @@ export function buildLlmContextMarkdown(
   lines.push('## 1. App & Recording Context');
   lines.push('');
   lines.push(
-    'This log was recorded in a personal, non-medical practice observatory combining two separate tracks:',
+    'This log was recorded in a personal, non-medical practice observatory combining three separate tracks:',
   );
   lines.push(
     '- **Card 0 · Pranayama family (seated / resting):** Alternate-nostril breathing (*Nadi Shodhana*), *Sama Vritti* (box breathing), *4–7–8* breathing, and *Ujjayi* (coherent breathing).',
   );
   lines.push(
     '- **26 & 2 Postures (Cards 1–26, active / often heated room):** Traditional Bikram 26 & 2 sequence (standing work, savasana/rest windows, and floor series).',
+  );
+  lines.push(
+    '- **Prescriptive Zone 2 aerobic:** Steady 30–45 minute sessions kept apart from resting breathwork and hot-room postures. Optical heart rate may arrive without RR intervals.',
   );
   lines.push('');
   lines.push('### Sensor capture & caveats');
@@ -181,7 +195,7 @@ export function buildLlmContextMarkdown(
   lines.push('');
   lines.push('### Methodological guardrails for analysis');
   lines.push(
-    '1. Never pool resting Card 0 breathwork with hot-room / active 26 & 2 postures, and never pool different 26 & 2 postures into one combined HR trend.',
+    '1. Never pool resting Card 0 breathwork with hot-room / active 26 & 2 postures, never pool different 26 & 2 postures into one combined HR trend, and never pool Prescriptive Zone 2 aerobic sessions with either track.',
   );
   lines.push(
     '2. Single-session 1 Hz HR traces are autocorrelated time series; statistical inference (`t`-tests / `p`-values) applies only across independent sessions, never across beats within one sit.',
@@ -227,7 +241,7 @@ export function buildLlmContextMarkdown(
   lines.push('## 3. Personal Baselines & Cross-Session Tests');
   lines.push('');
 
-  if (sorted.length === 0) {
+  if (sorted.length === 0 && zone2Sessions.length === 0) {
     lines.push('No sessions match this export scope yet.');
     lines.push('');
   } else {
@@ -349,6 +363,10 @@ export function buildLlmContextMarkdown(
         lines.push('');
       }
     }
+
+    if (zone2Sessions.length > 0) {
+      appendZone2Baselines(lines, zone2Sessions, zone2WeeklyTarget, exportedAt);
+    }
   }
 
   // Section 4: Chronological Session Log
@@ -360,7 +378,7 @@ export function buildLlmContextMarkdown(
       ? sorted.slice(-opts.maxSessions)
       : sorted;
 
-  if (detailHits.length === 0) {
+  if (detailHits.length === 0 && zone2Sessions.length === 0) {
     lines.push('_No recorded sessions in this scope._');
     lines.push('');
   } else {
@@ -450,6 +468,9 @@ export function buildLlmContextMarkdown(
 
       lines.push('');
     }
+    for (const session of zone2Sessions) {
+      appendZone2LogEntry(lines, session);
+    }
   }
 
   // Section 5: Suggested Prompts
@@ -467,7 +488,107 @@ export function buildLlmContextMarkdown(
   lines.push(
     '- Suggest one calm, concrete thing to notice on my next sit — no scores, streaks, or medical claims.',
   );
+  if (zone2Sessions.length > 0) {
+    lines.push(
+      '- Looking only at the Prescriptive Zone 2 sessions, describe time in the stated bounds, aerobic drift, and HRR60 against my own Zone 2 history. Do not mix those numbers with Card 0 or 26 & 2.',
+    );
+  }
   lines.push('');
 
   return lines.join('\n');
+}
+
+function appendZone2Baselines(
+  lines: string[],
+  sessions: readonly Zone2Session[],
+  weeklyTarget: number,
+  exportedAt: string,
+): void {
+  const sensor = sessions.filter((s) => !s.manual);
+  const weekKey = weekKeyFor(Date.parse(exportedAt) || Date.now());
+  const weekSensor = sensor.filter((s) => s.weekKey === weekKey && s.completedPrescription);
+  const weekManual = sessions.filter((s) => s.weekKey === weekKey && s.manual && s.completedPrescription);
+  const checked = Math.min(weeklyTarget, weekSensor.length + weekManual.length);
+
+  lines.push('### Prescriptive Practice · Zone 2 Baselines');
+  lines.push(
+    `- **Weekly compliance:** ${checked} / ${weeklyTarget} boxes checked green this week`,
+  );
+  const dur = fmtStat(sensor.map((s) => s.durationSec), 's', 0);
+  const avgHr = fmtStat(
+    sensor.map((s) => s.avgBpm).filter((v): v is number => v !== null),
+    'bpm',
+    1,
+  );
+  const pct = fmtStat(
+    sensor.map((s) => s.pctInZone * 100),
+    '%',
+    0,
+  );
+  const drift = fmtStat(
+    sensor.map((s) => s.hrDriftBpm).filter((v): v is number => v !== null),
+    'bpm',
+    1,
+  );
+  const hrr = fmtStat(
+    sensor.map((s) => s.hrr60DropBpm).filter((v): v is number => v !== null),
+    'bpm',
+    1,
+  );
+  const breath = fmtStat(
+    sensor.map((s) => s.avgBreathsPerMin).filter((v): v is number => v !== null),
+    'br/min',
+    1,
+  );
+  if (dur) lines.push(`- **Avg duration:** ${dur}`);
+  if (avgHr) lines.push(`- **Avg HR:** ${avgHr}`);
+  if (pct) lines.push(`- **Avg % in Zone 2:** ${pct}`);
+  if (drift) lines.push(`- **Avg HR drift (H2 − H1):** ${drift}`);
+  if (hrr) lines.push(`- **Avg HRR60:** ${hrr}`);
+  if (breath) lines.push(`- **Avg breath rate:** ${breath}`);
+  lines.push(
+    '- Manual check-offs are listed in the session log and excluded from these sensor baselines. Figures are personal and descriptive, not a diagnosis.',
+  );
+  lines.push('');
+}
+
+function appendZone2LogEntry(lines: string[], session: Zone2Session): void {
+  const timeStr = fmtClockTime(session.endedAt);
+  const headingTime = timeStr ? `${session.dateKey} ${timeStr}` : session.dateKey;
+  const kind = session.manual
+    ? 'manual'
+    : session.completedPrescription
+      ? 'full'
+      : 'partial';
+  lines.push(`### ${headingTime} — Zone 2 Aerobic (${kind})`);
+  if (session.manual) {
+    lines.push('Manual check-off · excluded from sensor baselines');
+    lines.push('');
+    return;
+  }
+  lines.push(
+    `Duration: ${session.durationSec}s / target ${session.targetDurationSec}s · Bounds: ${session.z2LowBpm}–${session.z2HighBpm} bpm · ${Math.round(session.pctInZone * 100)}% in zone`,
+  );
+  lines.push(
+    `Zone split: below ${session.timeBelowZoneSec}s / in ${session.timeInZoneSec}s / above ${session.timeAboveZoneSec}s · dropout ${session.timeDropoutSec}s`,
+  );
+  if (session.avgBpm !== null && session.startBpm !== null && session.peakBpm !== null && session.endBpm !== null) {
+    lines.push(
+      `HR: ${session.startBpm}→${session.peakBpm}→${session.endBpm} bpm (avg ${session.avgBpm.toFixed(1)}, min ${session.minBpm ?? '—'})`,
+    );
+  }
+  if (session.hrDriftBpm !== null) {
+    lines.push(`HR drift (H2 − H1): ${fmtSigned(session.hrDriftBpm, 1)} bpm`);
+  }
+  if (session.hrr60DropBpm !== null) {
+    lines.push(`HRR60: −${session.hrr60DropBpm} bpm`);
+  }
+  const breathBits: string[] = [];
+  if (session.avgBreathsPerMin !== null) breathBits.push(`${session.avgBreathsPerMin.toFixed(1)} br/min`);
+  if (session.breathConfidence) breathBits.push(`confidence=${session.breathConfidence}`);
+  if (session.micSource) breathBits.push(`mic=${session.micSource}`);
+  breathBits.push(`contact=${session.contactQuality}`);
+  breathBits.push(`RR=${session.rrAvailable ? 'yes' : 'no'}`);
+  lines.push(`Breath: ${breathBits.join(' · ')}`);
+  lines.push('');
 }

@@ -1,0 +1,818 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { createWakeLock } from '../pacer/wakelock';
+import { useSensors } from '../sensors';
+import type { BreathProbeConfidence } from '../sensors/breathProbe';
+import { getAllCardHits, localDateKey, scheduleLiveLogSync } from '../storage';
+import {
+  buildWeekBoxes,
+  completedPrescriptionFor,
+  createZone2Engine,
+  deleteZone2Session,
+  dominantConfidence,
+  formatMmSs,
+  formatPct,
+  getAllZone2Sessions,
+  loadZone2Prefs,
+  manualSessionId,
+  nextOpenBoxIndex,
+  playZone2Cue,
+  saveZone2Prefs,
+  suggestZoneBounds,
+  upsertZone2Session,
+  weekIsComplete,
+  weekKeyFor,
+  zoneBoundsReady,
+} from '../zone2';
+import type {
+  Zone2CueMode,
+  Zone2DurationMin,
+  Zone2Engine,
+  Zone2LiveSnapshot,
+  Zone2Prefs,
+  Zone2Session,
+} from '../zone2';
+import './Zone2.css';
+
+type Phase = 'idle' | 'live' | 'paused' | 'cooldown' | 'review';
+
+const DURATIONS: Zone2DurationMin[] = [30, 35, 40, 45];
+
+function emptyConfidence(): Record<BreathProbeConfidence, number> {
+  return { clear: 0, faint: 0, noisy: 0 };
+}
+
+function bandCopy(band: Zone2LiveSnapshot['band'], dropout: boolean): string {
+  if (dropout) return 'Adjust earbud fit';
+  if (band === 'below') return 'Slightly low — nudge effort up';
+  if (band === 'above') return 'Above Zone 2 — ease pace back';
+  if (band === 'in') return 'Locked in Zone 2';
+  return 'Waiting for heart rate';
+}
+
+export function Zone2() {
+  const sensors = useSensors();
+  const [prefs, setPrefs] = useState<Zone2Prefs>(() => loadZone2Prefs());
+  const [sessions, setSessions] = useState<Zone2Session[]>([]);
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [snap, setSnap] = useState<Zone2LiveSnapshot | null>(null);
+  const [liveBreaths, setLiveBreaths] = useState<number | null>(null);
+  const [breathConfidence, setBreathConfidence] = useState<BreathProbeConfidence | null>(null);
+  const [cooldownLeft, setCooldownLeft] = useState(60);
+  const [status, setStatus] = useState<string | null>(null);
+
+  const engineRef = useRef<Zone2Engine | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const startedAtRef = useRef(0);
+  const audioRef = useRef<AudioContext | null>(null);
+  const breathGateUntilRef = useRef(0);
+  const breathEventsRef = useRef<number[]>([]);
+  const confidenceCountsRef = useRef(emptyConfidence());
+  const lastBreathCountRef = useRef<number | null>(null);
+  const breathGainedRef = useRef(0);
+  const hrAfterRef = useRef<number | null>(null);
+  const liveBpmRef = useRef<number | null>(null);
+  liveBpmRef.current = sensors.liveBpm;
+  const rrAvailableRef = useRef(false);
+  const hrAtStopRef = useRef<number | null>(null);
+  const pendingTotalsRef = useRef<ReturnType<Zone2Engine['totals']> | null>(null);
+  const wakeRef = useRef<ReturnType<typeof createWakeLock> | null>(null);
+  const phaseRef = useRef<Phase>('idle');
+  phaseRef.current = phase;
+
+  const weekKey = weekKeyFor(Date.now());
+  const boxes = useMemo(
+    () => buildWeekBoxes(sessions, weekKey, prefs.weeklyTarget),
+    [sessions, weekKey, prefs.weeklyTarget],
+  );
+  const weekDone = weekIsComplete(boxes);
+  const checked = boxes.filter((b) => b.done).length;
+
+  const refresh = useCallback(async () => {
+    const all = await getAllZone2Sessions().catch(() => [] as Zone2Session[]);
+    setSessions(all);
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getAllCardHits()
+      .then((hits) => {
+        if (cancelled) return;
+        const breath = hits.filter((h) => h.poseOrder === 0 || h.poseId === 'nadi-shodhana');
+        const latest = breath[breath.length - 1];
+        const minBpm = latest?.hrSummary?.minBpm;
+        if (typeof minBpm === 'number' && loadZone2Prefs().restingHr === null) {
+          setPrefs((prev) => saveZone2Prefs({ ...prev, restingHr: Math.round(minBpm) }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const lock = createWakeLock();
+    wakeRef.current = lock;
+    return () => {
+      lock.dispose();
+      if (audioRef.current) {
+        void audioRef.current.close().catch(() => {});
+        audioRef.current = null;
+      }
+    };
+  }, []);
+
+  const persistPrefs = useCallback((next: Zone2Prefs) => {
+    setPrefs(saveZone2Prefs(next));
+  }, []);
+
+  const fireCue = useCallback(
+    async (kind: 'above' | 'below' | 'back' | 'done') => {
+      const gate = await playZone2Cue(kind, prefs.cueMode, audioRef.current);
+      if (gate > 0) breathGateUntilRef.current = Date.now() + gate;
+    },
+    [prefs.cueMode],
+  );
+
+  useEffect(() => {
+    const unsubHr = sensors.subscribeHrPackets((pkt) => {
+      if (pkt.rrMs.length > 0) rrAvailableRef.current = true;
+      const engine = engineRef.current;
+      if (!engine || phaseRef.current !== 'live') return;
+      const cue = engine.onHeartRate(Date.now(), pkt.bpm, {
+        contactDetected: pkt.contactDetected,
+        rrAvailable: pkt.rrMs.length > 0,
+      });
+      setSnap(engine.snapshot());
+      if (cue) void fireCue(cue);
+    });
+    const unsubBreath = sensors.subscribeBreathFrames((frame) => {
+      if (Date.now() < breathGateUntilRef.current) return;
+      if (phaseRef.current !== 'live' && phaseRef.current !== 'paused') return;
+      setBreathConfidence(frame.confidence);
+      confidenceCountsRef.current[frame.confidence] += 1;
+      if (lastBreathCountRef.current === null) {
+        lastBreathCountRef.current = frame.breathCount;
+      } else if (frame.breathCount > lastBreathCountRef.current) {
+        const gained = frame.breathCount - lastBreathCountRef.current;
+        const now = Date.now();
+        for (let i = 0; i < gained; i++) breathEventsRef.current.push(now);
+        if (phaseRef.current === 'live') breathGainedRef.current += gained;
+        lastBreathCountRef.current = frame.breathCount;
+      }
+      const cutoff = Date.now() - 60_000;
+      breathEventsRef.current = breathEventsRef.current.filter((t) => t >= cutoff);
+      if (phaseRef.current === 'live') setLiveBreaths(breathEventsRef.current.length);
+    });
+    return () => {
+      unsubHr();
+      unsubBreath();
+    };
+  }, [fireCue, sensors]);
+
+  useEffect(() => {
+    if (phase !== 'live') return;
+    const id = window.setInterval(() => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const cue = engine.onTick(Date.now());
+      setSnap(engine.snapshot());
+      if (cue) void fireCue(cue);
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [fireCue, phase]);
+
+  useEffect(() => {
+    if (phase !== 'cooldown') return;
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      const left = Math.max(0, 60 - Math.floor((Date.now() - started) / 1000));
+      setCooldownLeft(left);
+      if (left === 0) {
+        window.clearInterval(id);
+        hrAfterRef.current = liveBpmRef.current;
+        setPhase('review');
+      }
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [phase]);
+
+  function ensureAudio(): void {
+    if (audioRef.current) return;
+    const Ctor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    audioRef.current = new Ctor();
+  }
+
+  function beginSession(): void {
+    if (!zoneBoundsReady(prefs) || prefs.z2LowBpm === null || prefs.z2HighBpm === null) {
+      setSettingsOpen(true);
+      setStatus('Set your Zone 2 bounds before starting.');
+      return;
+    }
+    ensureAudio();
+    const now = Date.now();
+    sessionIdRef.current = crypto.randomUUID();
+    startedAtRef.current = now;
+    rrAvailableRef.current = false;
+    breathEventsRef.current = [];
+    confidenceCountsRef.current = emptyConfidence();
+    lastBreathCountRef.current = null;
+    breathGainedRef.current = 0;
+    hrAfterRef.current = null;
+    const engine = createZone2Engine({
+      z2LowBpm: prefs.z2LowBpm,
+      z2HighBpm: prefs.z2HighBpm,
+      targetDurationSec: prefs.targetDurationMin * 60,
+      strictInZoneCountdown: prefs.strictInZoneCountdown,
+    });
+    engine.start(now);
+    engineRef.current = engine;
+    setSnap(engine.snapshot());
+    setPhase('live');
+    setStatus(null);
+    wakeRef.current?.acquire();
+  }
+
+  function pauseSession(): void {
+    engineRef.current?.pause(Date.now());
+    setSnap(engineRef.current?.snapshot() ?? null);
+    setPhase('paused');
+  }
+
+  function resumeSession(): void {
+    engineRef.current?.resume(Date.now());
+    setPhase('live');
+  }
+
+  function endSession(): void {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.pause(Date.now());
+    const totals = engine.totals();
+    pendingTotalsRef.current = totals;
+    hrAtStopRef.current = totals.endBpm;
+    setSnap(totals);
+    setCooldownLeft(60);
+    setPhase('cooldown');
+  }
+
+  function skipCooldown(): void {
+    hrAfterRef.current = null;
+    setPhase('review');
+  }
+
+  async function saveSession(opts: { hrAfter60sBpm: number | null }): Promise<void> {
+    const totals = pendingTotalsRef.current;
+    const sessionId = sessionIdRef.current;
+    if (!totals || !sessionId || prefs.z2LowBpm === null || prefs.z2HighBpm === null) return;
+    const endedAt = Date.now();
+    const durationSec = Math.round(totals.elapsedSec);
+    const draft: Zone2Session = {
+      sessionId,
+      track: 'prescriptive_zone2',
+      startedAt: startedAtRef.current,
+      endedAt,
+      dateKey: localDateKey(endedAt),
+      durationSec,
+      targetDurationSec: prefs.targetDurationMin * 60,
+      prescribedBoxIndex: null,
+      weekKey: weekKeyFor(startedAtRef.current),
+      z2LowBpm: prefs.z2LowBpm,
+      z2HighBpm: prefs.z2HighBpm,
+      startBpm: totals.startBpm,
+      avgBpm: totals.avgBpm,
+      minBpm: totals.minBpm,
+      peakBpm: totals.peakBpm,
+      endBpm: totals.endBpm,
+      timeBelowZoneSec: Math.round(totals.timeBelowZoneSec),
+      timeInZoneSec: Math.round(totals.timeInZoneSec),
+      timeAboveZoneSec: Math.round(totals.timeAboveZoneSec),
+      timeDropoutSec: Math.round(totals.timeDropoutSec),
+      pctInZone: totals.pctInZone,
+      firstHalfAvgBpm: totals.firstHalfAvgBpm,
+      secondHalfAvgBpm: totals.secondHalfAvgBpm,
+      hrDriftBpm: totals.hrDriftBpm,
+      hrAtStopBpm: hrAtStopRef.current,
+      hrAfter60sBpm: opts.hrAfter60sBpm,
+      hrr60DropBpm:
+        hrAtStopRef.current !== null && opts.hrAfter60sBpm !== null
+          ? hrAtStopRef.current - opts.hrAfter60sBpm
+          : null,
+      avgBreathsPerMin: breathsFromSession(durationSec),
+      breathConfidence: dominantConfidence(confidenceCountsRef.current),
+      micSource: sensors.micActive ? sensors.micSource : null,
+      contactQuality: totals.timeDropoutSec > 0 ? 'degraded' : totals.startBpm === null ? 'unknown' : 'good',
+      rrAvailable: rrAvailableRef.current,
+      completedPrescription: false,
+      manual: false,
+    };
+    draft.completedPrescription = completedPrescriptionFor(draft, prefs.pctInZoneThreshold);
+    const weekBoxes = buildWeekBoxes(sessions, draft.weekKey, prefs.weeklyTarget);
+    draft.prescribedBoxIndex = draft.completedPrescription ? nextOpenBoxIndex(weekBoxes) : null;
+    await upsertZone2Session(draft);
+    scheduleLiveLogSync();
+    await refresh();
+    engineRef.current = null;
+    pendingTotalsRef.current = null;
+    wakeRef.current?.release();
+    setPhase('idle');
+    setSnap(null);
+    setStatus(
+      draft.completedPrescription
+        ? 'Session saved. A weekly box is checked.'
+        : 'Session saved. It stays off the weekly boxes until duration and time in zone meet the prescription.',
+    );
+  }
+
+  function breathsFromSession(durationSec: number): number | null {
+    const gained = breathGainedRef.current;
+    if (!sensors.micActive || durationSec <= 0 || gained === 0) return null;
+    return (gained / durationSec) * 60;
+  }
+
+  async function toggleManual(boxIndex: number, manualSession: string | null): Promise<void> {
+    if (manualSession) {
+      await deleteZone2Session(manualSession);
+    } else {
+      const now = Date.now();
+      const record: Zone2Session = {
+        sessionId: manualSessionId(weekKey, boxIndex),
+        track: 'prescriptive_zone2',
+        startedAt: now,
+        endedAt: now,
+        dateKey: localDateKey(now),
+        durationSec: 0,
+        targetDurationSec: prefs.targetDurationMin * 60,
+        prescribedBoxIndex: boxIndex,
+        weekKey,
+        z2LowBpm: prefs.z2LowBpm ?? 0,
+        z2HighBpm: prefs.z2HighBpm ?? 0,
+        startBpm: null,
+        avgBpm: null,
+        minBpm: null,
+        peakBpm: null,
+        endBpm: null,
+        timeBelowZoneSec: 0,
+        timeInZoneSec: 0,
+        timeAboveZoneSec: 0,
+        timeDropoutSec: 0,
+        pctInZone: 0,
+        firstHalfAvgBpm: null,
+        secondHalfAvgBpm: null,
+        hrDriftBpm: null,
+        hrAtStopBpm: null,
+        hrAfter60sBpm: null,
+        hrr60DropBpm: null,
+        avgBreathsPerMin: null,
+        breathConfidence: null,
+        micSource: null,
+        contactQuality: 'unknown',
+        rrAvailable: false,
+        completedPrescription: true,
+        manual: true,
+      };
+      await upsertZone2Session(record);
+    }
+    scheduleLiveLogSync();
+    await refresh();
+  }
+
+  function applySuggestion(): void {
+    const bounds = suggestZoneBounds(prefs);
+    if (!bounds) {
+      setStatus('Enter age or max HR, and resting HR for the Karvonen helper.');
+      return;
+    }
+    persistPrefs({ ...prefs, z2LowBpm: bounds.low, z2HighBpm: bounds.high });
+    setStatus('Suggested bounds filled. Fine-tune them with the nasal or talk test.');
+  }
+
+  const live = phase === 'live' || phase === 'paused';
+  const band = snap?.dropout ? 'dropout' : snap?.band ?? 'wait';
+
+  return (
+    <div className="z2-page">
+      <div className="container z2-shell">
+        <header className="z2-head" data-done={weekDone ? 'true' : 'false'}>
+          <p className="z2-kicker">Suggested Prescriptive Practice</p>
+          <h1>Zone 2 aerobic</h1>
+          <p className="z2-status" data-done={weekDone ? 'true' : 'false'}>
+            {weekDone
+              ? `${checked}/${prefs.weeklyTarget} completed this week`
+              : `not done · ${checked}/${prefs.weeklyTarget} completed this week`}
+          </p>
+        </header>
+
+        {!live && phase !== 'cooldown' && phase !== 'review' && (
+          <>
+            <ol className="z2-boxes" aria-label="Weekly Zone 2 sessions">
+              {boxes.map((box) => (
+                <li key={box.index}>
+                  <button
+                    type="button"
+                    className="z2-box"
+                    data-done={box.done ? 'true' : 'false'}
+                    onClick={() => {
+                      if (!box.done) void toggleManual(box.index, null);
+                      else if (box.manual) void toggleManual(box.index, box.sessionId);
+                    }}
+                  >
+                    <span className="z2-box-mark">{box.done ? '✓' : box.index + 1}</span>
+                    <span className="z2-box-label">
+                      {box.done
+                        ? box.manual
+                          ? 'Manual'
+                          : `${box.dateKey ?? ''} · ${formatMmSs(box.durationSec ?? 0)} · ${formatPct(box.pctInZone ?? 0)}`
+                        : 'Not done'}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <p className="z2-note">
+              A box turns green after a sensor session of at least {prefs.targetDurationMin} min with{' '}
+              {formatPct(prefs.pctInZoneThreshold)} of accounted time inside your exact Zone 2 bounds.
+              Tap an empty box to mark it manually. Manual checks stay out of the sensor baselines.
+            </p>
+
+            <div className="z2-actions">
+              <button type="button" className="z2-primary" onClick={beginSession}>
+                Begin Zone 2
+              </button>
+              <button type="button" className="z2-secondary" onClick={() => setSettingsOpen((v) => !v)}>
+                {settingsOpen ? 'Hide settings' : 'Zone 2 settings'}
+              </button>
+            </div>
+
+            <div className="z2-sensor-row">
+              <button
+                type="button"
+                className="z2-secondary"
+                disabled={!sensors.btSupported || sensors.hrStatus === 'connecting'}
+                onClick={() =>
+                  sensors.hrStatus === 'connected' ? sensors.disconnectHr() : void sensors.connectHr()
+                }
+              >
+                {sensors.hrStatus === 'connected'
+                  ? `HR · ${sensors.liveBpm ?? '—'} bpm`
+                  : sensors.hrStatus === 'connecting'
+                    ? 'Connecting…'
+                    : 'Connect HR'}
+              </button>
+              <button
+                type="button"
+                className="z2-secondary"
+                onClick={() => void sensors.toggleMic('standard')}
+              >
+                {sensors.micActive ? 'Breath mic on' : 'Turn mic on'}
+              </button>
+            </div>
+            <p className="z2-note">
+              Powerbeats Pro 2: ensure Heart Rate Sensor is enabled, then double-press and hold the
+              “b” button on either earbud to advertise Powerbeats HR. Pairing heart rate to this
+              browser can disconnect the earbuds’ audio link to the phone.
+            </p>
+            {sensors.hrError && <p className="z2-note">{sensors.hrError}</p>}
+            {status && <p className="z2-note">{status}</p>}
+
+            {settingsOpen && (
+              <section className="z2-settings" aria-label="Zone 2 settings">
+                <label>
+                  Sessions this week
+                  <input
+                    type="number"
+                    min={2}
+                    max={6}
+                    value={prefs.weeklyTarget}
+                    onChange={(e) => persistPrefs({ ...prefs, weeklyTarget: Number(e.target.value) })}
+                  />
+                </label>
+                <fieldset>
+                  <legend>Session length</legend>
+                  <div className="z2-pills">
+                    {DURATIONS.map((min) => (
+                      <button
+                        key={min}
+                        type="button"
+                        aria-pressed={prefs.targetDurationMin === min}
+                        onClick={() => persistPrefs({ ...prefs, targetDurationMin: min })}
+                      >
+                        {min} min
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <div className="z2-bounds">
+                  <label>
+                    Zone low
+                    <span className="z2-stepper">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          persistPrefs({
+                            ...prefs,
+                            z2LowBpm: (prefs.z2LowBpm ?? 120) - 1,
+                          })
+                        }
+                      >
+                        −1
+                      </button>
+                      <input
+                        type="number"
+                        value={prefs.z2LowBpm ?? ''}
+                        onChange={(e) =>
+                          persistPrefs({
+                            ...prefs,
+                            z2LowBpm: e.target.value === '' ? null : Number(e.target.value),
+                          })
+                        }
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          persistPrefs({
+                            ...prefs,
+                            z2LowBpm: (prefs.z2LowBpm ?? 120) + 1,
+                          })
+                        }
+                      >
+                        +1
+                      </button>
+                    </span>
+                  </label>
+                  <label>
+                    Zone high
+                    <span className="z2-stepper">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          persistPrefs({
+                            ...prefs,
+                            z2HighBpm: (prefs.z2HighBpm ?? 140) - 1,
+                          })
+                        }
+                      >
+                        −1
+                      </button>
+                      <input
+                        type="number"
+                        value={prefs.z2HighBpm ?? ''}
+                        onChange={(e) =>
+                          persistPrefs({
+                            ...prefs,
+                            z2HighBpm: e.target.value === '' ? null : Number(e.target.value),
+                          })
+                        }
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          persistPrefs({
+                            ...prefs,
+                            z2HighBpm: (prefs.z2HighBpm ?? 140) + 1,
+                          })
+                        }
+                      >
+                        +1
+                      </button>
+                    </span>
+                  </label>
+                </div>
+                <p className="z2-note">
+                  Manual bounds are the ones the session uses. The helper below is a non-medical
+                  starting point. Fine-tune with nasal breathing or the talk test.
+                </p>
+                <div className="z2-helper">
+                  <label>
+                    Age
+                    <input
+                      type="number"
+                      value={prefs.age ?? ''}
+                      onChange={(e) =>
+                        persistPrefs({
+                          ...prefs,
+                          age: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Resting HR
+                    <input
+                      type="number"
+                      value={prefs.restingHr ?? ''}
+                      onChange={(e) =>
+                        persistPrefs({
+                          ...prefs,
+                          restingHr: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Max HR
+                    <input
+                      type="number"
+                      value={prefs.maxHr ?? ''}
+                      onChange={(e) =>
+                        persistPrefs({
+                          ...prefs,
+                          maxHr: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                  <div className="z2-pills">
+                    <button
+                      type="button"
+                      aria-pressed={prefs.estimator === 'karvonen'}
+                      onClick={() => persistPrefs({ ...prefs, estimator: 'karvonen' })}
+                    >
+                      Karvonen 60–70%
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={prefs.estimator === 'hrmax'}
+                      onClick={() => persistPrefs({ ...prefs, estimator: 'hrmax' })}
+                    >
+                      65–75% HRmax
+                    </button>
+                  </div>
+                  <button type="button" className="z2-secondary" onClick={applySuggestion}>
+                    Fill suggested bounds
+                  </button>
+                </div>
+                <label>
+                  In-zone threshold
+                  <input
+                    type="number"
+                    min={50}
+                    max={100}
+                    value={Math.round(prefs.pctInZoneThreshold * 100)}
+                    onChange={(e) =>
+                      persistPrefs({
+                        ...prefs,
+                        pctInZoneThreshold: Number(e.target.value) / 100,
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  Steady breath ceiling (br/min)
+                  <input
+                    type="number"
+                    min={6}
+                    max={40}
+                    value={prefs.breathPaceMax}
+                    onChange={(e) => persistPrefs({ ...prefs, breathPaceMax: Number(e.target.value) })}
+                  />
+                </label>
+                <fieldset>
+                  <legend>Eyes-free cues</legend>
+                  <div className="z2-pills">
+                    {(['chimes', 'voice', 'off'] as Zone2CueMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={prefs.cueMode === mode}
+                        onClick={() => persistPrefs({ ...prefs, cueMode: mode })}
+                      >
+                        {mode === 'chimes' ? 'Chimes' : mode === 'voice' ? 'Voice' : 'Off'}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <label className="z2-check">
+                  <input
+                    type="checkbox"
+                    checked={prefs.strictInZoneCountdown}
+                    onChange={(e) =>
+                      persistPrefs({ ...prefs, strictInZoneCountdown: e.target.checked })
+                    }
+                  />
+                  Strict in-zone countdown
+                </label>
+              </section>
+            )}
+
+            <nav className="z2-deck" aria-label="Other practice tracks">
+              <Link to="/">Card 0 · Breath</Link>
+              <Link to="/practice">26 &amp; 2 deck</Link>
+            </nav>
+          </>
+        )}
+
+        {live && snap && (
+          <section className="z2-live" data-band={band} aria-live="polite">
+            <p className="z2-bpm">{snap.bpm ?? '—'}</p>
+            <p className="z2-bpm-unit">bpm</p>
+            <div className="z2-gauge" aria-hidden="true">
+              <span className="z2-gauge-low">{prefs.z2LowBpm}</span>
+              <span className="z2-gauge-track">
+                <span
+                  className="z2-gauge-needle"
+                  style={{
+                    left: `${needlePct(snap.bpm, prefs.z2LowBpm, prefs.z2HighBpm)}%`,
+                  }}
+                />
+              </span>
+              <span className="z2-gauge-high">{prefs.z2HighBpm}</span>
+            </div>
+            <p className="z2-coach">{bandCopy(snap.band, snap.dropout)}</p>
+            <div className="z2-timers">
+              <div>
+                <span>Elapsed</span>
+                <strong>
+                  {formatMmSs(snap.elapsedSec)} / {prefs.targetDurationMin}:00
+                </strong>
+              </div>
+              <div>
+                <span>In Zone 2</span>
+                <strong>
+                  {formatMmSs(snap.timeInZoneSec)} · {formatPct(snap.pctInZone)}
+                </strong>
+              </div>
+              {prefs.strictInZoneCountdown && (
+                <div>
+                  <span>In-zone left</span>
+                  <strong>{formatMmSs(snap.inZoneCountdownSec)}</strong>
+                </div>
+              )}
+            </div>
+            <p className="z2-breath" data-steady={liveBreaths !== null && liveBreaths <= prefs.breathPaceMax ? 'true' : 'false'}>
+              Breath {liveBreaths ?? '—'} br/min
+              {breathConfidence ? ` · ${breathConfidence}` : ''}
+              {sensors.micActive ? '' : ' · mic off'}
+            </p>
+            <div className="z2-actions">
+              {phase === 'live' ? (
+                <button type="button" className="z2-secondary" onClick={pauseSession}>
+                  Pause
+                </button>
+              ) : (
+                <button type="button" className="z2-primary" onClick={resumeSession}>
+                  Resume
+                </button>
+              )}
+              <button type="button" className="z2-primary" onClick={endSession}>
+                End session
+              </button>
+            </div>
+          </section>
+        )}
+
+        {phase === 'cooldown' && (
+          <section className="z2-live">
+            <p className="z2-kicker">Optional cooldown</p>
+            <h2>60s standing or seated</h2>
+            <p className="z2-bpm">{cooldownLeft}</p>
+            <p className="z2-note">
+              Heart-rate recovery over 60 seconds is stored only if you finish this countdown.
+            </p>
+            <div className="z2-actions">
+              <button type="button" className="z2-secondary" onClick={skipCooldown}>
+                Skip cooldown
+              </button>
+            </div>
+          </section>
+        )}
+
+        {phase === 'review' && (
+          <section className="z2-live">
+            <h2>Save this Zone 2 session</h2>
+            <p className="z2-note">
+              {snap
+                ? `${formatMmSs(snap.elapsedSec)} · ${formatPct(snap.pctInZone)} in zone · drift ${
+                    pendingTotalsRef.current?.hrDriftBpm?.toFixed(1) ?? '—'
+                  } bpm`
+                : 'Ready to save.'}
+            </p>
+            <div className="z2-actions">
+              <button
+                type="button"
+                className="z2-primary"
+                onClick={() => void saveSession({ hrAfter60sBpm: hrAfterRef.current })}
+              >
+                Save session
+              </button>
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function needlePct(bpm: number | null, low: number | null, high: number | null): number {
+  if (bpm === null || low === null || high === null) return 50;
+  const span = Math.max(20, high - low + 20);
+  const min = low - 10;
+  return Math.min(100, Math.max(0, ((bpm - min) / span) * 100));
+}
