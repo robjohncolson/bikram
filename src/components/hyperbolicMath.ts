@@ -359,3 +359,33 @@ export function resolveTrailEdges(
 
   return map;
 }
+
+export const HEARTBEAT_WAVE_MAX_AGE = 1.35;
+export const HEARTBEAT_WAVE_SPEED = 2.1;
+
+/** Poincaré-disk radius of a constant-geodesic-speed heartbeat wave at ageSec. */
+export function heartbeatWaveRadius(ageSec: number): number {
+  return Math.tanh(HEARTBEAT_WAVE_SPEED * Math.max(0, ageSec));
+}
+
+/**
+ * Smooth Gaussian intensity in [0, 1] at disk radius `r` across overlapping
+ * heartbeat wave ages so light flows continuously from center through every node.
+ */
+export function evalHeartbeatWave(
+  radius: number,
+  waveAges: readonly number[],
+  sigma = 0.14,
+): number {
+  let best = 0;
+  for (let i = 0; i < waveAges.length; i++) {
+    const age = waveAges[i];
+    if (age < 0 || age >= HEARTBEAT_WAVE_MAX_AGE) continue;
+    const wR = heartbeatWaveRadius(age);
+    const ageFade = Math.max(0, 1 - Math.pow(age / HEARTBEAT_WAVE_MAX_AGE, 1.6));
+    const d = (radius - wR) / sigma;
+    const val = Math.exp(-d * d) * ageFade;
+    if (val > best) best = val;
+  }
+  return Math.max(0, Math.min(1, best));
+}

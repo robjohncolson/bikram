@@ -4,11 +4,14 @@ import { createPhysicalEntropySource } from '../sensors';
 import {
   BACK_ANGLE,
   EDGE_RADIUS,
+  HEARTBEAT_WAVE_MAX_AGE,
   LEFT_ANGLE,
   RIGHT_ANGLE,
   branchTravelPoint,
   buildCanonicalTree,
   createWalkState,
+  evalHeartbeatWave,
+  heartbeatWaveRadius,
   poincareGeodesic,
   resolveTrailEdges,
   stepWalkState,
@@ -163,6 +166,29 @@ describe('hyperbolic {∞, 3} tree geometry', () => {
     // Returning to idle resets cleanly
     const reset = stepWalkState(ws, { stepKey: 'idle', plannedPhase: 'rest', activeNostril: 'both', phaseProgress: 0 });
     expect(reset).toEqual(createWalkState());
+  });
+
+  it('evaluates smooth continuous hyperbolic heartbeat waves across radii and overlapping beats', () => {
+    expect(heartbeatWaveRadius(0)).toBe(0);
+    const rAtDepth1 = heartbeatWaveRadius(0.24);
+    expect(rAtDepth1).toBeGreaterThan(0.42);
+    expect(rAtDepth1).toBeLessThan(0.5);
+    expect(heartbeatWaveRadius(HEARTBEAT_WAVE_MAX_AGE)).toBeLessThan(1);
+
+    // Smooth non-zero wave energy between center (0) and depth-1 (EDGE_RADIUS)
+    const mid = evalHeartbeatWave(EDGE_RADIUS * 0.5, [0.12]);
+    const peak = evalHeartbeatWave(heartbeatWaveRadius(0.12), [0.12]);
+    expect(mid).toBeGreaterThan(0.2);
+    expect(peak).toBeGreaterThan(mid);
+
+    // Decays to zero past max age
+    expect(evalHeartbeatWave(0.8, [HEARTBEAT_WAVE_MAX_AGE + 0.05])).toBe(0);
+
+    // Overlapping waves illuminate inner and outer radii simultaneously
+    const inner = evalHeartbeatWave(0.1, [0.05, 0.45]);
+    const outer = evalHeartbeatWave(heartbeatWaveRadius(0.45), [0.05, 0.45]);
+    expect(inner).toBeGreaterThan(0.5);
+    expect(outer).toBeGreaterThan(0.4);
   });
 
   it('maintains exact geometric trail continuity across commit (t = 1 -> t = 0)', () => {

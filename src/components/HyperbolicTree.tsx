@@ -1,8 +1,11 @@
 import { useEffect, useRef } from 'react';
 import type { PhysicalEntropySource } from '../sensors';
 import {
+  HEARTBEAT_WAVE_MAX_AGE,
   buildCanonicalTree,
   createWalkState,
+  evalHeartbeatWave,
+  heartbeatWaveRadius,
   poincareGeodesic,
   resolveTrailEdges,
   stepWalkState,
@@ -171,7 +174,7 @@ export function HyperbolicTree({
     let rafId = 0;
     let lastTs = 0;
     let beatAccum = 0;
-    let pulseDepth = -1;
+    let beatWaves: number[] = [];
     let glintBranch: 'left' | 'right' = 'left';
     let glintAlpha = 0;
     let shimmer = 0;
@@ -192,19 +195,21 @@ export function HyperbolicTree({
           beatAccum += dt * beatsPerSec;
           if (beatAccum >= 1) {
             beatAccum -= Math.floor(beatAccum);
-            pulseDepth = 0;
+            beatWaves.push(0);
+            if (beatWaves.length > 3) beatWaves = beatWaves.slice(-3);
             if (p.activeNostril === 'both') {
               glintBranch = ent.flicker >= 0.5 ? 'right' : 'left';
               glintAlpha = 1;
             }
           }
-          if (pulseDepth >= 0) {
-            pulseDepth += dt * 4.8;
-            if (pulseDepth > 5.2) pulseDepth = -1;
+          if (beatWaves.length > 0) {
+            beatWaves = beatWaves
+              .map((age) => age + dt)
+              .filter((age) => age < HEARTBEAT_WAVE_MAX_AGE);
           }
         } else {
           beatAccum = 0;
-          pulseDepth = -1;
+          beatWaves = [];
         }
         glintAlpha = Math.max(0, glintAlpha - dt * 1.9);
       }
@@ -260,6 +265,23 @@ export function HyperbolicTree({
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, size, size);
 
+      // Soft blurred radial heartbeat wavefronts flowing continuously from center
+      for (let wi = 0; wi < beatWaves.length; wi++) {
+        const age = beatWaves[wi];
+        const wR = heartbeatWaveRadius(age);
+        const ageFade = Math.max(0, 1 - Math.pow(age / HEARTBEAT_WAVE_MAX_AGE, 1.6));
+        const innerR = Math.max(0, wR - 0.18) * diskR;
+        const outerR = Math.min(1, wR + 0.18) * diskR;
+        if (outerR <= innerR + 1) continue;
+        const midStop = Math.max(0.05, Math.min(0.95, (wR * diskR - innerR) / (outerR - innerR)));
+        const waveGrad = ctx.createRadialGradient(cxPx, cyPx, innerR, cxPx, cyPx, outerR);
+        waveGrad.addColorStop(0, mixRgb(PULSE_BASE, PULSE_SOLAR, sol, 0));
+        waveGrad.addColorStop(midStop, mixRgb(PULSE_BASE, PULSE_SOLAR, sol, 0.15 * ageFade));
+        waveGrad.addColorStop(1, mixRgb(PULSE_BASE, PULSE_SOLAR, sol, 0));
+        ctx.fillStyle = waveGrad;
+        ctx.fillRect(0, 0, size, size);
+      }
+
       const activeColor =
         p.breathSync === 'aligned'
           ? { c0: ALIGNED_BASE, c1: ALIGNED_SOLAR }
@@ -267,7 +289,7 @@ export function HyperbolicTree({
             ? { c0: COUNTER_BASE, c1: COUNTER_SOLAR }
             : { c0: NEUTRAL_BASE, c1: NEUTRAL_SOLAR };
 
-      // Draw tree geodesics with smooth transformed-radius fade and continuous committed trail
+      // Draw tree geodesics with smooth transformed-radius fade, continuous trail, and soft pulse bloom
       for (let i = 0; i < TREE.edges.length; i++) {
         const edge = TREE.edges[i];
         const z1 = transformed[edge.from];
@@ -293,38 +315,47 @@ export function HyperbolicTree({
           glintAlpha > 0.02 &&
           ((glintBranch === 'left' && isRootLeft) || (glintBranch === 'right' && isRootRight));
 
-        const pulseBoost =
-          pulseDepth >= 0
-            ? Math.max(0, 1 - Math.abs(pulseDepth - edge.depth) * 1.15)
-            : 0;
+        const pulseBoost = evalHeartbeatWave(midR, beatWaves, 0.15);
 
-        let alpha = 0.06 + radialFade * 0.44 + warm * 0.08 + pulseBoost * 0.42;
-        let width = 0.55 + radialFade * 0.95 + pulseBoost * 0.7;
+        let alpha = 0.06 + radialFade * 0.44 + warm * 0.08 + pulseBoost * 0.36;
+        let width = 0.55 + radialFade * 0.95 + pulseBoost * 0.55;
         let stroke = mixRgb(LINE_BASE, LINE_SOLAR, sol, Math.min(0.95, alpha));
+        let bloomColor = PULSE_BASE;
+        let bloomSolar = PULSE_SOLAR;
 
         if (isActiveTravel) {
           alpha = Math.min(1, 0.48 + draft * 0.46 + pulseBoost * 0.22);
-          width = 1.85 + draft * 1.15 + pulseBoost * 0.6;
+          width = 1.85 + draft * 1.15 + pulseBoost * 0.5;
           stroke = mixRgb(activeColor.c0, activeColor.c1, sol, alpha);
+          bloomColor = activeColor.c0;
+          bloomSolar = activeColor.c1;
         } else if (trailWeight > 0.02) {
           alpha = Math.min(0.9, Math.max(alpha, 0.24 + trailWeight * 0.36 + pulseBoost * 0.18));
-          width = Math.max(width, 1.15 + trailWeight * 0.75 + pulseBoost * 0.4);
+          width = Math.max(width, 1.15 + trailWeight * 0.75 + pulseBoost * 0.35);
           stroke = mixRgb(activeColor.c0, activeColor.c1, sol, alpha);
+          bloomColor = activeColor.c0;
+          bloomSolar = activeColor.c1;
         } else if (isGlint) {
           alpha = Math.min(0.95, alpha + glintAlpha * 0.45);
           width = Math.max(width, 1.55 + glintAlpha * 0.55);
           stroke = mixRgb(PULSE_BASE, PULSE_SOLAR, sol, alpha);
-        } else if (pulseBoost > 0.15) {
+        } else if (pulseBoost > 0.12) {
           stroke = mixRgb(PULSE_BASE, PULSE_SOLAR, sol, Math.min(0.92, alpha));
+        }
+
+        ctx.lineCap = 'round';
+        if (pulseBoost > 0.08) {
+          ctx.strokeStyle = mixRgb(bloomColor, bloomSolar, sol, pulseBoost * 0.22);
+          ctx.lineWidth = width + 5.5 * pulseBoost;
+          strokeGeodesic(ctx, z1, z2, cxPx, cyPx, diskR);
         }
 
         ctx.strokeStyle = stroke;
         ctx.lineWidth = width;
-        ctx.lineCap = 'round';
         strokeGeodesic(ctx, z1, z2, cxPx, cyPx, diskR);
       }
 
-      // Draw crisp vertices with smooth transformed-radius fade
+      // Draw vertices with smooth transformed-radius fade (no rim floor) and soft pulse halos
       for (let i = 0; i < TREE.nodes.length; i++) {
         const node = TREE.nodes[i];
         const z = transformed[i];
@@ -334,17 +365,26 @@ export function HyperbolicTree({
 
         const px = cxPx + z.x * diskR;
         const py = cyPx - z.y * diskR;
-        const pulseBoost =
-          pulseDepth >= 0 ? Math.max(0, 1 - Math.abs(pulseDepth - node.depth) * 1.3) : 0;
+        const pulseBoost = evalHeartbeatWave(rNorm, beatWaves, 0.13);
         const baseR = 0.7 + rFade * 1.9;
-        const nodeAlpha = Math.max(
-          0.12,
-          0.1 + rFade * 0.64 + pulseBoost * 0.35 + (node.depth === 1 ? shimmer * 0.1 : 0),
-        );
+        const nodeAlpha =
+          rFade * 0.72 + pulseBoost * 0.35 + (node.depth === 1 ? shimmer * 0.1 * rFade : 0);
+        if (nodeAlpha < 0.015) continue;
+
+        if (pulseBoost > 0.12) {
+          const haloR = (baseR + 2.5) * 2.4;
+          const haloGrad = ctx.createRadialGradient(px, py, 0, px, py, haloR);
+          haloGrad.addColorStop(0, mixRgb(PULSE_BASE, PULSE_SOLAR, sol, 0.22 * pulseBoost));
+          haloGrad.addColorStop(1, mixRgb(PULSE_BASE, PULSE_SOLAR, sol, 0));
+          ctx.fillStyle = haloGrad;
+          ctx.beginPath();
+          ctx.arc(px, py, haloR, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         ctx.fillStyle = mixRgb(NODE_BASE, NODE_SOLAR, sol, Math.min(0.96, nodeAlpha));
         ctx.beginPath();
-        ctx.arc(px, py, baseR + pulseBoost * 1.1, 0, Math.PI * 2);
+        ctx.arc(px, py, baseR + pulseBoost * 0.9, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -357,17 +397,29 @@ export function HyperbolicTree({
       ctx.arc(cxPx, cyPx, diskR, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Still gaze anchor at exact center (0, 0)
-      const anchorPulse = pulseDepth >= 0 && pulseDepth < 1.2 ? (1 - pulseDepth / 1.2) * 1.8 : 0;
+      // Still gaze anchor at exact center (0, 0) with soft radial core bloom
+      const centerPulse = evalHeartbeatWave(0, beatWaves, 0.18);
       const anchorColor =
         p.breathSync === 'aligned'
           ? { c0: ALIGNED_BASE, c1: ALIGNED_SOLAR }
           : p.breathSync === 'counter'
             ? { c0: COUNTER_BASE, c1: COUNTER_SOLAR }
             : { c0: NODE_BASE, c1: NODE_SOLAR };
+      const coreHaloR = 14 + centerPulse * 10 + draft * 4;
+      const coreGrad = ctx.createRadialGradient(cxPx, cyPx, 0, cxPx, cyPx, coreHaloR);
+      coreGrad.addColorStop(
+        0,
+        mixRgb(anchorColor.c0, anchorColor.c1, sol, 0.34 + centerPulse * 0.28 + draft * 0.12),
+      );
+      coreGrad.addColorStop(1, mixRgb(anchorColor.c0, anchorColor.c1, sol, 0));
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.arc(cxPx, cyPx, coreHaloR, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.fillStyle = mixRgb(anchorColor.c0, anchorColor.c1, sol, 0.92);
       ctx.beginPath();
-      ctx.arc(cxPx, cyPx, 3.1 + anchorPulse + draft * 0.9, 0, Math.PI * 2);
+      ctx.arc(cxPx, cyPx, 3.1 + centerPulse * 1.1 + draft * 0.9, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
