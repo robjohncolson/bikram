@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import {
   SPARKLE_DUST_FADE_IN_SEC,
+  evalStarVibration,
+  fnv1a32,
   seededUnit,
   stepHoldCharge,
   stepSparkles,
@@ -115,10 +117,26 @@ function expandHoldPos(
   charge: number,
 ): [number, number] {
   if (charge <= 0.005) return [x, y];
-  const scale = 1 + charge * 0.065;
-  const rx = Math.max(18, Math.min(Math.max(18, w - 18), cx + (x - cx) * scale));
-  const ry = Math.max(18, Math.min(Math.max(18, h - 18), cy + (y - cy) * scale));
+  const scale = 1 + charge * 0.06;
+  const rx = Math.max(12, Math.min(Math.max(12, w - 12), cx + (x - cx) * scale));
+  const ry = Math.max(12, Math.min(Math.max(12, h - 12), cy + (y - cy) * scale));
   return [rx, ry];
+}
+
+function starRenderPos(
+  m: SparkleParticle,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  charge: number,
+  vibTimeSec: number,
+): { drawX: number; drawY: number; vibAmp: number; seed: number } {
+  const [ex, ey] = expandHoldPos(m.x, m.y, cx, cy, w, h, charge);
+  const seed = fnv1a32(m.seatKey ?? `${m.colorIdx}:${m.twinklePhase.toFixed(4)}`);
+  const greyWash = clamp01(m.greyWash ?? 0);
+  const vib = evalStarVibration(seed, vibTimeSec, greyWash < 0.35 ? charge : 0, m.nurtured ?? 0);
+  return { drawX: ex + vib.dx, drawY: ey + vib.dy, vibAmp: vib.amp, seed };
 }
 
 function lerpRgb(
@@ -321,6 +339,7 @@ export function BreathSparkles({
     let lastAlignedPhaseKey = '';
     let lastAlignedKind: SparkleKind = 'inhale';
     let animTimeSec = 0;
+    let vibTimeSec = 0;
     let iridBlend = 0;
     let solarBlend = 0;
     let holdCharge = 0;
@@ -440,6 +459,7 @@ export function BreathSparkles({
       lastAlignedPhaseKey = stepped.lastAlignedPhaseKey;
       lastAlignedKind = stepped.lastAlignedKind;
       animTimeSec += dt * stepped.motionFactor;
+      if (!p.paused) vibTimeSec += dt;
       holdCharge = stepHoldCharge(holdCharge, {
         active: p.active,
         paused: Boolean(p.paused),
@@ -447,6 +467,7 @@ export function BreathSparkles({
         breathSync: p.breathSync,
         dt,
       });
+      const holdUnit = clamp01(holdCharge);
       const cxView = dimW * 0.5;
       const cyView = dimH * 0.5;
 
@@ -455,8 +476,16 @@ export function BreathSparkles({
         const nurturedStars: { star: SparkleParticle; dx: number; dy: number }[] = [];
         for (const m of particles) {
           if ((m.nurtured ?? 0) >= 0.45 && m.life - m.age > 1.2) {
-            const [dx, dy] = expandHoldPos(m.x, m.y, cxView, cyView, dimW, dimH, holdCharge);
-            nurturedStars.push({ star: m, dx, dy });
+            const { drawX, drawY } = starRenderPos(
+              m,
+              cxView,
+              cyView,
+              dimW,
+              dimH,
+              holdCharge,
+              vibTimeSec,
+            );
+            nurturedStars.push({ star: m, dx: drawX, dy: drawY });
             if (nurturedStars.length >= CONSTELLATION_MAX_STARS) break;
           }
         }
@@ -470,7 +499,7 @@ export function BreathSparkles({
               const b = eb.star;
               const dist = Math.hypot(ea.dx - eb.dx, ea.dy - eb.dy);
               if (dist >= CONSTELLATION_MAX_DIST) continue;
-              const baseAlpha = (solarBlend > 0.45 ? 0.22 : 0.14) * (1 + holdCharge * 1.15);
+              const baseAlpha = (solarBlend > 0.45 ? 0.22 : 0.14) * (1 + holdUnit * 1.15);
               const lineAlpha = Math.min(
                 0.65,
                 baseAlpha * (1 - dist / CONSTELLATION_MAX_DIST) * Math.min(a.nurtured, b.nurtured),
@@ -479,7 +508,7 @@ export function BreathSparkles({
               const baseMid = theme.starColors[(a.colorIdx ?? 0) % theme.starColors.length].mid;
               const threadIrid = Math.min(
                 1,
-                Math.max(iridBlend, 0.35 * Math.min(a.nurtured, b.nurtured), holdCharge * 0.85),
+                Math.max(iridBlend, 0.35 * Math.min(a.nurtured, b.nurtured), holdUnit * 0.85),
               );
               const threadPhase = animTimeSec * 1.15 + a.twinklePhase;
               const ca =
@@ -586,13 +615,21 @@ export function BreathSparkles({
         const w2 = 0.5 + 0.5 * Math.sin(animTimeSec * (speed * 1.73 + 0.85) + m.twinklePhase * 2.3);
         const combo = 0.62 * w1 + 0.38 * w2;
         const glint = Math.pow(combo, 4.5);
-        const twinkleFloor = 0.22 + holdCharge * 0.56;
-        const twinkleSpan = 0.54 - holdCharge * 0.32;
+        const twinkleFloor = 0.22 + holdUnit * 0.68;
+        const twinkleSpan = 0.54 - holdUnit * 0.44;
         const twinkle = Math.min(1, twinkleFloor + twinkleSpan * combo + 0.42 * glint);
-        const alpha = Math.min(1, fadeIn * fadeOut * twinkle * (1 + holdCharge * 0.18));
+        const alpha = Math.min(1, fadeIn * fadeOut * twinkle * (1 + holdUnit * 0.18));
         if (alpha <= 0.02) continue;
 
-        const [drawX, drawY] = expandHoldPos(m.x, m.y, cxView, cyView, dimW, dimH, holdCharge);
+        const { drawX, drawY } = starRenderPos(
+          m,
+          cxView,
+          cyView,
+          dimW,
+          dimH,
+          holdCharge,
+          vibTimeSec,
+        );
 
         const nurtured = m.nurtured ?? 0;
         const greyWash = clamp01(m.greyWash ?? 0);
@@ -603,7 +640,7 @@ export function BreathSparkles({
         const ambientIrid = Math.min(0.45, nurtured * 0.26 + (m.warmth ?? 0) * 0.24);
         const holdIridBoost =
           holdCharge > 0.02 && greyWash < 0.3
-            ? Math.min(1, 0.32 * holdCharge + 0.55 * holdCharge * holdCharge)
+            ? clamp01(0.32 * holdUnit + 0.68 * holdUnit * holdUnit)
             : 0;
         const blessBoost = Math.min(
           1,
@@ -622,7 +659,7 @@ export function BreathSparkles({
 
         const centerGlow = Math.max(
           glint > 0.6 ? (glint - 0.6) * 1.8 : 0,
-          holdCharge > 0.35 ? (holdCharge - 0.35) * 1.15 : 0,
+          holdUnit > 0.35 ? (holdUnit - 0.35) * 1.15 : 0,
         );
         const spriteCenter =
           centerGlow > 0 && greyWash < 0.3
@@ -633,8 +670,11 @@ export function BreathSparkles({
               )
             : centerStructure;
 
+        // Unbounded block expansion during Kumbhaka holds (no ceiling until exhale)
         const basePx = nurtured >= 0.45 || m.kumbhakaBlessed ? 3 : 2;
-        const spritePx = holdCharge >= 0.55 && greyWash < 0.3 ? basePx + 1 : basePx;
+        const growthPx =
+          holdCharge >= 0.35 && greyWash < 0.3 ? Math.floor(1 + (holdCharge - 0.35) * 1.4) : 0;
+        const spritePx = basePx + growthPx;
         if (blessBoost > 0.12 && greyWash < 0.35) {
           drawIridescentPranaSprite(
             ctx,
@@ -656,9 +696,9 @@ export function BreathSparkles({
         const cx = Math.round(drawX - spritePx * 0.5);
         const cy = Math.round(drawY - spritePx * 0.5);
 
-        // Dynamic crisp cardinal glint tip flares on peak twinkles and Kumbhaka expansion
+        // Dynamic crisp cardinal glint tip flares scaling unboundedly with spritePx
         if ((glint > 0.42 || holdCharge > 0.18) && greyWash < 0.3) {
-          const tipSz = holdCharge > 0.65 ? spritePx : Math.max(1, spritePx - 1);
+          const tipSz = holdCharge > 0.6 ? spritePx : Math.max(1, spritePx - 1);
           const tipOffset = spritePx * 3;
           const tipCol =
             blessBoost > 0.15
@@ -666,7 +706,7 @@ export function BreathSparkles({
               : darkCoreT > 0.45
                 ? theme.solarInnerRgb
                 : palette.core;
-          const tipAlpha = clamp01(alpha * Math.max(glint, holdCharge * 0.92));
+          const tipAlpha = clamp01(alpha * Math.max(glint, holdUnit * 0.92));
           const pad = Math.floor((spritePx - tipSz) * 0.5);
           ctx.fillStyle = `rgba(${tipCol[0]}, ${tipCol[1]}, ${tipCol[2]}, ${tipAlpha.toFixed(3)})`;
           ctx.fillRect(cx - tipOffset + pad, cy + pad, tipSz, tipSz);
@@ -674,32 +714,45 @@ export function BreathSparkles({
           ctx.fillRect(cx + pad, cy - tipOffset + pad, tipSz, tipSz);
           ctx.fillRect(cx + pad, cy + tipOffset + pad, tipSz, tipSz);
 
-          // Crisp outer pinpoint tips at peak Kumbhaka hold glints
-          if (holdCharge > 0.72 && glint > 0.45) {
-            const outerSz = Math.max(1, spritePx - 2);
+          // Crisp outer 4th cardinal tips pulsing with the 432 Hz harmonic wave
+          if (holdCharge > 0.72) {
+            const outerSz = holdCharge > 1.2 ? Math.max(1, spritePx - 1) : Math.max(1, spritePx - 2);
             const outerOff = spritePx * 4;
             const outerPad = Math.floor((spritePx - outerSz) * 0.5);
-            const outerAlpha = clamp01(alpha * holdCharge * glint);
+            const vibPulse = 0.5 + 0.5 * Math.sin(vibTimeSec * 4.5 * Math.PI * 2 + m.twinklePhase);
+            const outerAlpha = clamp01(alpha * Math.max(0.45, holdUnit) * (0.45 + 0.55 * vibPulse));
             ctx.fillStyle = `rgba(${tipCol[0]}, ${tipCol[1]}, ${tipCol[2]}, ${outerAlpha.toFixed(3)})`;
             ctx.fillRect(cx - outerOff + outerPad, cy + outerPad, outerSz, outerSz);
             ctx.fillRect(cx + outerOff + outerPad, cy + outerPad, outerSz, outerSz);
             ctx.fillRect(cx + outerPad, cy - outerOff + outerPad, outerSz, outerSz);
             ctx.fillRect(cx + outerPad, cy + outerOff + outerPad, outerSz, outerSz);
           }
+
+          // 5th cardinal pinpoint ray scaling outward unboundedly on sustained holds
+          if (holdCharge > 1.3) {
+            const raySz = Math.max(1, Math.floor(spritePx * 0.5));
+            const rayOff = spritePx * 5;
+            const rayPad = Math.floor((spritePx - raySz) * 0.5);
+            const rayCol = deepIridescentRgb(huePhase + 2.6, darkCoreT);
+            const rayAlpha = clamp01(alpha * (0.55 + 0.45 * w1));
+            ctx.fillStyle = `rgba(${rayCol[0]}, ${rayCol[1]}, ${rayCol[2]}, ${rayAlpha.toFixed(3)})`;
+            ctx.fillRect(cx - rayOff + rayPad, cy + rayPad, raySz, raySz);
+            ctx.fillRect(cx + rayOff + rayPad, cy + rayPad, raySz, raySz);
+            ctx.fillRect(cx + rayPad, cy - rayOff + rayPad, raySz, raySz);
+            ctx.fillRect(cx + rayPad, cy + rayOff + rayPad, raySz, raySz);
+          }
         }
 
-        // 4-corner prismatic satellites pulsing outward on iridescent glints & Kumbhaka holds (zero blur)
+        // 4-corner prismatic satellites expanding outward without ceiling (zero blur)
         if (blessBoost > 0.18 && (glint > 0.32 || holdCharge > 0.22) && greyWash < 0.3) {
-          const fleckSz =
-            holdCharge > 0.85 && spritePx >= 4
-              ? 3
-              : blessBoost > 0.55 || holdCharge > 0.55
-                ? 2
-                : 1;
-          const reach = spritePx + Math.round(glint * 2 + holdCharge * 3.5);
+          const fleckSz = Math.max(
+            1,
+            holdCharge > 0.55 ? Math.floor(spritePx * 0.65) : blessBoost > 0.55 ? 2 : 1,
+          );
+          const reach = spritePx + Math.round(glint * 2 + holdCharge * 5.2);
           const fleckAlpha = Math.min(
             0.96,
-            alpha * Math.max(0.45, blessBoost, holdCharge * 0.9) * (0.65 + 0.35 * Math.max(glint, holdCharge)),
+            alpha * Math.max(0.45, blessBoost, holdUnit * 0.9) * (0.65 + 0.35 * Math.max(glint, holdUnit)),
           );
           const corners: readonly (readonly [number, number])[] = [
             [cx - reach, cy - reach],

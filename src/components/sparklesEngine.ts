@@ -596,10 +596,69 @@ export function stepPoseSolarize(
   };
 }
 
+export const PRANA_BASE_FREQ_HZ = 432;
+
 /**
- * Tracks a smooth 0..1 expansion and luminosity charge across existing prana
- * stars during confirmed still Kumbhaka holds. Freezes on pause, collapses
- * quickly when breath breaks the hold, and relaxes gently on exhale/rest.
+ * Octave-folded rational harmonics of 432 Hz (all cleanly below 30 Hz Nyquist
+ * for 60 Hz+ displays so every star vibrates at a true harmonic visually).
+ */
+export const PRANA_HARMONIC_432_HZ = [
+  432 / 128, // 3.375 Hz   (1:1)
+  (432 * 9) / (8 * 128), // 3.796875 Hz (9:8)
+  (432 * 5) / (4 * 128), // 4.21875 Hz  (5:4)
+  (432 * 4) / (3 * 128), // 4.5 Hz      (4:3)
+  (432 * 3) / (2 * 128), // 5.0625 Hz   (3:2)
+  (432 * 5) / (3 * 128), // 5.625 Hz    (5:3)
+  432 / 64, // 6.75 Hz     (2:1)
+  (432 * 5) / (4 * 64), // 8.4375 Hz   (5:2)
+  (432 * 3) / (2 * 64), // 10.125 Hz   (3:1)
+  432 / 32, // 13.5 Hz     (4:1)
+] as const;
+
+const HARMONIC_RATIO_Y = [1, 1.5, 4 / 3, 1.25] as const;
+
+/** Deterministic 432 Hz harmonic assignment for a star seed. */
+export function starHarmonic432(seed: number): {
+  freqHz: number;
+  ratioY: number;
+  phaseX: number;
+  phaseY: number;
+} {
+  const freqIdx = Math.floor(seededUnit(seed, 71) * PRANA_HARMONIC_432_HZ.length) % PRANA_HARMONIC_432_HZ.length;
+  const ratioIdx = Math.floor(seededUnit(seed, 72) * HARMONIC_RATIO_Y.length) % HARMONIC_RATIO_Y.length;
+  return {
+    freqHz: PRANA_HARMONIC_432_HZ[freqIdx],
+    ratioY: HARMONIC_RATIO_Y[ratioIdx],
+    phaseX: seededUnit(seed, 73) * Math.PI * 2,
+    phaseY: seededUnit(seed, 74) * Math.PI * 2,
+  };
+}
+
+/**
+ * Evaluates a star's 2D Lissajous harmonic vibration around its seat/expanded
+ * position. Amplitude stays subtle while breathing and grows unboundedly with
+ * `holdCharge` during Kumbhaka retention until the breath is exhaled.
+ */
+export function evalStarVibration(
+  seed: number,
+  timeSec: number,
+  holdCharge: number,
+  nurtured: number,
+): { dx: number; dy: number; amp: number } {
+  const h = starHarmonic432(seed);
+  const baseAmp = 0.85 + Math.max(0, Math.min(1, nurtured)) * 0.65;
+  const amp = baseAmp + Math.max(0, holdCharge) * 3.6;
+  const dx = Math.sin(timeSec * h.freqHz * Math.PI * 2 + h.phaseX) * amp;
+  const dy = Math.cos(timeSec * h.freqHz * h.ratioY * Math.PI * 2 + h.phaseY) * amp;
+  return { dx, dy, amp };
+}
+
+/**
+ * Tracks an unbounded expansion & harmonic-amplitude charge across existing
+ * prana stars during confirmed still Kumbhaka holds (no ceiling — keeps
+ * expanding until the breath is exhaled). Freezes on pause, holds steady on
+ * neutral grace flickers, collapses rapidly on counter, and relaxes cleanly
+ * back to 0 on exhale/rest/inactive.
  */
 export function stepHoldCharge(
   current: number,
@@ -614,15 +673,15 @@ export function stepHoldCharge(
   if (input.paused) return current;
   const safeDt = Math.max(0, Math.min(0.1, input.dt));
   if (input.active && input.plannedPhase === 'hold' && input.breathSync === 'aligned') {
-    return Math.min(1, current + safeDt / 2.6);
+    return current + safeDt / 2.2;
   }
   if (input.active && input.plannedPhase === 'hold' && input.breathSync === 'neutral') {
-    return Math.max(0, current - safeDt * 0.25);
+    return current;
   }
   if (input.breathSync === 'counter') {
-    return Math.max(0, current - safeDt * 1.8);
+    return Math.max(0, current * Math.exp(-4.2 * safeDt) - safeDt * 1.4);
   }
-  return Math.max(0, current - safeDt * 1.1);
+  return Math.max(0, current * Math.exp(-2.6 * safeDt) - safeDt * 0.9);
 }
 
 export interface SparkleStepInput {

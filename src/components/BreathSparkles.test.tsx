@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BreathSparkles } from './BreathSparkles';
 import {
+  PRANA_BASE_FREQ_HZ,
+  PRANA_HARMONIC_432_HZ,
   SPARKLE_BLOOM_AGE,
   SPARKLE_BROWNIAN_LEASH_PX,
   SPARKLE_COUNTER_DECAY_RATE,
@@ -17,7 +19,9 @@ import {
   createPhaseVerdictState,
   createPoseSolarizeState,
   deterministicPranaSeat,
+  evalStarVibration,
   fnv1a32,
+  starHarmonic432,
   stepBreathWarmth,
   stepHoldCharge,
   stepKumbhakaRadiance,
@@ -1510,9 +1514,9 @@ describe('sparklesEngine', () => {
     expect(endSpeed).toBe(0);
   });
 
-  it('steps holdCharge smoothly up on confirmed holds, freezes on pause, collapses on counter, and relaxes on exhale/inactive', () => {
+  it('steps holdCharge without ceiling on confirmed holds, freezes on pause, holds on neutral, collapses on counter, and relaxes on exhale/inactive', () => {
     let c = 0;
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 50; i++) {
       c = stepHoldCharge(c, {
         active: true,
         plannedPhase: 'hold',
@@ -1520,8 +1524,7 @@ describe('sparklesEngine', () => {
         dt: 0.1,
       });
     }
-    expect(c).toBeGreaterThan(0.5);
-    expect(c).toBeLessThan(1);
+    expect(c).toBeGreaterThan(2);
 
     // Pause freezes charge exactly
     const frozen = stepHoldCharge(c, {
@@ -1533,18 +1536,17 @@ describe('sparklesEngine', () => {
     });
     expect(frozen).toBe(c);
 
-    // Neutral hold bleeds gently without ramping up
+    // Neutral hold keeps current expansion steady without dropping
     const neutral = stepHoldCharge(c, {
       active: true,
       plannedPhase: 'hold',
       breathSync: 'neutral',
       dt: 0.1,
     });
-    expect(neutral).toBeLessThan(c);
-    expect(neutral).toBeGreaterThan(c - 0.05);
+    expect(neutral).toBe(c);
 
-    // Continuing aligned hold reaches and clamps at 1
-    for (let i = 0; i < 20; i++) {
+    // Prolonged aligned hold keeps climbing with no ceiling (12s total > 5.0)
+    for (let i = 0; i < 70; i++) {
       c = stepHoldCharge(c, {
         active: true,
         plannedPhase: 'hold',
@@ -1552,9 +1554,9 @@ describe('sparklesEngine', () => {
         dt: 0.1,
       });
     }
-    expect(c).toBe(1);
+    expect(c).toBeGreaterThan(5);
 
-    // Counter collapses faster than neutral exhale relaxation
+    // Counter collapses faster than exhale relaxation
     const afterCounter = stepHoldCharge(c, {
       active: true,
       plannedPhase: 'hold',
@@ -1569,9 +1571,9 @@ describe('sparklesEngine', () => {
     });
     expect(afterCounter).toBeLessThan(afterExhale);
 
-    // Exhale and inactive relax cleanly to 0
+    // Even from a large charge (> 5), exhale and inactive relax cleanly back to 0
     let relax = c;
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 20; i++) {
       relax = stepHoldCharge(relax, {
         active: true,
         plannedPhase: 'exhale',
@@ -1581,8 +1583,8 @@ describe('sparklesEngine', () => {
     }
     expect(relax).toBe(0);
 
-    let inactive = 0.6;
-    for (let i = 0; i < 10; i++) {
+    let inactive = 6.0;
+    for (let i = 0; i < 20; i++) {
       inactive = stepHoldCharge(inactive, {
         active: false,
         plannedPhase: 'rest',
@@ -1591,6 +1593,35 @@ describe('sparklesEngine', () => {
       });
     }
     expect(inactive).toBe(0);
+  });
+
+  it('assigns octave-folded 432 Hz harmonics and grows vibration amplitude unboundedly during holds', () => {
+    expect(PRANA_BASE_FREQ_HZ).toBe(432);
+    expect(PRANA_HARMONIC_432_HZ.length).toBeGreaterThanOrEqual(8);
+    const ratios = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 2, 5 / 2, 3, 4];
+    for (const f of PRANA_HARMONIC_432_HZ) {
+      expect(f).toBeGreaterThan(0);
+      expect(f).toBeLessThan(30);
+      const octFolded = (f * 128) / PRANA_BASE_FREQ_HZ;
+      expect(ratios.some((r) => Math.abs(octFolded - r) < 1e-6)).toBe(true);
+    }
+
+    const freqs = new Set<number>();
+    for (let i = 0; i < 40; i++) {
+      freqs.add(starHarmonic432(fnv1a32(`vib-${i}`)).freqHz);
+    }
+    expect(freqs.size).toBeGreaterThan(4);
+
+    const seed = fnv1a32('star-432');
+    const v0 = evalStarVibration(seed, 0.17, 0, 0.4);
+    const v1 = evalStarVibration(seed, 0.17, 1, 0.4);
+    const v4 = evalStarVibration(seed, 0.17, 4, 0.4);
+    const v10 = evalStarVibration(seed, 0.17, 10, 0.4);
+    expect(Math.hypot(v0.dx, v0.dy)).toBeGreaterThan(0);
+    expect(v0.amp).toBeGreaterThan(0);
+    expect(v1.amp).toBeGreaterThan(v0.amp);
+    expect(v4.amp).toBeGreaterThan(v1.amp);
+    expect(v10.amp).toBeGreaterThan(v4.amp);
   });
 });
 
