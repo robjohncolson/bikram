@@ -35,6 +35,7 @@ import {
   nextOpenBoxIndex,
   nextReturnWaypoint,
   paceMinutes,
+  parseDraftNumber,
   playZone2Cue,
   playZone2OffPathCue,
   playZone2TurnaroundCue,
@@ -98,6 +99,54 @@ const IDLE_LOCK: LockInState = {
   label: 'Adjust Pace',
 };
 
+interface NumericDraftInputProps {
+  value: number | null;
+  min: number;
+  max: number;
+  allowEmpty?: boolean;
+  placeholder?: string;
+  onCommit: (next: number | null) => void;
+}
+
+function NumericDraftInput({
+  value,
+  min,
+  max,
+  allowEmpty = false,
+  placeholder,
+  onCommit,
+}: NumericDraftInputProps) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState('');
+  const displayValue = focused ? draft : value === null ? '' : String(value);
+
+  return (
+    <input
+      type="number"
+      inputMode="numeric"
+      min={min}
+      max={max}
+      placeholder={placeholder}
+      value={displayValue}
+      onFocus={() => {
+        setDraft(value === null ? '' : String(value));
+        setFocused(true);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const parsed = parseDraftNumber(raw, min, max, { allowEmpty });
+        if (parsed.valid) onCommit(parsed.value);
+      }}
+      onBlur={() => {
+        const parsed = parseDraftNumber(draft, min, max, { allowEmpty, clamp: true });
+        if (parsed.valid) onCommit(parsed.value);
+        setFocused(false);
+      }}
+    />
+  );
+}
+
 export function Zone2() {
   const sensors = useSensors();
   const [prefs, setPrefs] = useState<Zone2Prefs>(() => loadZone2Prefs());
@@ -125,6 +174,7 @@ export function Zone2() {
   const [distanceMeters, setDistanceMeters] = useState(0);
 
   const engineRef = useRef<Zone2Engine | null>(null);
+  const settingsSectionRef = useRef<HTMLElement>(null);
   const sessionIdRef = useRef<string | null>(null);
   const startedAtRef = useRef(0);
   const audioRef = useRef<AudioContext | null>(null);
@@ -457,6 +507,11 @@ export function Zone2() {
     if (!zoneBoundsReady(prefs) || prefs.z2LowBpm === null || prefs.z2HighBpm === null) {
       setSettingsOpen(true);
       setStatus('Set your Zone 2 bounds before starting.');
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          settingsSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        });
+      }
       return;
     }
     const ctx = ensureAudio();
@@ -795,15 +850,16 @@ export function Zone2() {
             {status && <p className="z2-note">{status}</p>}
 
             {settingsOpen && (
-              <section className="z2-settings" aria-label="Zone 2 settings">
+              <section ref={settingsSectionRef} className="z2-settings" aria-label="Zone 2 settings">
                 <label>
                   Sessions this week
-                  <input
-                    type="number"
+                  <NumericDraftInput
                     min={2}
                     max={6}
                     value={prefs.weeklyTarget}
-                    onChange={(e) => persistPrefs({ ...prefs, weeklyTarget: Number(e.target.value) })}
+                    onCommit={(next) => {
+                      if (next !== null) persistPrefs({ ...prefs, weeklyTarget: next });
+                    }}
                   />
                 </label>
                 <fieldset>
@@ -836,15 +892,13 @@ export function Zone2() {
                       >
                         −1
                       </button>
-                      <input
-                        type="number"
-                        value={prefs.z2LowBpm ?? ''}
-                        onChange={(e) =>
-                          persistPrefs({
-                            ...prefs,
-                            z2LowBpm: e.target.value === '' ? null : Number(e.target.value),
-                          })
-                        }
+                      <NumericDraftInput
+                        min={40}
+                        max={220}
+                        allowEmpty
+                        placeholder="e.g. 120"
+                        value={prefs.z2LowBpm}
+                        onCommit={(next) => persistPrefs({ ...prefs, z2LowBpm: next })}
                       />
                       <button
                         type="button"
@@ -873,15 +927,13 @@ export function Zone2() {
                       >
                         −1
                       </button>
-                      <input
-                        type="number"
-                        value={prefs.z2HighBpm ?? ''}
-                        onChange={(e) =>
-                          persistPrefs({
-                            ...prefs,
-                            z2HighBpm: e.target.value === '' ? null : Number(e.target.value),
-                          })
-                        }
+                      <NumericDraftInput
+                        min={40}
+                        max={220}
+                        allowEmpty
+                        placeholder="e.g. 138"
+                        value={prefs.z2HighBpm}
+                        onCommit={(next) => persistPrefs({ ...prefs, z2HighBpm: next })}
                       />
                       <button
                         type="button"
@@ -904,41 +956,35 @@ export function Zone2() {
                 <div className="z2-helper">
                   <label>
                     Age
-                    <input
-                      type="number"
-                      value={prefs.age ?? ''}
-                      onChange={(e) =>
-                        persistPrefs({
-                          ...prefs,
-                          age: e.target.value === '' ? null : Number(e.target.value),
-                        })
-                      }
+                    <NumericDraftInput
+                      min={10}
+                      max={100}
+                      allowEmpty
+                      placeholder="e.g. 40"
+                      value={prefs.age}
+                      onCommit={(next) => persistPrefs({ ...prefs, age: next })}
                     />
                   </label>
                   <label>
                     Resting HR
-                    <input
-                      type="number"
-                      value={prefs.restingHr ?? ''}
-                      onChange={(e) =>
-                        persistPrefs({
-                          ...prefs,
-                          restingHr: e.target.value === '' ? null : Number(e.target.value),
-                        })
-                      }
+                    <NumericDraftInput
+                      min={30}
+                      max={120}
+                      allowEmpty
+                      placeholder="e.g. 60"
+                      value={prefs.restingHr}
+                      onCommit={(next) => persistPrefs({ ...prefs, restingHr: next })}
                     />
                   </label>
                   <label>
                     Max HR
-                    <input
-                      type="number"
-                      value={prefs.maxHr ?? ''}
-                      onChange={(e) =>
-                        persistPrefs({
-                          ...prefs,
-                          maxHr: e.target.value === '' ? null : Number(e.target.value),
-                        })
-                      }
+                    <NumericDraftInput
+                      min={100}
+                      max={230}
+                      allowEmpty
+                      placeholder="optional"
+                      value={prefs.maxHr}
+                      onCommit={(next) => persistPrefs({ ...prefs, maxHr: next })}
                     />
                   </label>
                   <div className="z2-pills">
@@ -963,27 +1009,24 @@ export function Zone2() {
                 </div>
                 <label>
                   In-zone threshold
-                  <input
-                    type="number"
+                  <NumericDraftInput
                     min={50}
                     max={100}
                     value={Math.round(prefs.pctInZoneThreshold * 100)}
-                    onChange={(e) =>
-                      persistPrefs({
-                        ...prefs,
-                        pctInZoneThreshold: Number(e.target.value) / 100,
-                      })
-                    }
+                    onCommit={(next) => {
+                      if (next !== null) persistPrefs({ ...prefs, pctInZoneThreshold: next / 100 });
+                    }}
                   />
                 </label>
                 <label>
                   Steady breath ceiling (br/min)
-                  <input
-                    type="number"
+                  <NumericDraftInput
                     min={6}
                     max={40}
                     value={prefs.breathPaceMax}
-                    onChange={(e) => persistPrefs({ ...prefs, breathPaceMax: Number(e.target.value) })}
+                    onCommit={(next) => {
+                      if (next !== null) persistPrefs({ ...prefs, breathPaceMax: next });
+                    }}
                   />
                 </label>
                 <fieldset>

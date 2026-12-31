@@ -68,6 +68,36 @@ function asOptionalInt(value: unknown, min: number, max: number): number | null 
   return rounded;
 }
 
+/**
+ * Parses an in-progress numeric text draft without wiping partial multi-digit
+ * keystrokes (e.g. typing "1" on the way to "125" for a [40, 220] field).
+ */
+export function parseDraftNumber(
+  raw: string,
+  min: number,
+  max: number,
+  opts: { allowEmpty?: boolean; clamp?: boolean } = {},
+): { valid: boolean; value: number | null } {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return opts.allowEmpty
+      ? { valid: true, value: null }
+      : { valid: false, value: null };
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return { valid: false, value: null };
+  }
+  const rounded = Math.round(num);
+  if (rounded >= min && rounded <= max) {
+    return { valid: true, value: rounded };
+  }
+  if (opts.clamp) {
+    return { valid: true, value: Math.min(max, Math.max(min, rounded)) };
+  }
+  return { valid: false, value: null };
+}
+
 export function normalizeZone2Prefs(raw: Partial<Zone2Prefs> | null | undefined): Zone2Prefs {
   const src = raw ?? {};
   const low = asOptionalInt(src.z2LowBpm, 40, 220);

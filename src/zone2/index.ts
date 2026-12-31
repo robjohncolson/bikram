@@ -54,6 +54,7 @@ export {
   ZONE2_PREFS_KEY,
   DEFAULT_ZONE2_PREFS,
   normalizeZone2Prefs,
+  parseDraftNumber,
   zoneBoundsReady,
   loadZone2Prefs,
   saveZone2Prefs,
