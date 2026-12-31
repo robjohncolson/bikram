@@ -646,6 +646,7 @@ export const SPARKLE_FLIGHT_DURATION_SEC = 0.76;
 export const SPARKLE_DISSOLVE_DURATION_SEC = 0.42;
 export const SPARKLE_DUST_FADE_IN_SEC = 0.5;
 export const SPARKLE_DUST_FADE_OUT_MS = 1000;
+export const SPARKLE_BROWNIAN_LEASH_PX = 28;
 
 const MAX_FLIGHTS = 8;
 
@@ -793,17 +794,74 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
       greyWash = Math.min(1, greyWash + safeDt * 1.6);
     }
 
-    // Strict OG seat stillness: once seated, stars stay pinned (vx = 0, vy = 0) and only twinkle in place
-    const pinnedX = p.seatX ?? p.x;
-    const pinnedY = p.seatY ?? p.y;
+    // Tethered 2D Ornstein–Uhlenbeck Brownian drift around the deterministic seat anchor.
+    // Kumbhaka holds and quiet rest stay calm (zero Brownian agitation, damping any coast).
+    const seatX = p.seatX ?? p.x;
+    const seatY = p.seatY ?? p.y;
+    const brownianSigma = isAlignedBreath || isPulseAligned
+      ? 28 + clampedIntensity * 24 + warmth * 16
+      : isCounter
+        ? 20
+        : isHoldAligned || isQuietOut || plannedPhase === 'hold'
+          ? 0
+          : active && !isRest
+            ? 12
+            : 0;
+    const kickScale = brownianSigma * Math.sqrt(safeDt);
+    const kickX = brownianSigma > 0 ? (random() - 0.5) * 2 * kickScale : 0;
+    const kickY = brownianSigma > 0 ? (random() - 0.5) * 2 * kickScale : 0;
+    const kSpring = isHoldAligned || isQuietOut ? 0 : 0.9;
+    const dxSeat = p.x - seatX;
+    const dySeat = p.y - seatY;
+    const drag = Math.exp(-(isHoldAligned || isQuietOut ? 5.5 : 2.1) * safeDt);
+    let vx = (p.vx - dxSeat * kSpring * safeDt) * drag + kickX;
+    let vy = (p.vy - dySeat * kSpring * safeDt) * drag + kickY;
+    if (brownianSigma === 0 && Math.hypot(vx, vy) < 0.05) {
+      vx = 0;
+      vy = 0;
+    }
+
+    let x = p.x + vx * safeDt;
+    let y = p.y + vy * safeDt;
+
+    // Soft circular leash keeps wandering stars anchored to their constellation seat
+    const leash = wanderBounds === 'viewport' ? SPARKLE_BROWNIAN_LEASH_PX : Math.max(10, size * 0.07);
+    const offX = x - seatX;
+    const offY = y - seatY;
+    const offDist = Math.hypot(offX, offY);
+    if (offDist > leash) {
+      const s = leash / offDist;
+      x = seatX + offX * s;
+      y = seatY + offY * s;
+      vx *= 0.5;
+      vy *= 0.5;
+    }
+
+    if (wanderBounds === 'viewport') {
+      const margin = 22;
+      x = Math.max(margin, Math.min(Math.max(margin, w - margin), x));
+      y = Math.max(margin, Math.min(Math.max(margin, h - margin), y));
+      const exclusionR = Math.min(w, h) * 0.23;
+      const exX = x - cx;
+      const exY = y - cy;
+      const exDist = Math.hypot(exX, exY);
+      if (exDist > 0.001 && exDist < exclusionR) {
+        const push = exclusionR / exDist;
+        x = cx + exX * push;
+        y = cy + exY * push;
+        vx *= 0.5;
+        vy *= 0.5;
+      }
+    }
+
     next.push({
       ...p,
-      x: pinnedX,
-      y: pinnedY,
-      seatX: pinnedX,
-      seatY: pinnedY,
-      vx: 0,
-      vy: 0,
+      x,
+      y,
+      seatX,
+      seatY,
+      vx,
+      vy,
       age,
       life,
       nurtured,

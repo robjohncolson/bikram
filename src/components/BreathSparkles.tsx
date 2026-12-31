@@ -65,7 +65,7 @@ const STAR_COLOR_FALLBACKS: readonly StarColor[] = [
 ];
 
 const CONSTELLATION_MAX_STARS = 45;
-const CONSTELLATION_MAX_DIST = 96;
+const CONSTELLATION_MAX_DIST = 120;
 
 function parseHexToken(
   css: CSSStyleDeclaration | null,
@@ -124,6 +124,21 @@ function iridescentRgb(phase: number): [number, number, number] {
   return [r, g, b];
 }
 
+/**
+ * Luminous prism hues on dark rooms, shifting smoothly into saturated jewel tones
+ * (violet / teal / magenta / sapphire) on bright solarized pearl so iridescence pops.
+ */
+function deepIridescentRgb(phase: number, darkCoreT: number): [number, number, number] {
+  const bright = iridescentRgb(phase);
+  if (darkCoreT <= 0.02) return bright;
+  const jewel: [number, number, number] = [
+    Math.round(115 + 95 * (0.5 + 0.5 * Math.cos(phase))),
+    Math.round(45 + 125 * (0.5 + 0.5 * Math.cos(phase + 2.094))),
+    Math.round(125 + 110 * (0.5 + 0.5 * Math.cos(phase + 4.188))),
+  ];
+  return lerpRgb(bright, jewel, clamp01(darkCoreT) * 0.88);
+}
+
 function rgbStr(c: readonly [number, number, number]): string {
   return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
 }
@@ -161,6 +176,50 @@ function drawPranaPlusSprite(
   ctx.fillRect(cx, cy + px * 2, px, px);
 
   // Crisp center structure block (what makes the OG plus read as an instrument mark)
+  ctx.fillStyle = rgbStr(centerRgb);
+  ctx.fillRect(cx, cy, px, px);
+
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * Hard-edged pixel-plus with per-arm spectral dispersion so each cardinal arm
+ * refracts slightly around the iridescent wheel while keeping zero blur.
+ */
+function drawIridescentPranaSprite(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  px: number,
+  baseInner: readonly [number, number, number],
+  baseOuter: readonly [number, number, number],
+  centerRgb: readonly [number, number, number],
+  alpha: number,
+  prism: number,
+  huePhase: number,
+  darkCoreT: number,
+) {
+  const cx = Math.round(x - px * 0.5);
+  const cy = Math.round(y - px * 0.5);
+  ctx.globalAlpha = clamp01(alpha);
+
+  const offsets: readonly (readonly [number, number])[] = [
+    [-1, 0], // left
+    [1, 0],  // right
+    [0, -1], // top
+    [0, 1],  // bottom
+  ];
+  for (let i = 0; i < 4; i++) {
+    const [dx, dy] = offsets[i];
+    const armPhase = huePhase + i * 0.65;
+    const innerCol = lerpRgb(baseInner, deepIridescentRgb(armPhase, darkCoreT), prism);
+    const outerCol = lerpRgb(baseOuter, deepIridescentRgb(armPhase + 0.85, darkCoreT), prism);
+    ctx.fillStyle = rgbStr(innerCol);
+    ctx.fillRect(cx + dx * px, cy + dy * px, px, px);
+    ctx.fillStyle = rgbStr(outerCol);
+    ctx.fillRect(cx + dx * px * 2, cy + dy * px * 2, px, px);
+  }
+
   ctx.fillStyle = rgbStr(centerRgb);
   ctx.fillRect(cx, cy, px, px);
 
@@ -382,25 +441,38 @@ export function BreathSparkles({
                 baseAlpha * (1 - dist / CONSTELLATION_MAX_DIST) * Math.min(a.nurtured, b.nurtured);
               if (lineAlpha <= 0.01) continue;
               const baseMid = theme.starColors[(a.colorIdx ?? 0) % theme.starColors.length].mid;
+              const threadIrid = Math.max(iridBlend, 0.35 * Math.min(a.nurtured, b.nurtured));
+              const threadPhase = animTimeSec * 1.15 + a.twinklePhase;
               const ca =
-                iridBlend > 0.02
-                  ? lerpRgb(baseMid, iridescentRgb(animTimeSec * 1.1 + a.twinklePhase), iridBlend)
+                threadIrid > 0.02
+                  ? lerpRgb(baseMid, deepIridescentRgb(threadPhase, darkCoreT), threadIrid)
                   : baseMid;
               const finalCol =
-                darkCoreT > 0.05 ? lerpRgb(ca, theme.solarThreadRgb, darkCoreT * 0.55) : ca;
+                darkCoreT > 0.05 ? lerpRgb(ca, theme.solarThreadRgb, darkCoreT * 0.38) : ca;
               ctx.strokeStyle = `rgba(${finalCol[0]}, ${finalCol[1]}, ${finalCol[2]}, ${lineAlpha.toFixed(3)})`;
               ctx.beginPath();
               ctx.moveTo(Math.round(a.x), Math.round(a.y));
               ctx.lineTo(Math.round(b.x), Math.round(b.y));
               ctx.stroke();
+
+              // Crisp 1 px twinkling midpoint bead linking blessed or highly iridescent pairs
+              if ((a.kumbhakaBlessed && b.kumbhakaBlessed) || iridBlend > 0.35) {
+                const midWave = 0.5 + 0.5 * Math.sin(animTimeSec * 3.1 + a.twinklePhase + b.twinklePhase);
+                const midAlpha = Math.min(0.85, lineAlpha * (1.8 + 1.4 * midWave));
+                if (midAlpha > 0.08) {
+                  const midCol = deepIridescentRgb(threadPhase + 1.8, darkCoreT);
+                  ctx.fillStyle = `rgba(${midCol[0]}, ${midCol[1]}, ${midCol[2]}, ${midAlpha.toFixed(3)})`;
+                  ctx.fillRect(Math.round((a.x + b.x) * 0.5), Math.round((a.y + b.y) * 0.5), 1, 1);
+                }
+              }
             }
           }
         }
       }
 
-      // Layer 2: Deterministic 1×1 stationary breath-halo dust (live mic hearing breath)
+      // Layer 2: Deterministic 1×1 breath-halo dust with subtle render-only micro-drift
       const dustSize = dpr >= 1.5 ? 2 : 1;
-      const dustCol: [number, number, number] = lerpRgb(
+      const baseDustCol: [number, number, number] = lerpRgb(
         theme.dustDarkRgb,
         theme.dustSolarRgb,
         darkCoreT,
@@ -410,10 +482,20 @@ export function BreathSparkles({
         const fadeIn = Math.min(1, d.age / SPARKLE_DUST_FADE_IN_SEC);
         const fadeOut =
           d.dyingAge !== null ? Math.max(0, 1 - (d.dyingAge * 1000) / d.fadeOutMs) : 1;
-        const alpha = Math.min(0.9, (0.3 + 0.6 * wave) * fadeIn * fadeOut);
+        const alpha = Math.min(0.95, (0.32 + 0.63 * wave) * fadeIn * fadeOut);
         if (alpha <= 0.02) continue;
+        const driftX = Math.sin(animTimeSec * d.freq * 1.4 + d.phase) * 2.2;
+        const driftY = Math.cos(animTimeSec * d.freq * 1.1 + d.phase * 1.7) * 2.2;
+        const dustCol =
+          iridBlend > 0.15
+            ? lerpRgb(
+                baseDustCol,
+                deepIridescentRgb(animTimeSec * 1.6 + d.phase, darkCoreT),
+                Math.min(0.75, iridBlend * 0.85),
+              )
+            : baseDustCol;
         ctx.fillStyle = `rgba(${dustCol[0]}, ${dustCol[1]}, ${dustCol[2]}, ${alpha.toFixed(3)})`;
-        ctx.fillRect(Math.round(d.x), Math.round(d.y), dustSize, dustSize);
+        ctx.fillRect(Math.round(d.x + driftX), Math.round(d.y + driftY), dustSize, dustSize);
       }
 
       // Layer 3: OG 420 ms pixel-fragment dissolve on expired counter/rest stars
@@ -447,7 +529,7 @@ export function BreathSparkles({
         }
       }
 
-      // Layer 4: Seated OG pixel-plus prana stars
+      // Layer 4: Tethered pixel-plus prana stars with multi-harmonic twinkle & spectral dispersion
       for (const m of particles) {
         const morphAge = m.morphAge ?? 0.82;
         const morphIn = morphAge < 0.82 ? clamp01((morphAge - 0.18) / 0.64) : 1;
@@ -458,13 +540,14 @@ export function BreathSparkles({
         const fadeOutSpan = Math.min(1.8, m.life * 0.45);
         const fadeOut = fadeOutSpan > 0 ? Math.pow(Math.min(1, remaining / fadeOutSpan), 1.25) : 0;
 
-        // OG sine twinkle in place (2–4 s period on deterministic seats)
-        const speed = m.twinkleSpeed ?? 2.2;
-        const depth = m.twinkleDepth ?? 0.5;
-        const wave = 0.5 + 0.5 * Math.sin(animTimeSec * speed + m.twinklePhase);
-        const glint = Math.pow(wave, 4);
-        const twinkle = (1 - depth * 0.7) + depth * 0.7 * (0.68 * wave + 0.32 * glint);
-        const alpha = Math.min(0.95, fadeIn * fadeOut * twinkle);
+        // Lively two-harmonic scintillation + sharp glint spike
+        const speed = (m.twinkleSpeed ?? 2.2) * 1.45;
+        const w1 = 0.5 + 0.5 * Math.sin(animTimeSec * speed + m.twinklePhase);
+        const w2 = 0.5 + 0.5 * Math.sin(animTimeSec * (speed * 1.73 + 0.85) + m.twinklePhase * 2.3);
+        const combo = 0.62 * w1 + 0.38 * w2;
+        const glint = Math.pow(combo, 4.5);
+        const twinkle = Math.min(1, 0.22 + 0.54 * combo + 0.42 * glint);
+        const alpha = Math.min(1, fadeIn * fadeOut * twinkle);
         if (alpha <= 0.02) continue;
 
         const nurtured = m.nurtured ?? 0;
@@ -472,61 +555,130 @@ export function BreathSparkles({
         const palette =
           theme.starColors[(m.colorIdx ?? (m.kind === 'inhale' ? 0 : 1)) % theme.starColors.length];
 
-        const huePhase = animTimeSec * 1.35 + m.twinklePhase * 1.7 + (m.colorIdx ?? 0) * 0.9;
-        const blessBoost = m.kumbhakaBlessed ? Math.max(iridBlend, 0.45) : iridBlend;
-        let innerCol =
-          blessBoost > 0.02
-            ? lerpRgb(palette.outer, iridescentRgb(huePhase + 0.7), blessBoost)
-            : ([...palette.outer] as [number, number, number]);
-        let outerCol =
-          blessBoost > 0.02
-            ? lerpRgb(palette.mid, iridescentRgb(huePhase), blessBoost)
-            : ([...palette.mid] as [number, number, number]);
+        const huePhase = animTimeSec * 1.55 + m.twinklePhase * 1.7 + (m.colorIdx ?? 0) * 0.9;
+        const ambientIrid = Math.min(0.45, nurtured * 0.26 + (m.warmth ?? 0) * 0.24);
+        const blessBoost = Math.max(iridBlend, ambientIrid, m.kumbhakaBlessed ? 0.58 : 0);
 
+        let innerCol: [number, number, number] = [...palette.outer];
+        let outerCol: [number, number, number] = [...palette.mid];
         if (greyWash > 0.02) {
           innerCol = lerpRgb(innerCol, greyWashRgb, greyWash);
           outerCol = lerpRgb(outerCol, greyWashRgb, greyWash * 0.92);
         } else if (darkCoreT > 0.05) {
-          innerCol = lerpRgb(innerCol, theme.solarInnerRgb, darkCoreT * 0.55);
-          outerCol = lerpRgb(outerCol, theme.solarOuterRgb, darkCoreT * 0.45);
+          innerCol = lerpRgb(innerCol, theme.solarInnerRgb, darkCoreT * 0.5);
+          outerCol = lerpRgb(outerCol, theme.solarOuterRgb, darkCoreT * 0.4);
         }
 
-        const spritePx = nurtured >= 0.45 || m.kumbhakaBlessed ? 3 : 2;
-        drawPranaPlusSprite(ctx, m.x, m.y, spritePx, innerCol, outerCol, centerStructure, alpha);
+        const spriteCenter =
+          glint > 0.6 && greyWash < 0.3
+            ? lerpRgb(centerStructure, darkCoreT > 0.45 ? theme.solarOuterRgb : palette.core, (glint - 0.6) * 1.8)
+            : centerStructure;
 
-        // Crisp 1 px diagonal prismatic flecks on high-iridescence glints (zero blur)
-        if (blessBoost > 0.25 && glint > 0.55 && greyWash < 0.3) {
-          const fleckCol = iridescentRgb(huePhase + 2.2);
-          const fleckAlpha = Math.min(0.85, alpha * blessBoost * 0.9);
-          const cx = Math.round(m.x - spritePx * 0.5);
-          const cy = Math.round(m.y - spritePx * 0.5);
-          ctx.fillStyle = `rgba(${fleckCol[0]}, ${fleckCol[1]}, ${fleckCol[2]}, ${fleckAlpha.toFixed(3)})`;
-          ctx.fillRect(cx - spritePx, cy - spritePx, 1, 1);
-          ctx.fillRect(cx + spritePx * 2 - 1, cy + spritePx * 2 - 1, 1, 1);
+        const spritePx = nurtured >= 0.45 || m.kumbhakaBlessed ? 3 : 2;
+        if (blessBoost > 0.12 && greyWash < 0.35) {
+          drawIridescentPranaSprite(
+            ctx,
+            m.x,
+            m.y,
+            spritePx,
+            innerCol,
+            outerCol,
+            spriteCenter,
+            alpha,
+            blessBoost,
+            huePhase,
+            darkCoreT,
+          );
+        } else {
+          drawPranaPlusSprite(ctx, m.x, m.y, spritePx, innerCol, outerCol, spriteCenter, alpha);
+        }
+
+        const cx = Math.round(m.x - spritePx * 0.5);
+        const cy = Math.round(m.y - spritePx * 0.5);
+
+        // Dynamic crisp cardinal glint tip flares on peak twinkles
+        if (glint > 0.42 && greyWash < 0.3) {
+          const tipSz = Math.max(1, spritePx - 1);
+          const tipOffset = spritePx * 3;
+          const tipCol =
+            blessBoost > 0.15
+              ? deepIridescentRgb(huePhase + 1.1, darkCoreT)
+              : darkCoreT > 0.45
+                ? theme.solarInnerRgb
+                : palette.core;
+          const tipAlpha = clamp01(alpha * glint);
+          const pad = Math.floor((spritePx - tipSz) * 0.5);
+          ctx.fillStyle = `rgba(${tipCol[0]}, ${tipCol[1]}, ${tipCol[2]}, ${tipAlpha.toFixed(3)})`;
+          ctx.fillRect(cx - tipOffset + pad, cy + pad, tipSz, tipSz);
+          ctx.fillRect(cx + tipOffset + pad, cy + pad, tipSz, tipSz);
+          ctx.fillRect(cx + pad, cy - tipOffset + pad, tipSz, tipSz);
+          ctx.fillRect(cx + pad, cy + tipOffset + pad, tipSz, tipSz);
+        }
+
+        // 4-corner prismatic satellites pulsing outward on iridescent glints (zero blur)
+        if (blessBoost > 0.18 && glint > 0.32 && greyWash < 0.3) {
+          const fleckSz = blessBoost > 0.55 ? 2 : 1;
+          const reach = spritePx + Math.round(glint * 2);
+          const fleckAlpha = Math.min(0.92, alpha * Math.max(0.45, blessBoost) * (0.65 + 0.35 * glint));
+          const corners: readonly (readonly [number, number])[] = [
+            [cx - reach, cy - reach],
+            [cx + spritePx + reach - fleckSz, cy - reach],
+            [cx - reach, cy + spritePx + reach - fleckSz],
+            [cx + spritePx + reach - fleckSz, cy + spritePx + reach - fleckSz],
+          ];
+          for (let k = 0; k < 4; k++) {
+            const fc = deepIridescentRgb(huePhase + k * 1.57, darkCoreT);
+            ctx.fillStyle = `rgba(${fc[0]}, ${fc[1]}, ${fc[2]}, ${fleckAlpha.toFixed(3)})`;
+            ctx.fillRect(corners[k][0], corners[k][1], fleckSz, fleckSz);
+          }
+        }
+
+        // Subtle 1 px chromatic diffraction fringe adjacent to outer tips on high iridescence
+        if (blessBoost > 0.45 && greyWash < 0.25) {
+          const diffAlpha = clamp01(0.35 * blessBoost * twinkle);
+          if (diffAlpha > 0.04) {
+            const dcA = deepIridescentRgb(huePhase + 2.4, darkCoreT);
+            const dcB = deepIridescentRgb(huePhase + 4.4, darkCoreT);
+            ctx.fillStyle = `rgba(${dcA[0]}, ${dcA[1]}, ${dcA[2]}, ${diffAlpha.toFixed(3)})`;
+            ctx.fillRect(cx - spritePx * 2, cy - 1, 1, 1);
+            ctx.fillRect(cx + spritePx * 3 - 1, cy + spritePx, 1, 1);
+            ctx.fillStyle = `rgba(${dcB[0]}, ${dcB[1]}, ${dcB[2]}, ${diffAlpha.toFixed(3)})`;
+            ctx.fillRect(cx - 1, cy + spritePx * 3 - 1, 1, 1);
+            ctx.fillRect(cx + spritePx, cy - spritePx * 2, 1, 1);
+          }
         }
       }
 
-      // Layer 5: OG Bauhaus 760 ms 8-pixel orbiting completion flights
+      // Layer 5: OG Bauhaus 760 ms 8-pixel orbiting completion flights with shimmering trails
       for (const fl of flights) {
         const t = clamp01(fl.elapsedSec / fl.durationSec);
-        const eased = 1 - Math.pow(1 - t, 2.2);
-        const centerX = fl.startX + (fl.targetX - fl.startX) * eased;
-        const centerY = fl.startY + (fl.targetY - fl.startY) * eased;
-        const orbitR = (1 - t) * 14;
         const baseColor = theme.starColors[fl.colorIdx % theme.starColors.length].core;
-        const col = fl.kumbhaka
-          ? iridescentRgb(t * Math.PI * 3 + (fl.seed % 6))
-          : darkCoreT > 0.45
-            ? lerpRgb(baseColor, theme.solarOuterRgb, darkCoreT * 0.85)
-            : baseColor;
-        const alpha = t > 0.82 ? (1 - t) / 0.18 : 1;
         const rectSz = fl.kumbhaka ? 3 : 2;
-        ctx.fillStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${Math.max(0.05, alpha).toFixed(3)})`;
-        for (let i = 0; i < 8; i++) {
-          const angle = (i / 8) * Math.PI * 2 + t * Math.PI * 2.5;
-          const fx = Math.round(centerX + Math.cos(angle) * orbitR);
-          const fy = Math.round(centerY + Math.sin(angle) * orbitR);
-          ctx.fillRect(fx, fy, rectSz, rectSz);
+        for (let step = 2; step >= 0; step--) {
+          const tEcho = Math.max(0, t - step * 0.045);
+          if (step > 0 && tEcho <= 0) continue;
+          const eased = 1 - Math.pow(1 - tEcho, 2.2);
+          const centerX = fl.startX + (fl.targetX - fl.startX) * eased;
+          const centerY = fl.startY + (fl.targetY - fl.startY) * eased;
+          const orbitR = (1 - tEcho) * 14;
+          const col = fl.kumbhaka
+            ? deepIridescentRgb(tEcho * Math.PI * 3.4 + (fl.seed % 6), darkCoreT)
+            : darkCoreT > 0.45
+              ? lerpRgb(baseColor, theme.solarOuterRgb, darkCoreT * 0.85)
+              : step > 0
+                ? lerpRgb(baseColor, deepIridescentRgb(tEcho * 4 + fl.seed, darkCoreT), 0.35)
+                : baseColor;
+          const baseAlpha = t > 0.82 ? (1 - t) / 0.18 : 1;
+          const echoFade = step === 0 ? 1 : step === 1 ? 0.52 : 0.24;
+          const echoSz = step === 2 ? Math.max(1, rectSz - 1) : rectSz;
+          const alpha = Math.max(0.05, baseAlpha * echoFade);
+          ctx.fillStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${alpha.toFixed(3)})`;
+          for (let i = 0; i < 8; i++) {
+            const angle = (i / 8) * Math.PI * 2 + tEcho * Math.PI * 2.5;
+            const fx = Math.round(centerX + Math.cos(angle) * orbitR);
+            const fy = Math.round(centerY + Math.sin(angle) * orbitR);
+            ctx.fillRect(fx, fy, echoSz, echoSz);
+          }
         }
       }
 

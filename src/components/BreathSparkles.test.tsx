@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { BreathSparkles } from './BreathSparkles';
 import {
   SPARKLE_BLOOM_AGE,
+  SPARKLE_BROWNIAN_LEASH_PX,
   SPARKLE_COUNTER_DECAY_RATE,
   SPARKLE_COUNTER_LIFE_SHRINK,
   SPARKLE_DISSOLVE_DURATION_SEC,
@@ -1417,6 +1418,95 @@ describe('sparklesEngine', () => {
     });
     expect(expiring.particles.length).toBe(0);
     expect(expiring.dissolves.length).toBe(24);
+  });
+
+  it('applies tethered Brownian motion during aligned breathing, damps during hold, and freezes when paused', () => {
+    const seeded = seedSeated(1, 'inhale', 0.6);
+    const seatX = seeded.particles[0].seatX ?? seeded.particles[0].x;
+    const seatY = seeded.particles[0].seatY ?? seeded.particles[0].y;
+    const width = 800;
+    const height = 600;
+    const exclusionR = Math.min(width, height) * 0.23;
+
+    // Deterministic alternating RNG sequence to drive non-zero Brownian kicks
+    let rngIdx = 0;
+    const seq = [0.95, 0.12, 0.88, 0.05, 0.92, 0.78, 0.08, 0.84, 0.18, 0.96];
+    const rand = () => seq[rngIdx++ % seq.length];
+
+    let st = seeded;
+    let moved = false;
+    for (let i = 0; i < 30; i++) {
+      st = stepSparkles({
+        ...st,
+        dt: 0.08,
+        size: 340,
+        width,
+        height,
+        wanderBounds: 'viewport',
+        active: true,
+        plannedPhase: 'inhale',
+        breathSync: 'aligned',
+        intensity: 0.8,
+        warmth: 0.6,
+        phaseKey: 'brownian-1',
+        random: rand,
+      });
+      const p = st.particles[0];
+      expect(p.seatX).toBe(seatX);
+      expect(p.seatY).toBe(seatY);
+      const leashDist = Math.hypot(p.x - seatX, p.y - seatY);
+      expect(leashDist).toBeLessThanOrEqual(SPARKLE_BROWNIAN_LEASH_PX + 0.01);
+      expect(Math.hypot(p.x - width / 2, p.y - height / 2)).toBeGreaterThanOrEqual(exclusionR - 0.5);
+      if (leashDist > 0.2 && (p.vx !== 0 || p.vy !== 0)) moved = true;
+    }
+    expect(moved).toBe(true);
+
+    // Pause freezes both position and velocity completely
+    const beforePause = st.particles[0];
+    const frozen = stepSparkles({
+      ...st,
+      dt: 0.1,
+      size: 340,
+      width,
+      height,
+      wanderBounds: 'viewport',
+      active: true,
+      plannedPhase: 'inhale',
+      breathSync: 'aligned',
+      intensity: 0.8,
+      warmth: 0.6,
+      phaseKey: 'brownian-1',
+      paused: true,
+      random: rand,
+    });
+    expect(frozen.particles[0].x).toBe(beforePause.x);
+    expect(frozen.particles[0].y).toBe(beforePause.y);
+    expect(frozen.particles[0].vx).toBe(beforePause.vx);
+    expect(frozen.particles[0].vy).toBe(beforePause.vy);
+
+    // Hold stops Brownian agitation and damps velocity cleanly toward 0
+    const startSpeed = Math.hypot(st.particles[0].vx, st.particles[0].vy);
+    expect(startSpeed).toBeGreaterThan(0);
+    let held = st;
+    for (let i = 0; i < 20; i++) {
+      held = stepSparkles({
+        ...held,
+        dt: 0.1,
+        size: 340,
+        width,
+        height,
+        wanderBounds: 'viewport',
+        active: true,
+        plannedPhase: 'hold',
+        breathSync: 'aligned',
+        intensity: 0,
+        phaseKey: 'brownian-hold',
+        random: rand,
+      });
+    }
+    const endSpeed = Math.hypot(held.particles[0].vx, held.particles[0].vy);
+    expect(endSpeed).toBeLessThan(startSpeed);
+    expect(endSpeed).toBe(0);
   });
 });
 
