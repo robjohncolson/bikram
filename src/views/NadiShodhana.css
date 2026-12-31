@@ -250,24 +250,6 @@
   color: var(--cm-text);
 }
 
-.ns-pips {
-  display: inline-flex;
-  gap: 8px;
-}
-
-.ns-pip {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--cm-track);
-  transition: background 0.2s, transform 0.2s;
-}
-
-.ns-pip.is-on {
-  background: var(--cm-ember);
-  transform: scale(1.2);
-}
-
 .ns-calib-note {
   display: inline-flex;
   align-items: center;

@@ -4,6 +4,7 @@ import { useLocation } from 'react-router-dom';
 import type { PoseMotion as Motion } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
 import { BreathSparkles } from '../components/BreathSparkles';
+import { HyperbolicTree } from '../components/HyperbolicTree';
 import { useStudioChrome } from '../components/StudioChromeContext';
 import {
   createBreathWarmthState,
@@ -15,6 +16,7 @@ import type { SparkleSync } from '../components/sparklesEngine';
 import { PoseMotion } from '../components/PoseMotion';
 import { holdUntilLoaded } from '../components/rigFallback';
 import type { ClassSnapshot } from '../pacer';
+import { useSensors } from '../sensors';
 import type { BreathLiveState } from '../sensors';
 import './StudioStage.css';
 
@@ -122,6 +124,7 @@ export function StudioStage({
 }: StudioStageProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const chrome = useStudioChrome();
+  const { entropy } = useSensors();
   const stageRef = useRef<number>(stageSize());
   const [, bumpStage] = useReducer((n: number) => n + 1, 0);
 
@@ -281,6 +284,21 @@ export function StudioStage({
   const hrPeriodSec =
     liveBpm !== null && liveBpm >= 35 && liveBpm <= 220 ? 60 / liveBpm : null;
 
+  const treeResting = isClosing || isRestSegment;
+  const treePhase: 'inhale' | 'exhale' | 'hold' | 'rest' = treeResting
+    ? 'rest'
+    : seg.phase === 'pulse'
+      ? 'hold'
+      : seg.phase;
+  const treeNostril: 'left' | 'right' | 'both' =
+    treeResting || isPulse ? 'both' : seg.phase === 'inhale' ? 'left' : 'right';
+  const treeProgress = treeResting || isPulse ? 0 : seg.phaseProgress;
+  const treeStepKey = treeResting
+    ? 'idle'
+    : isPulse
+      ? `${snapshot.poseIdx}:${seg.index}:pulse`
+      : `${snapshot.poseIdx}:${seg.index}:${seg.breathIndex}:${seg.phase}`;
+
   return (
     <div
       ref={rootRef}
@@ -382,6 +400,25 @@ export function StudioStage({
 
       <main className="cm-mid">
         <div className="cm-stage" style={{ width: stage, height: stage }}>
+          <div
+            className="cm-tree-backdrop"
+            data-rest={treeResting ? 'true' : undefined}
+            aria-hidden="true"
+          >
+            <HyperbolicTree
+              entropy={entropy}
+              plannedPhase={treePhase}
+              activeNostril={treeNostril}
+              phaseProgress={treeProgress}
+              stepKey={treeStepKey}
+              breathSync={breathSync}
+              liveBpm={liveBpm}
+              breathDraft={breathDraft}
+              warmth={breathWarmth}
+              paused={paused}
+              size={stage}
+            />
+          </div>
           {hrPeriodSec !== null && (
             <>
               <div

@@ -130,6 +130,8 @@ describe('NadiShodhana view', () => {
     expect(html).not.toContain('Mic off');
     expect(html).toContain('ht-canvas');
     expect(html).not.toContain('cf-canvas');
+    expect(html).toContain('ns-phase-label');
+    expect(html).not.toContain('ns-pips');
     expect(html).toContain('Rest your gaze on the center vertex');
     expect(html).toContain('ns-stage-lower');
     expect(html).toContain('breath-sparkles--fullscreen');

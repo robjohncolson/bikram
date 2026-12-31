@@ -131,9 +131,30 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+.cm-tree-backdrop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 0;
+  opacity: 0.44;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+
+.cm-tree-backdrop[data-rest='true'] {
+  opacity: 0.22;
+}
+
+.cm-tree-backdrop .ht-wrap {
+  max-width: 100%;
+  max-height: 100%;
+}
+
 .cm-ring-rest {
   position: absolute;
   inset: 0;
+  z-index: 1;
   border-radius: 50%;
   border: 1px solid var(--cm-line);
   transform: scale(0.84);
@@ -145,6 +166,7 @@
 .cm-ring {
   position: absolute;
   inset: 0;
+  z-index: 1;
   border-radius: 50%;
   border: 2px solid color-mix(in srgb, var(--cm-ember) 72%, transparent);
   box-shadow:
@@ -161,6 +183,7 @@
 
 .cm-figure {
   position: relative;
+  z-index: 2;
   color: var(--cm-text);
   pointer-events: none;
 }

@@ -89,6 +89,8 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('Sensors');
     expect(html).toContain('Log');
     expect(html).toContain('cm-master-clock');
+    expect(html).toContain('cm-tree-backdrop');
+    expect(html).toContain('ht-canvas');
     expect(html).not.toContain('Flagged');
     expect(html).not.toContain('Tap stage to mark difficult');
     expect(html).not.toContain('End this class?');
@@ -122,6 +124,24 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('data-sync="aligned"');
     expect(html).toContain('cm-hr-pulse');
     expect(html).toContain('--hr-period:0.714s');
+
+    const closingSnap = snapshotAt(timeline, timeline.closingStartSec + 5);
+    const closingHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/']}>
+        <StudioStage
+          snapshot={closingSnap}
+          paused={false}
+          muted={false}
+          onTogglePause={vi.fn()}
+          onToggleMute={vi.fn()}
+          onBack={vi.fn()}
+          onNext={vi.fn()}
+          onCheckOut={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(closingHtml).toContain('cm-tree-backdrop');
+    expect(closingHtml).toContain('data-rest="true"');
   });
 
   it('renders BreathSparkles overlay and heartPaceLabel without legacy cm-sync-wash', () => {

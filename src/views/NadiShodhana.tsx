@@ -991,7 +991,6 @@ export function NadiShodhana() {
     stepRun.stepDurationSec > 0
       ? Math.max(0, Math.min(1, stepRun.stepElapsedSec / stepRun.stepDurationSec))
       : 0;
-  const pipCount = currentStep.phase === 'hold' ? Math.max(1, prefs.holdSec) : prefs.countSec;
   const snap = {
     round: stepRun.round,
     stepIndex: stepRun.stepIndex,
@@ -1002,8 +1001,6 @@ export function NadiShodhana() {
     durationSec: stepRun.stepDurationSec,
     remainingSec: Math.max(0, stepRun.stepDurationSec - stepRun.stepElapsedSec),
     phaseProgress,
-    pipCount,
-    beatInStep: Math.min(pipCount - 1, Math.floor(phaseProgress * pipCount)),
   };
 
   const liveHeartPreview =
@@ -1356,16 +1353,6 @@ export function NadiShodhana() {
                     ? 'Closing exhale · Left nostril'
                     : 'Rest your gaze on the center vertex'}
               </p>
-              <div className="ns-pips" aria-hidden="true">
-                {Array.from({ length: snap.pipCount }, (_, i) => (
-                  <span
-                    key={i}
-                    className={
-                      'ns-pip' + (running && i <= snap.beatInStep ? ' is-on' : '')
-                    }
-                  />
-                ))}
-              </div>
             </div>
 
             {!running && completedSummary && (
