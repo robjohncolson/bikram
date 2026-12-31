@@ -8,8 +8,10 @@ import { useStudioChrome } from '../components/StudioChromeContext';
 import {
   createBreathWarmthState,
   createPhaseVerdictState,
+  createPoseSolarizeState,
   stepBreathWarmth,
   stepPhaseVerdict,
+  stepPoseSolarize,
 } from '../components/sparklesEngine';
 import type { SparkleSync } from '../components/sparklesEngine';
 import { PoseMotion } from '../components/PoseMotion';
@@ -252,18 +254,29 @@ export function StudioStage({
   const pranaPhaseKey = isPulse ? `${snapshot.poseIdx}-${seg.index}-pulse` : warmthPhaseKey;
   const warmthRef = useRef(createBreathWarmthState());
   const [breathWarmth, setBreathWarmth] = useState(0);
+  const poseSolarRef = useRef(createPoseSolarizeState());
+  const [poseRadianceState, setPoseRadianceState] = useState(0);
   useEffect(() => {
     if (paused) return;
+    const solarActive = !isClosing && !isRestSegment && breathLiveState !== null;
     const next = stepBreathWarmth(warmthRef.current, {
-      active: !isClosing && !isRestSegment && breathLiveState !== null,
+      active: solarActive,
       phaseKey: warmthPhaseKey,
       breathSync,
     });
     warmthRef.current = next;
     setBreathWarmth((prev) => (Math.abs(next.warmth - prev) > 0.001 ? next.warmth : prev));
+
+    const nextSolar = stepPoseSolarize(poseSolarRef.current, {
+      active: solarActive,
+      phaseKey: warmthPhaseKey,
+      breathSync,
+    });
+    poseSolarRef.current = nextSolar;
+    setPoseRadianceState((prev) => (Math.abs(nextSolar.radiance - prev) > 0.001 ? nextSolar.radiance : prev));
   }, [paused, isClosing, isRestSegment, breathLiveState, warmthPhaseKey, breathSync]);
 
-  const poseRadiance = isClosing || isRestSegment ? 0 : breathWarmth;
+  const poseRadiance = isClosing || isRestSegment ? 0 : poseRadianceState;
   const twilightOpacity = Math.sin(Math.min(1, poseRadiance) * Math.PI) * 0.9;
   const invertOpacity = Math.max(0, Math.min(1, (poseRadiance - 0.1) / 0.9));
   const isSolarBright = poseRadiance >= 0.56;
@@ -413,8 +426,7 @@ export function StudioStage({
               warmth={breathWarmth}
               solarize={poseRadiance}
               paused={paused}
-              size={Math.min(stage, 360)}
-              fill
+              size={stage}
             />
           </div>
           {shown.motion && figSize > 0 && (
@@ -434,6 +446,7 @@ export function StudioStage({
                 frame={shown.frame}
                 renderer={renderer}
                 pose={shown.pose}
+                themeKey={isSolarBright ? 'solar' : 'dim'}
               />
             </div>
           )}

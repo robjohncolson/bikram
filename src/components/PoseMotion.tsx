@@ -86,6 +86,7 @@ export function PoseMotion({
   renderer = 'sprite',
   pose,
   breathProgress,
+  themeKey,
 }: {
   motion: Motion;
   size?: number;
@@ -109,6 +110,8 @@ export function PoseMotion({
   pose?: FigurePose;
   /** how far through the breath phase (0–1), when the parent tracks it (class mode) */
   breathProgress?: number;
+  /** triggers color re-read when the host flips surface polarity (e.g. solarize) */
+  themeKey?: string;
 }) {
   const [stored, setStored] = useState<MotionLayers>(loadLayers);
   const active = layers ?? stored;
@@ -345,6 +348,7 @@ export function PoseMotion({
                     fadeLayers={fadeLayers}
                     viewOffset={orbitable ? orbit.offset : undefined}
                     breath={breathing ? { phase: breathing.phase, progress: breathProgress ?? ownBreathP } : undefined}
+                    themeKey={themeKey}
                     onReady={() => setRigStatus((st) => rigStatusAfter(st, 'ready'))}
                     onUnavailable={rigUnavailable}
                   />

@@ -531,6 +531,71 @@ export function stepBreathWarmth(
   };
 }
 
+export interface PoseSolarizeState {
+  phaseKey: string;
+  sawAligned: boolean;
+  sawCounter: boolean;
+  alignedPhases: number;
+  radiance: number;
+}
+
+export function createPoseSolarizeState(): PoseSolarizeState {
+  return {
+    phaseKey: '',
+    sawAligned: false,
+    sawCounter: false,
+    alignedPhases: 0,
+    radiance: 0,
+  };
+}
+
+/**
+ * Slower solarization ramp for 26 & 2 poses so stars have time to accumulate
+ * before the room starts turning bright pearl: the first 8 aligned phases
+ * (4 breaths) remain dark, and phases 9–22 ease smoothly to full radiance.
+ */
+export function stepPoseSolarize(
+  state: PoseSolarizeState,
+  input: { active: boolean; phaseKey: string; breathSync: SparkleSync },
+): PoseSolarizeState {
+  if (!input.active) {
+    return createPoseSolarizeState();
+  }
+
+  let { alignedPhases, sawAligned, sawCounter } = state;
+
+  if (input.phaseKey !== state.phaseKey) {
+    if (state.phaseKey !== '') {
+      if (state.sawAligned) {
+        alignedPhases = Math.min(22, state.alignedPhases + 1);
+      } else if (state.sawCounter) {
+        alignedPhases = Math.max(0, state.alignedPhases - 2);
+      } else {
+        alignedPhases = Math.max(0, state.alignedPhases - 1);
+      }
+    }
+    sawAligned = input.breathSync === 'aligned';
+    sawCounter = input.breathSync === 'counter';
+  } else if (input.breathSync === 'aligned') {
+    sawAligned = true;
+    sawCounter = false;
+  } else if (input.breathSync === 'counter') {
+    sawCounter = true;
+    sawAligned = false;
+  }
+
+  const effectiveCount = alignedPhases + (sawAligned ? 1 : 0) - (sawCounter ? 2 : 0);
+  const radiance = effectiveCount <= 8 ? 0 : Math.min(1, (effectiveCount - 8) / 14);
+
+  return {
+    phaseKey: input.phaseKey,
+    sawAligned,
+    sawCounter,
+    alignedPhases,
+    radiance,
+  };
+}
+
 export interface SparkleStepInput {
   particles: SparkleParticle[];
   spawnCarry: number;

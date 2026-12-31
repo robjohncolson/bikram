@@ -27,6 +27,8 @@ export interface FigureRigProps {
   viewOffset?: ViewOffset;
   /** keep blends on their contacts and out of the floor (`groundedSheetPose`; the library — never the 26 & 2) */
   grounded?: boolean;
+  /** triggers CSS color re-read when the host flips surface polarity (e.g. solarize) */
+  themeKey?: string;
   /** the first frame has been drawn (the sprite can step aside) */
   onReady?: () => void;
   /** WebGL unavailable, the context lost, or three failed to load: the sprite takes over */
@@ -87,7 +89,7 @@ function useMedia(query: string): boolean {
  * change: a held stage is one render, and there is no loop of its own.
  * Reduced motion snaps to the target stage and drops the breath.
  */
-export default function FigureRig({ data, size, pose, layers, breath, fadeLayers = false, viewOffset, grounded = false, onReady, onUnavailable }: FigureRigProps) {
+export default function FigureRig({ data, size, pose, layers, breath, fadeLayers = false, viewOffset, grounded = false, themeKey, onReady, onUnavailable }: FigureRigProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const figureRef = useRef<HTMLCanvasElement>(null);
   const ghostRef = useRef<HTMLCanvasElement>(null);
@@ -124,10 +126,10 @@ export default function FigureRig({ data, size, pose, layers, breath, fadeLayers
     };
   }, []);
 
-  // colours on mount and whenever the colour scheme flips
+  // colours on mount and whenever the colour scheme or host surface polarity flips
   useEffect(() => {
     if (wrapRef.current) setColors(readColors(wrapRef.current));
-  }, [dark]);
+  }, [dark, themeKey]);
 
   const sheet = pose.sheet ?? data;
   const from = reduced ? pose.to : pose.from;

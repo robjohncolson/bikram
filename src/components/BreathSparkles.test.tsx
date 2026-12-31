@@ -14,11 +14,13 @@ import {
   createBreathWarmthState,
   createKumbhakaRadianceState,
   createPhaseVerdictState,
+  createPoseSolarizeState,
   deterministicPranaSeat,
   fnv1a32,
   stepBreathWarmth,
   stepKumbhakaRadiance,
   stepPhaseVerdict,
+  stepPoseSolarize,
   stepSparkles,
 } from './sparklesEngine';
 
@@ -502,6 +504,58 @@ describe('sparklesEngine', () => {
     expect(w.warmth).toBeGreaterThan(0);
     w = stepBreathWarmth(w, { active: false, phaseKey: 'p17', breathSync: 'neutral' });
     expect(w).toEqual(createBreathWarmthState());
+  });
+
+  it('delays pose solarization through the first 8 aligned phases, ramps to 1 at phase 22, eases on counter, and resets when inactive', () => {
+    let s = createPoseSolarizeState();
+    expect(s.radiance).toBe(0);
+
+    // Phases 1–8 (4 breaths) remain dark so stars can accumulate
+    for (let i = 1; i <= 8; i++) {
+      s = stepPoseSolarize(s, { active: true, phaseKey: `p${i}`, breathSync: 'aligned' });
+      expect(s.radiance).toBe(0);
+    }
+
+    // Phase 10 ramps gently
+    s = stepPoseSolarize(s, { active: true, phaseKey: 'p9', breathSync: 'aligned' });
+    expect(s.radiance).toBeCloseTo(1 / 14, 5);
+    s = stepPoseSolarize(s, { active: true, phaseKey: 'p10', breathSync: 'aligned' });
+    expect(s.radiance).toBeCloseTo(2 / 14, 5);
+
+    // Phase 16 crosses 0.56 (bright pearl polarity flip)
+    for (let i = 11; i <= 16; i++) {
+      s = stepPoseSolarize(s, { active: true, phaseKey: `p${i}`, breathSync: 'aligned' });
+    }
+    expect(s.radiance).toBeCloseTo(8 / 14, 5);
+    expect(s.radiance).toBeGreaterThanOrEqual(0.56);
+
+    // Phase 22 reaches 1.0
+    for (let i = 17; i <= 22; i++) {
+      s = stepPoseSolarize(s, { active: true, phaseKey: `p${i}`, breathSync: 'aligned' });
+    }
+    expect(s.radiance).toBe(1);
+
+    // Counter eases down and recovers when the phase re-aligns
+    const beforeCounter = s.radiance;
+    s = stepPoseSolarize(s, { active: true, phaseKey: 'p23', breathSync: 'counter' });
+    expect(s.radiance).toBeLessThan(beforeCounter);
+    expect(s.radiance).toBeGreaterThan(0);
+    s = stepPoseSolarize(s, { active: true, phaseKey: 'p23', breathSync: 'aligned' });
+    expect(s.radiance).toBe(1);
+
+    // Sustained counter phases drain back to 0
+    for (let i = 24; i <= 38; i++) {
+      s = stepPoseSolarize(s, { active: true, phaseKey: `p${i}`, breathSync: 'counter' });
+    }
+    expect(s.radiance).toBe(0);
+
+    // Inactive resets completely
+    for (let i = 1; i <= 10; i++) {
+      s = stepPoseSolarize(s, { active: true, phaseKey: `r${i}`, breathSync: 'aligned' });
+    }
+    expect(s.radiance).toBeGreaterThan(0);
+    s = stepPoseSolarize(s, { active: false, phaseKey: 'r10', breathSync: 'neutral' });
+    expect(s).toEqual(createPoseSolarizeState());
   });
 
   it('spawns multi-colored deterministic viewport stars that nurture up and dim under counter (plus legacy spray fallback)', () => {
