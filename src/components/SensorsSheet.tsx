@@ -118,14 +118,14 @@ export function SensorsSheet() {
       )}
 
       <div className="sh-section">
-        <span className="sh-label">Heartbeat dub synth</span>
+        <span className="sh-label">Star synth</span>
         <div className="sh-pills">
           <button
             type="button"
             aria-pressed={chrome.dubSynthEnabled}
             onClick={() => chrome.setDubSynthEnabled(!chrome.dubSynthEnabled)}
           >
-            {chrome.dubSynthEnabled ? 'Dub pulse On' : 'Dub pulse Off'}
+            {chrome.dubSynthEnabled ? 'Star synth On' : 'Star synth Off'}
           </button>
         </div>
         {chrome.dubSynthEnabled && (
@@ -135,7 +135,7 @@ export function SensorsSheet() {
               min="10"
               max="100"
               value={Math.round(chrome.dubSynthVolume * 100)}
-              aria-label="Dub synth volume"
+              aria-label="Star synth volume"
               onChange={(e) => chrome.setDubSynthVolume(Number(e.target.value) / 100)}
               style={{ flex: 1 }}
             />
@@ -146,8 +146,8 @@ export function SensorsSheet() {
         )}
         <p className="sh-note">
           {sensors.hrStatus === 'connected' && sensors.liveBpm
-            ? `Synced offbeat to ${sensors.liveBpm} bpm · 432 Hz dub pulse (headphones recommended with mic).`
-            : 'Offbeat 432 Hz dub pulse at 60 bpm · connect HR to sync with your heartbeat (headphones recommended with mic).'}
+            ? `Each star plays a 432 Hz voice synced to your breath count and offbeat to ${sensors.liveBpm} bpm; linked stars share an instrument.`
+            : 'Each earned star adds a 432 Hz voice synced to your breath count and offbeat to your heartbeat; linked stars share an instrument (headphones recommended with mic).'}
         </p>
       </div>
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { StarVoiceInput } from '../pacer';
 import {
   SPARKLE_DUST_FADE_IN_SEC,
   buildKumbhakaFractal,
@@ -40,6 +41,8 @@ export interface BreathSparklesProps {
   paused?: boolean;
   fullscreen?: boolean;
   size: number;
+  onConstellationChange?: (stars: readonly StarVoiceInput[]) => void;
+  triggeredStarKeysRef?: { current: Map<string, number> };
 }
 
 interface StarColor {
@@ -257,6 +260,8 @@ export function BreathSparkles({
   paused = false,
   fullscreen = false,
   size,
+  onConstellationChange,
+  triggeredStarKeysRef,
 }: BreathSparklesProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const propsRef = useRef({
@@ -273,6 +278,8 @@ export function BreathSparkles({
     paused,
     fullscreen,
     size,
+    onConstellationChange,
+    triggeredStarKeysRef,
   });
   propsRef.current = {
     active,
@@ -288,6 +295,8 @@ export function BreathSparkles({
     paused,
     fullscreen,
     size,
+    onConstellationChange,
+    triggeredStarKeysRef,
   };
 
   useEffect(() => {
@@ -335,6 +344,7 @@ export function BreathSparkles({
     let trailSampleAccum = 0;
     let activeFractal: KumbhakaFractal | null = null;
     let fractalPhaseKey = '';
+    let lastConstellationSig = '';
     let raf = 0;
     let lastTime = performance.now();
 
@@ -491,6 +501,27 @@ export function BreathSparkles({
         drawY: m.y,
         seed: starSeedOf(m),
       }));
+
+      // Notify Pure Star Orchestra whenever constellation topology changes
+      if (p.onConstellationChange) {
+        const sig = renderedStars
+          .map((rs) => `${rs.key}:${Math.round(rs.drawX / 16)},${Math.round(rs.drawY / 16)}`)
+          .join('|');
+        if (sig !== lastConstellationSig) {
+          lastConstellationSig = sig;
+          p.onConstellationChange(
+            renderedStars.map((rs, idx) => ({
+              key: rs.key,
+              x: rs.drawX,
+              y: rs.drawY,
+              nx: clamp01(rs.drawX / dimW),
+              ny: clamp01(rs.drawY / dimH),
+              order: idx,
+              nurtured: rs.m.nurtured ?? 0,
+            })),
+          );
+        }
+      }
 
       // Maintain crisp ghost-trail histories (frozen when paused, pruned on expiry)
       const activeKeys = new Set<string>();
@@ -945,6 +976,39 @@ export function BreathSparkles({
             ctx.fillRect(cx + spritePx, cy - spritePx * 2, 1, 1);
           }
         }
+
+        // 1:1 audio-trigger pulse ring when this star fires its orchestra voice
+        const trigMap = p.triggeredStarKeysRef?.current;
+        const trigMs = trigMap?.get(rs.key);
+        if (trigMs !== undefined && trigMap) {
+          const elapsedMs = now - trigMs;
+          if (elapsedMs >= 0 && elapsedMs < 360) {
+            const pulseT = elapsedMs / 360;
+            const pulseFade = (1 - pulseT) * (1 - pulseT);
+            const pAlpha = clamp01(pulseFade * 0.9);
+            const pDist = spritePx * 2 + 2 + 14 * pulseT;
+            const pCol =
+              blessBoost > 0.1
+                ? deepIridescentRgb(hopf.huePhase + 1.2, darkCoreT)
+                : darkCoreT > 0.45
+                  ? theme.solarOuterRgb
+                  : palette.core;
+            const centerX = Math.round(drawX);
+            const centerY = Math.round(drawY);
+            ctx.fillStyle = `rgba(${pCol[0]}, ${pCol[1]}, ${pCol[2]}, ${pAlpha.toFixed(3)})`;
+            ctx.fillRect(Math.round(centerX - pDist - 1), centerY - 1, 2, 2);
+            ctx.fillRect(Math.round(centerX + pDist - 1), centerY - 1, 2, 2);
+            ctx.fillRect(centerX - 1, Math.round(centerY - pDist - 1), 2, 2);
+            ctx.fillRect(centerX - 1, Math.round(centerY + pDist - 1), 2, 2);
+            const diag = pDist * 0.72;
+            ctx.fillRect(Math.round(centerX - diag), Math.round(centerY - diag), 1, 1);
+            ctx.fillRect(Math.round(centerX + diag), Math.round(centerY - diag), 1, 1);
+            ctx.fillRect(Math.round(centerX - diag), Math.round(centerY + diag), 1, 1);
+            ctx.fillRect(Math.round(centerX + diag), Math.round(centerY + diag), 1, 1);
+          } else if (elapsedMs >= 420) {
+            trigMap.delete(rs.key);
+          }
+        }
       }
 
       // Layer 5: OG Bauhaus 760 ms 8-pixel orbiting completion flights with shimmering trails
@@ -987,6 +1051,7 @@ export function BreathSparkles({
     raf = requestAnimationFrame(render);
     return () => {
       cancelAnimationFrame(raf);
+      propsRef.current.onConstellationChange?.([]);
       if (colorSchemeQuery) {
         if (typeof colorSchemeQuery.removeEventListener === 'function') {
           colorSchemeQuery.removeEventListener('change', onSchemeChange);

@@ -144,3 +144,18 @@ export type {
   DubSynthState,
   DubSynth,
 } from './dubSynth';
+export {
+  STAR_VOICE_TYPES,
+  PERCUSSION_VOICES,
+  STAR_LINK_DIST_PX,
+  MAX_VOICES_PER_STEP,
+  clampCycleBeats,
+  assignStarVoices,
+  starStepTriggers,
+} from './starOrchestra';
+export type {
+  StarVoiceType,
+  StarVoiceInput,
+  AssignedStarVoice,
+  StarStepTrigger,
+} from './starOrchestra';

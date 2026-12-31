@@ -6,6 +6,12 @@ import {
   createDubSynth,
   dubStepEvents,
 } from './dubSynth';
+import {
+  MAX_VOICES_PER_STEP,
+  assignStarVoices,
+  starStepTriggers,
+} from './starOrchestra';
+import type { StarVoiceInput } from './starOrchestra';
 
 describe('dubSynth', () => {
   it('tunes the dub bass scale to 432 Hz just-intonation ratios', () => {
@@ -67,7 +73,7 @@ describe('dubSynth', () => {
     }
   });
 
-  it('starts, updates, pauses/stops, and disposes cleanly with a stub AudioContext', () => {
+  it('runs Pure Star Orchestra mode: silent with 0 stars, triggers voices & callback with stars, silences on setStars([])', () => {
     vi.useFakeTimers();
     try {
       const makeParam = () => ({
@@ -101,29 +107,55 @@ describe('dubSynth', () => {
         createStereoPanner: vi.fn(makeNode),
       } as unknown as AudioContext;
 
-      const synth = createDubSynth({ createContext: () => fakeCtx });
+      const onStarTrigger = vi.fn();
+      const synth = createDubSynth({ createContext: () => fakeCtx, onStarTrigger });
       synth.update({
         active: true,
         paused: false,
-        liveBpm: 72,
+        liveBpm: 60,
         phase: 'inhale',
         nostril: 'left',
         holdTier: 0,
         warmth: 0.3,
         volume: 0.5,
+        cycleBeats: 4,
+        stars: [],
       });
-      // Step 0 is on the heartbeat -> zero oscillators fired at t=0
+      // Advance a full 4-beat cycle with 0 stars -> strictly silent
+      for (let t = 0.5; t <= 4.5; t += 0.5) {
+        (fakeCtx as unknown as { currentTime: number }).currentTime = t;
+        vi.advanceTimersByTime(40);
+      }
       expect(fakeCtx.createOscillator).not.toHaveBeenCalled();
+      expect(onStarTrigger).not.toHaveBeenCalled();
 
-      // Advance past the first offbeat (step 1) -> rim + bass oscillators fire
-      (fakeCtx as unknown as { currentTime: number }).currentTime = 0.5;
-      vi.advanceTimersByTime(40);
-      expect(fakeCtx.createOscillator).toHaveBeenCalled();
+      // Add a single star and verify it triggers once per cycleBeats loop and invokes callback
+      const solo: StarVoiceInput[] = [
+        { key: 'solo-star', x: 180, y: 260, nx: 0.45, ny: 0.35, order: 0, nurtured: 0.7 },
+      ];
+      synth.setStars(solo);
+      const callsBefore = (fakeCtx.createOscillator as ReturnType<typeof vi.fn>).mock.calls.length;
+      for (let t = 5.0; t <= 9.5; t += 0.5) {
+        (fakeCtx as unknown as { currentTime: number }).currentTime = t;
+        vi.advanceTimersByTime(40);
+      }
+      expect((fakeCtx.createOscillator as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(callsBefore);
+      expect(onStarTrigger).toHaveBeenCalled();
+      expect(onStarTrigger.mock.calls[0][0]).toBe('solo-star');
+
+      // Clearing stars stops further triggers
+      synth.setStars([]);
+      const callsAfterClear = (fakeCtx.createOscillator as ReturnType<typeof vi.fn>).mock.calls.length;
+      for (let t = 10.0; t <= 14.5; t += 0.5) {
+        (fakeCtx as unknown as { currentTime: number }).currentTime = t;
+        vi.advanceTimersByTime(40);
+      }
+      expect((fakeCtx.createOscillator as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAfterClear);
 
       synth.update({
         active: true,
         paused: true,
-        liveBpm: 72,
+        liveBpm: 60,
         phase: 'hold',
         nostril: 'both',
         holdTier: 2,
@@ -135,6 +167,96 @@ describe('dubSynth', () => {
       expect(fakeCtx.close).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('starOrchestra', () => {
+  it('returns silence for 0 stars and exactly 1 note per dynamic cycleBeats loop for 1 star', () => {
+    expect(assignStarVoices([], 8)).toEqual([]);
+    expect(starStepTriggers([], 1, 'inhale', 8)).toEqual([]);
+
+    const solo: StarVoiceInput[] = [
+      { key: 'alpha-1', x: 200, y: 300, nx: 0.5, ny: 0.4, order: 0, nurtured: 0.5 },
+    ];
+    for (const cycleBeats of [4, 6, 8]) {
+      const voices = assignStarVoices(solo, cycleBeats);
+      expect(voices).toHaveLength(1);
+      let fired = 0;
+      for (let step = 0; step < cycleBeats * 2; step++) {
+        fired += starStepTriggers(voices, step, 'inhale', cycleBeats).length;
+      }
+      expect(fired).toBe(1);
+    }
+  });
+
+  it('keeps percussion and bass strictly on offbeat pockets (odd steps) across cycle lengths', () => {
+    const sky: StarVoiceInput[] = Array.from({ length: 18 }, (_, i) => ({
+      key: `sky-${i}`,
+      x: 40 + (i % 6) * 180,
+      y: 60 + Math.floor(i / 6) * 200,
+      nx: (i % 6) / 5,
+      ny: Math.floor(i / 6) / 2,
+      order: i,
+      nurtured: 0.5,
+    }));
+
+    for (const cycleBeats of [4, 6, 8]) {
+      const voices = assignStarVoices(sky, cycleBeats);
+      for (const v of voices) {
+        if (v.isPercussion || v.voice === 'bass') {
+          expect(v.step % 2).toBe(1);
+        }
+      }
+      for (let step = 0; step < cycleBeats * 2; step += 2) {
+        const ev = starStepTriggers(voices, step, 'inhale', cycleBeats);
+        for (const t of ev) {
+          expect(t.isPercussion).toBe(false);
+          expect(t.voice).not.toBe('bass');
+        }
+      }
+    }
+  });
+
+  it('groups linked constellation stars into one shared instrument type with distinct notes and steps', () => {
+    const linkedAndSolo: StarVoiceInput[] = [
+      { key: 'c-a', x: 200, y: 300, nx: 0.25, ny: 0.2, order: 0, nurtured: 0.6 },
+      { key: 'c-b', x: 240, y: 300, nx: 0.30, ny: 0.5, order: 1, nurtured: 0.6 },
+      { key: 'c-c', x: 280, y: 300, nx: 0.35, ny: 0.8, order: 2, nurtured: 0.6 },
+      { key: 'far', x: 580, y: 300, nx: 0.80, ny: 0.5, order: 3, nurtured: 0.6 },
+    ];
+    const voices = assignStarVoices(linkedAndSolo, 8);
+    const cluster = voices.filter((v) => v.key.startsWith('c-'));
+    const far = voices.find((v) => v.key === 'far')!;
+
+    expect(cluster).toHaveLength(3);
+    expect(new Set(cluster.map((v) => v.clusterId)).size).toBe(1);
+    expect(new Set(cluster.map((v) => v.voice)).size).toBe(1);
+    expect(new Set(cluster.map((v) => v.freqHz)).size).toBe(3);
+    expect(new Set(cluster.map((v) => v.step)).size).toBe(3);
+    expect(far.clusterId).not.toBe(cluster[0].clusterId);
+  });
+
+  it('stays silent on rest, thins upper percussion on hold, and caps polyphony per step', () => {
+    const crowded: StarVoiceInput[] = Array.from({ length: 24 }, (_, i) => ({
+      key: `crowded-${i}`,
+      x: 50 + (i % 6) * 200,
+      y: 80 + Math.floor(i / 6) * 200,
+      nx: (i % 6) / 5,
+      ny: Math.floor(i / 6) / 3,
+      order: i,
+      nurtured: 0.8,
+    }));
+    const voices = assignStarVoices(crowded, 8);
+    for (let step = 0; step < 16; step++) {
+      expect(starStepTriggers(voices, step, 'rest', 8)).toEqual([]);
+      const inhaleTrig = starStepTriggers(voices, step, 'inhale', 8);
+      expect(inhaleTrig.length).toBeLessThanOrEqual(MAX_VOICES_PER_STEP);
+      const holdTrig = starStepTriggers(voices, step, 'hold', 8);
+      expect(holdTrig.length).toBeLessThanOrEqual(MAX_VOICES_PER_STEP);
+      for (const t of holdTrig) {
+        expect(['snare', 'hihat', 'hit']).not.toContain(t.voice);
+      }
     }
   });
 });

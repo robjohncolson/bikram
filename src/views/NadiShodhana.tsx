@@ -38,6 +38,7 @@ import type {
   NadiProgressionState,
   NadiStep,
   PranayamaKind,
+  StarVoiceInput,
   WakeLock,
 } from '../pacer';
 import {
@@ -1100,6 +1101,16 @@ export function NadiShodhana() {
   }, [warmthActive, warmthPhaseKey, breathSync]);
 
   const dubSynthRef = useRef<DubSynth | null>(null);
+  const starVoicesRef = useRef<readonly StarVoiceInput[]>([]);
+  const starTriggerMapRef = useRef<Map<string, number>>(new Map());
+  const handleConstellationChange = useCallback((stars: readonly StarVoiceInput[]) => {
+    starVoicesRef.current = stars;
+    dubSynthRef.current?.setStars(stars);
+  }, []);
+  const synthCycleBeats = Math.max(
+    2,
+    Math.min(16, Math.round(prefs.pranayama === '478' ? currentStep.durationSec : prefs.countSec)),
+  );
   useEffect(() => {
     return () => {
       dubSynthRef.current?.dispose();
@@ -1108,7 +1119,13 @@ export function NadiShodhana() {
   }, []);
   useEffect(() => {
     if (dubSynthEnabled && running && prefs.audioMode !== 'silent') {
-      if (!dubSynthRef.current) dubSynthRef.current = createDubSynth();
+      if (!dubSynthRef.current) {
+        dubSynthRef.current = createDubSynth({
+          onStarTrigger: (key) => {
+            starTriggerMapRef.current.set(key, performance.now());
+          },
+        });
+      }
       dubSynthRef.current.update({
         active: true,
         paused: false,
@@ -1118,6 +1135,8 @@ export function NadiShodhana() {
         holdTier: kumbhakaCount,
         warmth: breathWarmth,
         volume: dubSynthVolume,
+        cycleBeats: synthCycleBeats,
+        stars: starVoicesRef.current,
       });
     } else {
       dubSynthRef.current?.stop();
@@ -1133,6 +1152,7 @@ export function NadiShodhana() {
     snap.nostril,
     kumbhakaCount,
     breathWarmth,
+    synthCycleBeats,
   ]);
 
   const roundPillText =
@@ -1278,6 +1298,8 @@ export function NadiShodhana() {
         phaseKey={warmthPhaseKey}
         paused={isPausedMidSession}
         size={380}
+        onConstellationChange={handleConstellationChange}
+        triggeredStarKeysRef={starTriggerMapRef}
       />
       <div className="ns-shell">
         <header className="ns-top">

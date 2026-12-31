@@ -1,3 +1,15 @@
+import {
+  assignStarVoices,
+  clampCycleBeats,
+  starStepTriggers,
+} from './starOrchestra';
+import type {
+  AssignedStarVoice,
+  StarStepTrigger,
+  StarVoiceInput,
+  StarVoiceType,
+} from './starOrchestra';
+
 export const DUB_ROOT_HZ = 54; // 432 / 8 (A1)
 
 /** 432 Hz just-intonation dub bass pentatonic scale (A1, C2, D2, E2, G2). */
@@ -51,10 +63,15 @@ export interface DubSynthState {
   holdTier: number;
   warmth: number;
   volume: number;
+  /** Length of the breath-count loop in heartbeats (2–16, default 6). */
+  cycleBeats?: number;
+  /** Living prana star constellation driving the Pure Star Orchestra. */
+  stars?: readonly StarVoiceInput[];
 }
 
 export interface DubSynth {
   update(state: DubSynthState): void;
+  setStars(stars: readonly StarVoiceInput[]): void;
   stop(): void;
   dispose(): void;
 }
@@ -147,11 +164,18 @@ const SCHEDULER_MS = 35;
 const LOOKAHEAD_SEC = 0.14;
 
 /**
- * Pure Web Audio offbeat meditative dub synthesizer synced smoothly to live
- * heartbeat BPM via a slewed lookahead clock. Zero external samples required;
- * sub-drop and bass sit warmly below the breath probe's 400–6500 Hz trigger bands.
+ * Pure Web Audio meditative Star Orchestra synthesizer synced smoothly to live
+ * heartbeat BPM via a slewed lookahead clock over a dynamic `cycleBeats` loop.
+ * Each living prana star becomes one voice (bass/kick/tom/snare/hit/hihat/lead/
+ * chord/arp); zero stars = silence. All voices use pure oscillators and tight
+ * filters (zero broadband noise) so speaker playback stays friendly to the mic.
  */
-export function createDubSynth(opts: { createContext?: () => AudioContext | null } = {}): DubSynth {
+export function createDubSynth(
+  opts: {
+    createContext?: () => AudioContext | null;
+    onStarTrigger?: (starKey: string, voice: StarVoiceType) => void;
+  } = {},
+): DubSynth {
   const makeCtx =
     opts.createContext ??
     (() => {
@@ -167,12 +191,15 @@ export function createDubSynth(opts: { createContext?: () => AudioContext | null
   let delayInput: GainNode | null = null;
   let delayNode: DelayNode | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  const pendingTriggerTimers = new Set<ReturnType<typeof setTimeout>>();
 
   let bpm = 60;
+  let cycleBeats = 6;
   let stepIdx = 0;
-  let barIdx = 0;
   let nextStepTime = 0;
   let running = false;
+  let stars: readonly StarVoiceInput[] = [];
+  let assignedVoices: AssignedStarVoice[] = [];
 
   let current: DubSynthState = {
     active: false,
@@ -183,7 +210,19 @@ export function createDubSynth(opts: { createContext?: () => AudioContext | null
     holdTier: 0,
     warmth: 0,
     volume: 0.45,
+    cycleBeats: 6,
   };
+
+  function clearPendingTriggers() {
+    for (const id of pendingTriggerTimers) {
+      clearTimeout(id);
+    }
+    pendingTriggerTimers.clear();
+  }
+
+  function recomputeVoices() {
+    assignedVoices = assignStarVoices(stars, cycleBeats);
+  }
 
   function ensureGraph(): boolean {
     if (ctx) return true;
@@ -231,109 +270,238 @@ export function createDubSynth(opts: { createContext?: () => AudioContext | null
     }
   }
 
-  function triggerSubDrop(when: number) {
-    if (!ctx || !masterGain) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(92, when);
-    osc.frequency.exponentialRampToValueAtTime(DUB_ROOT_HZ, when + 0.18);
-
-    gain.gain.setValueAtTime(0.0001, when);
-    gain.gain.linearRampToValueAtTime(0.32, when + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.42);
-
-    osc.connect(gain);
-    gain.connect(masterGain);
-    osc.start(when);
-    osc.stop(when + 0.45);
-  }
-
-  function triggerRim(when: number, pan: number) {
+  function triggerStarVoice(
+    trig: StarStepTrigger,
+    when: number,
+    eighthSec: number,
+    cutoffHz: number,
+  ) {
     if (!ctx || !masterGain || !delayInput) return;
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
+    const vel = trig.velocity;
+    const isHold = current.phase === 'hold';
 
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(620, when);
-    osc.frequency.exponentialRampToValueAtTime(420, when + 0.03);
-
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(620, when);
-    filter.Q.setValueAtTime(4.5, when);
-
-    gain.gain.setValueAtTime(0.0001, when);
-    gain.gain.linearRampToValueAtTime(0.11, when + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    connectPan(gain, pan, masterGain);
-    connectPan(gain, pan, delayInput);
-    osc.start(when);
-    osc.stop(when + 0.06);
-  }
-
-  function triggerBass(when: number, freq: number, cutoffHz: number, eighthSec: number, pan: number) {
-    if (!ctx || !masterGain) return;
-    const subOsc = ctx.createOscillator();
-    const triOsc = ctx.createOscillator();
-    const triGain = ctx.createGain();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-
-    subOsc.type = 'sine';
-    subOsc.frequency.setValueAtTime(freq, when);
-    triOsc.type = 'triangle';
-    triOsc.frequency.setValueAtTime(freq * 2, when);
-    triGain.gain.setValueAtTime(0.22, when);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(cutoffHz, when);
-    filter.Q.setValueAtTime(2.4, when);
-
-    const dur = Math.max(0.25, eighthSec * 1.6);
-    gain.gain.setValueAtTime(0.0001, when);
-    gain.gain.linearRampToValueAtTime(0.28, when + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
-
-    subOsc.connect(filter);
-    triOsc.connect(triGain);
-    triGain.connect(filter);
-    filter.connect(gain);
-    connectPan(gain, pan * 0.5, masterGain);
-
-    subOsc.start(when);
-    triOsc.start(when);
-    subOsc.stop(when + dur + 0.04);
-    triOsc.stop(when + dur + 0.04);
-  }
-
-  function triggerPad(when: number, freq: number) {
-    if (!ctx || !masterGain || !delayInput) return;
-    const oscA = ctx.createOscillator();
-    const oscB = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    oscA.type = 'sine';
-    oscB.type = 'sine';
-    oscA.frequency.setValueAtTime(freq, when);
-    oscB.frequency.setValueAtTime(freq * 1.002, when);
-
-    gain.gain.setValueAtTime(0.0001, when);
-    gain.gain.linearRampToValueAtTime(0.085, when + 0.45);
-    gain.gain.exponentialRampToValueAtTime(0.0001, when + 2.85);
-
-    oscA.connect(gain);
-    oscB.connect(gain);
-    gain.connect(masterGain);
-    gain.connect(delayInput);
-
-    oscA.start(when);
-    oscB.start(when);
-    oscA.stop(when + 2.95);
-    oscB.stop(when + 2.95);
+    switch (trig.voice) {
+      case 'bass': {
+        const subOsc = ctx.createOscillator();
+        const triOsc = ctx.createOscillator();
+        const triGain = ctx.createGain();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+        subOsc.type = 'sine';
+        subOsc.frequency.setValueAtTime(trig.freqHz, when);
+        triOsc.type = 'triangle';
+        triOsc.frequency.setValueAtTime(trig.freqHz * 2, when);
+        triGain.gain.setValueAtTime(0.22, when);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(cutoffHz, when);
+        filter.Q.setValueAtTime(2.2, when);
+        const dur = Math.max(0.24, eighthSec * 1.65);
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(0.32 * vel, when + 0.035);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+        subOsc.connect(filter);
+        triOsc.connect(triGain);
+        triGain.connect(filter);
+        filter.connect(gain);
+        connectPan(gain, trig.pan * 0.5, masterGain);
+        subOsc.start(when);
+        triOsc.start(when);
+        subOsc.stop(when + dur + 0.04);
+        triOsc.stop(when + dur + 0.04);
+        break;
+      }
+      case 'kick': {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(trig.freqHz * 1.8, when);
+        osc.frequency.exponentialRampToValueAtTime(trig.freqHz, when + 0.16);
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(0.36 * vel, when + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.34);
+        osc.connect(gain);
+        connectPan(gain, trig.pan * 0.3, masterGain);
+        osc.start(when);
+        osc.stop(when + 0.38);
+        break;
+      }
+      case 'tom': {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(trig.freqHz * 1.35, when);
+        osc.frequency.exponentialRampToValueAtTime(trig.freqHz, when + 0.18);
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(0.2 * vel, when + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.28);
+        osc.connect(gain);
+        connectPan(gain, trig.pan, masterGain);
+        connectPan(gain, trig.pan, delayInput);
+        osc.start(when);
+        osc.stop(when + 0.32);
+        break;
+      }
+      case 'snare': {
+        // Ultra-short (< 35 ms) dual-tone bandpass rim/brush (zero white noise)
+        const oscA = ctx.createOscillator();
+        const oscB = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+        oscA.type = 'triangle';
+        oscB.type = 'sine';
+        oscA.frequency.setValueAtTime(trig.freqHz, when);
+        oscB.frequency.setValueAtTime(trig.freqHz * 1.47, when);
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(trig.freqHz * 1.15, when);
+        filter.Q.setValueAtTime(5, when);
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(0.11 * vel, when + 0.004);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.032);
+        oscA.connect(filter);
+        oscB.connect(filter);
+        filter.connect(gain);
+        connectPan(gain, trig.pan, masterGain);
+        connectPan(gain, trig.pan, delayInput);
+        oscA.start(when);
+        oscB.start(when);
+        oscA.stop(when + 0.035);
+        oscB.stop(when + 0.035);
+        break;
+      }
+      case 'hit': {
+        // Short (45 ms) dub woodblock/chord stab through lowpass sweep
+        const oscA = ctx.createOscillator();
+        const oscB = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+        oscA.type = 'triangle';
+        oscB.type = 'sine';
+        oscA.frequency.setValueAtTime(trig.freqHz, when);
+        oscB.frequency.setValueAtTime(trig.freqHz * 1.5, when);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(cutoffHz * 2.4, when);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(180, cutoffHz), when + 0.045);
+        filter.Q.setValueAtTime(3.2, when);
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(0.12 * vel, when + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.045);
+        oscA.connect(filter);
+        oscB.connect(filter);
+        filter.connect(gain);
+        connectPan(gain, trig.pan, masterGain);
+        connectPan(gain, trig.pan, delayInput);
+        oscA.start(when);
+        oscB.start(when);
+        oscA.stop(when + 0.052);
+        oscB.stop(when + 0.052);
+        break;
+      }
+      case 'hihat': {
+        // Ultra-short (26 ms) quiet metallic FM tick safe beneath mic impulse gate
+        const oscA = ctx.createOscillator();
+        const oscB = ctx.createOscillator();
+        const oscC = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+        oscA.type = 'square';
+        oscB.type = 'square';
+        oscC.type = 'triangle';
+        oscA.frequency.setValueAtTime(trig.freqHz, when);
+        oscB.frequency.setValueAtTime(trig.freqHz * Math.SQRT2, when);
+        oscC.frequency.setValueAtTime(trig.freqHz * 2.73, when);
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(trig.freqHz * 1.8, when);
+        filter.Q.setValueAtTime(6.0, when);
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(0.042 * vel, when + 0.002);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.024);
+        oscA.connect(filter);
+        oscB.connect(filter);
+        oscC.connect(filter);
+        filter.connect(gain);
+        connectPan(gain, trig.pan, masterGain);
+        oscA.start(when);
+        oscB.start(when);
+        oscC.start(when);
+        oscA.stop(when + 0.026);
+        oscB.stop(when + 0.026);
+        oscC.stop(when + 0.026);
+        break;
+      }
+      case 'lead': {
+        const oscA = ctx.createOscillator();
+        const oscB = ctx.createOscillator();
+        const triGain = ctx.createGain();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+        oscA.type = 'sine';
+        oscB.type = 'triangle';
+        oscA.frequency.setValueAtTime(trig.freqHz, when);
+        oscB.frequency.setValueAtTime(trig.freqHz * 1.003, when);
+        triGain.gain.setValueAtTime(0.3, when);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(Math.max(480, cutoffHz * 2.8), when);
+        const dur = isHold ? 0.85 : 0.48;
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(0.11 * vel, when + 0.035);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+        oscA.connect(filter);
+        oscB.connect(triGain);
+        triGain.connect(filter);
+        filter.connect(gain);
+        connectPan(gain, trig.pan, masterGain);
+        connectPan(gain, trig.pan, delayInput);
+        oscA.start(when);
+        oscB.start(when);
+        oscA.stop(when + dur + 0.04);
+        oscB.stop(when + dur + 0.04);
+        break;
+      }
+      case 'chord': {
+        const freqs = trig.chordHz ?? [trig.freqHz, trig.freqHz * (6 / 5), trig.freqHz * 1.5];
+        const gain = ctx.createGain();
+        const dur = isHold ? 2.48 : 1.68;
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(0.068 * vel, when + 0.18);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+        connectPan(gain, trig.pan * 0.65, masterGain);
+        connectPan(gain, trig.pan * 0.65, delayInput);
+        for (const f of freqs) {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f, when);
+          osc.connect(gain);
+          osc.start(when);
+          osc.stop(when + dur + 0.06);
+        }
+        break;
+      }
+      case 'arp': {
+        const oscA = ctx.createOscillator();
+        const oscB = ctx.createOscillator();
+        const overGain = ctx.createGain();
+        const gain = ctx.createGain();
+        oscA.type = 'sine';
+        oscB.type = 'sine';
+        oscA.frequency.setValueAtTime(trig.freqHz, when);
+        oscB.frequency.setValueAtTime(trig.freqHz * 2, when);
+        overGain.gain.setValueAtTime(0.24, when);
+        const dur = isHold ? 0.64 : 0.376;
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(0.1 * vel, when + 0.016);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+        oscA.connect(gain);
+        oscB.connect(overGain);
+        overGain.connect(gain);
+        connectPan(gain, trig.pan, masterGain);
+        connectPan(gain, trig.pan, delayInput);
+        oscA.start(when);
+        oscB.start(when);
+        oscA.stop(when + dur + 0.04);
+        oscB.stop(when + dur + 0.04);
+        break;
+      }
+    }
   }
 
   function scheduleTick() {
@@ -357,7 +525,7 @@ export function createDubSynth(opts: { createContext?: () => AudioContext | null
 
     const targetGain =
       current.active && !current.paused && current.phase !== 'rest'
-        ? Math.max(0, Math.min(1, current.volume)) * 0.55
+        ? Math.max(0, Math.min(1, current.volume)) * 0.58
         : 0;
     masterGain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
 
@@ -365,21 +533,44 @@ export function createDubSynth(opts: { createContext?: () => AudioContext | null
     if (nextStepTime < now - 0.1) {
       nextStepTime = now + 0.02;
     }
-    while (nextStepTime < now + LOOKAHEAD_SEC) {
-      const ev = dubStepEvents(stepIdx, barIdx, current);
-      if (ev.subDrop) triggerSubDrop(nextStepTime);
-      if (ev.rim) triggerRim(nextStepTime, ev.pan);
-      if (ev.bassHz !== null) triggerBass(nextStepTime, ev.bassHz, ev.filterCutoffHz, eighthSec, ev.pan);
-      if (ev.padHz !== null) triggerPad(nextStepTime, ev.padHz);
+    const totalSteps = cycleBeats * 2;
+    const warmth = Math.max(0, Math.min(1, current.warmth));
+    const cutoffHz =
+      current.phase === 'inhale'
+        ? 360 + warmth * 140
+        : current.phase === 'pulse'
+          ? 420
+          : current.phase === 'hold'
+            ? 280 + warmth * 100
+            : 210 + warmth * 70;
 
-      stepIdx = (stepIdx + 1) % 8;
-      if (stepIdx === 0) barIdx += 1;
+    while (nextStepTime < now + LOOKAHEAD_SEC) {
+      // Pure Star Orchestra (Option 1A): zero stars = silence
+      const triggers = starStepTriggers(assignedVoices, stepIdx, current.phase, cycleBeats);
+      for (const trig of triggers) {
+        triggerStarVoice(trig, nextStepTime, eighthSec, cutoffHz);
+        if (opts.onStarTrigger) {
+          const delayMs = (nextStepTime - ctx.currentTime) * 1000;
+          if (delayMs <= 12) {
+            opts.onStarTrigger(trig.key, trig.voice);
+          } else {
+            const id = setTimeout(() => {
+              pendingTriggerTimers.delete(id);
+              opts.onStarTrigger?.(trig.key, trig.voice);
+            }, delayMs);
+            pendingTriggerTimers.add(id);
+          }
+        }
+      }
+
+      stepIdx = (stepIdx + 1) % totalSteps;
       nextStepTime += eighthSec;
     }
   }
 
   function stop() {
     running = false;
+    clearPendingTriggers();
     if (timer !== null) {
       clearInterval(timer);
       timer = null;
@@ -396,6 +587,21 @@ export function createDubSynth(opts: { createContext?: () => AudioContext | null
   return {
     update(state: DubSynthState) {
       current = state;
+      let dirty = false;
+      if (state.cycleBeats !== undefined) {
+        const nextBeats = clampCycleBeats(state.cycleBeats);
+        if (nextBeats !== cycleBeats) {
+          cycleBeats = nextBeats;
+          stepIdx = stepIdx % (cycleBeats * 2);
+          dirty = true;
+        }
+      }
+      if (state.stars !== undefined && state.stars !== stars) {
+        stars = state.stars;
+        dirty = true;
+      }
+      if (dirty) recomputeVoices();
+
       if (!state.active || state.paused) {
         stop();
         return;
@@ -408,6 +614,11 @@ export function createDubSynth(opts: { createContext?: () => AudioContext | null
         timer = setInterval(scheduleTick, SCHEDULER_MS);
         scheduleTick();
       }
+    },
+
+    setStars(nextStars: readonly StarVoiceInput[]) {
+      stars = nextStars;
+      recomputeVoices();
     },
 
     stop,

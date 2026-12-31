@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { PoseMotion as Motion } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
@@ -17,7 +17,7 @@ import type { SparkleSync } from '../components/sparklesEngine';
 import { PoseMotion } from '../components/PoseMotion';
 import { holdUntilLoaded } from '../components/rigFallback';
 import { createDubSynth } from '../pacer';
-import type { ClassSnapshot, DubSynth } from '../pacer';
+import type { ClassSnapshot, DubSynth, StarVoiceInput } from '../pacer';
 import { createPhysicalEntropySource } from '../sensors';
 import type { BreathLiveState, PhysicalEntropySource } from '../sensors';
 import './StudioStage.css';
@@ -280,6 +280,13 @@ export function StudioStage({
   const poseRadiance = isClosing || isRestSegment ? 0 : poseRadianceState;
 
   const dubSynthRef = useRef<DubSynth | null>(null);
+  const starVoicesRef = useRef<readonly StarVoiceInput[]>([]);
+  const starTriggerMapRef = useRef<Map<string, number>>(new Map());
+  const handleConstellationChange = useCallback((stars: readonly StarVoiceInput[]) => {
+    starVoicesRef.current = stars;
+    dubSynthRef.current?.setStars(stars);
+  }, []);
+  const synthCycleBeats = Math.max(2, Math.min(16, Math.round(seg.barSec)));
   useEffect(() => {
     return () => {
       dubSynthRef.current?.dispose();
@@ -288,7 +295,13 @@ export function StudioStage({
   }, []);
   useEffect(() => {
     if (chrome.dubSynthEnabled && !paused && !muted && !isClosing) {
-      if (!dubSynthRef.current) dubSynthRef.current = createDubSynth();
+      if (!dubSynthRef.current) {
+        dubSynthRef.current = createDubSynth({
+          onStarTrigger: (key) => {
+            starTriggerMapRef.current.set(key, performance.now());
+          },
+        });
+      }
       dubSynthRef.current.update({
         active: true,
         paused: false,
@@ -298,6 +311,8 @@ export function StudioStage({
         holdTier: 0,
         warmth: breathWarmth,
         volume: chrome.dubSynthVolume,
+        cycleBeats: synthCycleBeats,
+        stars: starVoicesRef.current,
       });
     } else {
       dubSynthRef.current?.stop();
@@ -312,6 +327,7 @@ export function StudioStage({
     isRestSegment,
     seg.phase,
     breathWarmth,
+    synthCycleBeats,
   ]);
   const twilightOpacity = Math.sin(Math.min(1, poseRadiance) * Math.PI) * 0.9;
   const invertOpacity = Math.max(0, Math.min(1, (poseRadiance - 0.1) / 0.9));
@@ -372,6 +388,8 @@ export function StudioStage({
         phaseKey={pranaPhaseKey}
         paused={paused}
         size={Math.round(stage * 1.2)}
+        onConstellationChange={handleConstellationChange}
+        triggeredStarKeysRef={starTriggerMapRef}
       />
       <header className="cm-top">
         <div className="cm-top-spacer" aria-hidden="true" />
