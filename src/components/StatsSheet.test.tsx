@@ -121,6 +121,11 @@ describe('StatsSheet (pose-pure 26 & 2 honesty gate)', () => {
     expect(html).toContain('Technical');
     expect(html).toContain('Plain English');
     expect(html).toContain('Delete');
+    expect(html).toContain('Share with an LLM');
+    expect(html).toContain('Copy for LLM');
+    expect(html).toContain('Download .md');
+    expect(html).toContain('Export JSON');
+    expect(html).toContain('Import JSON');
   });
 
   it('refuses pooled 26 & 2 trends/tests/scatter until a single posture chip is selected', () => {

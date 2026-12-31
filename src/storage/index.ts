@@ -48,3 +48,6 @@ export {
   buildReflectPayload,
   requestSessionReflection,
 } from './reflect';
+
+export type { LlmExportOptions } from './llmExport';
+export { buildLlmContextMarkdown } from './llmExport';

@@ -6,6 +6,7 @@ import {
   compareRecentVsEarlier,
 } from '../sensors/statistics';
 import {
+  buildLlmContextMarkdown,
   deleteCardHit,
   exportCardHitsJson,
   importCardHitsJson,
@@ -123,6 +124,16 @@ export function StatsSheet({
     [filter, filtered, selectedPoseId],
   );
   const displayHits = useMemo(() => [...filtered].reverse().slice(0, 24), [filtered]);
+  const exportScopeLabel = useMemo(() => {
+    if (filter === 'breath') return 'Breath (Card 0)';
+    if (filter === 'poses') {
+      if (selectedPoseId) {
+        return loggedPoses.find((p) => p.poseId === selectedPoseId)?.label ?? selectedPoseId;
+      }
+      return '26 & 2 (1–26)';
+    }
+    return 'All sessions';
+  }, [filter, loggedPoses, selectedPoseId]);
 
   const handleSelectFilter = useCallback((next: FilterMode) => {
     setFilter(next);
@@ -167,6 +178,59 @@ export function StatsSheet({
     },
     [removeHit],
   );
+
+  const downloadMarkdownFile = useCallback((md: string) => {
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bikram-llm-log-${localDateKey()}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const handleDownloadLlmMd = useCallback(() => {
+    if (filtered.length === 0) return;
+    try {
+      const md = buildLlmContextMarkdown(filtered, {
+        scopeLabel: exportScopeLabel,
+        labelForHit: hitLabel,
+      });
+      downloadMarkdownFile(md);
+      setTransferMsg(
+        `Downloaded LLM log (${filtered.length} session${filtered.length === 1 ? '' : 's'}).`,
+      );
+    } catch {
+      setTransferMsg('Could not generate Markdown log.');
+    }
+  }, [downloadMarkdownFile, exportScopeLabel, filtered]);
+
+  const handleCopyForLlm = useCallback(async () => {
+    if (filtered.length === 0) return;
+    const md = buildLlmContextMarkdown(filtered, {
+      scopeLabel: exportScopeLabel,
+      labelForHit: hitLabel,
+    });
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(md);
+        setTransferMsg(
+          `Copied LLM context log (${filtered.length} session${filtered.length === 1 ? '' : 's'}) — paste into any chat.`,
+        );
+        return;
+      }
+    } catch {
+      // Fall back to file download when clipboard permission is unavailable
+    }
+    try {
+      downloadMarkdownFile(md);
+      setTransferMsg(
+        `Clipboard unavailable — downloaded LLM log (${filtered.length} session${filtered.length === 1 ? '' : 's'}).`,
+      );
+    } catch {
+      setTransferMsg('Could not copy or download LLM log.');
+    }
+  }, [downloadMarkdownFile, exportScopeLabel, filtered]);
 
   const handleExport = useCallback(async () => {
     try {
@@ -324,6 +388,29 @@ export function StatsSheet({
       )}
 
       <div className="st-backup">
+        <span className="st-label">Share with an LLM</span>
+        <div className="st-pills">
+          <button
+            type="button"
+            disabled={filtered.length === 0}
+            onClick={() => void handleCopyForLlm()}
+          >
+            Copy for LLM
+          </button>
+          <button
+            type="button"
+            disabled={filtered.length === 0}
+            onClick={handleDownloadLlmMd}
+          >
+            Download .md
+          </button>
+        </div>
+        <p className="st-note">
+          Includes app &amp; sensor context, biomarker definitions, personal baselines, and{' '}
+          {filtered.length} {exportScopeLabel.toLowerCase()} session
+          {filtered.length === 1 ? '' : 's'}.
+        </p>
+
         <span className="st-label">Local log backup</span>
         <div className="st-pills">
           <button type="button" onClick={() => void handleExport()}>
