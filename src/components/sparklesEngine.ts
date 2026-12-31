@@ -596,6 +596,35 @@ export function stepPoseSolarize(
   };
 }
 
+/**
+ * Tracks a smooth 0..1 expansion and luminosity charge across existing prana
+ * stars during confirmed still Kumbhaka holds. Freezes on pause, collapses
+ * quickly when breath breaks the hold, and relaxes gently on exhale/rest.
+ */
+export function stepHoldCharge(
+  current: number,
+  input: {
+    active: boolean;
+    paused?: boolean;
+    plannedPhase: SparklePhase;
+    breathSync: SparkleSync;
+    dt: number;
+  },
+): number {
+  if (input.paused) return current;
+  const safeDt = Math.max(0, Math.min(0.1, input.dt));
+  if (input.active && input.plannedPhase === 'hold' && input.breathSync === 'aligned') {
+    return Math.min(1, current + safeDt / 2.6);
+  }
+  if (input.active && input.plannedPhase === 'hold' && input.breathSync === 'neutral') {
+    return Math.max(0, current - safeDt * 0.25);
+  }
+  if (input.breathSync === 'counter') {
+    return Math.max(0, current - safeDt * 1.8);
+  }
+  return Math.max(0, current - safeDt * 1.1);
+}
+
 export interface SparkleStepInput {
   particles: SparkleParticle[];
   spawnCarry: number;

@@ -19,6 +19,7 @@ import {
   deterministicPranaSeat,
   fnv1a32,
   stepBreathWarmth,
+  stepHoldCharge,
   stepKumbhakaRadiance,
   stepPhaseVerdict,
   stepPoseSolarize,
@@ -1507,6 +1508,89 @@ describe('sparklesEngine', () => {
     const endSpeed = Math.hypot(held.particles[0].vx, held.particles[0].vy);
     expect(endSpeed).toBeLessThan(startSpeed);
     expect(endSpeed).toBe(0);
+  });
+
+  it('steps holdCharge smoothly up on confirmed holds, freezes on pause, collapses on counter, and relaxes on exhale/inactive', () => {
+    let c = 0;
+    for (let i = 0; i < 15; i++) {
+      c = stepHoldCharge(c, {
+        active: true,
+        plannedPhase: 'hold',
+        breathSync: 'aligned',
+        dt: 0.1,
+      });
+    }
+    expect(c).toBeGreaterThan(0.5);
+    expect(c).toBeLessThan(1);
+
+    // Pause freezes charge exactly
+    const frozen = stepHoldCharge(c, {
+      active: true,
+      paused: true,
+      plannedPhase: 'hold',
+      breathSync: 'aligned',
+      dt: 0.1,
+    });
+    expect(frozen).toBe(c);
+
+    // Neutral hold bleeds gently without ramping up
+    const neutral = stepHoldCharge(c, {
+      active: true,
+      plannedPhase: 'hold',
+      breathSync: 'neutral',
+      dt: 0.1,
+    });
+    expect(neutral).toBeLessThan(c);
+    expect(neutral).toBeGreaterThan(c - 0.05);
+
+    // Continuing aligned hold reaches and clamps at 1
+    for (let i = 0; i < 20; i++) {
+      c = stepHoldCharge(c, {
+        active: true,
+        plannedPhase: 'hold',
+        breathSync: 'aligned',
+        dt: 0.1,
+      });
+    }
+    expect(c).toBe(1);
+
+    // Counter collapses faster than neutral exhale relaxation
+    const afterCounter = stepHoldCharge(c, {
+      active: true,
+      plannedPhase: 'hold',
+      breathSync: 'counter',
+      dt: 0.1,
+    });
+    const afterExhale = stepHoldCharge(c, {
+      active: true,
+      plannedPhase: 'exhale',
+      breathSync: 'aligned',
+      dt: 0.1,
+    });
+    expect(afterCounter).toBeLessThan(afterExhale);
+
+    // Exhale and inactive relax cleanly to 0
+    let relax = c;
+    for (let i = 0; i < 15; i++) {
+      relax = stepHoldCharge(relax, {
+        active: true,
+        plannedPhase: 'exhale',
+        breathSync: 'aligned',
+        dt: 0.1,
+      });
+    }
+    expect(relax).toBe(0);
+
+    let inactive = 0.6;
+    for (let i = 0; i < 10; i++) {
+      inactive = stepHoldCharge(inactive, {
+        active: false,
+        plannedPhase: 'rest',
+        breathSync: 'neutral',
+        dt: 0.1,
+      });
+    }
+    expect(inactive).toBe(0);
   });
 });
 
