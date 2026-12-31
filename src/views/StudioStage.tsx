@@ -16,7 +16,8 @@ import {
 import type { SparkleSync } from '../components/sparklesEngine';
 import { PoseMotion } from '../components/PoseMotion';
 import { holdUntilLoaded } from '../components/rigFallback';
-import type { ClassSnapshot } from '../pacer';
+import { createDubSynth } from '../pacer';
+import type { ClassSnapshot, DubSynth } from '../pacer';
 import { createPhysicalEntropySource } from '../sensors';
 import type { BreathLiveState, PhysicalEntropySource } from '../sensors';
 import './StudioStage.css';
@@ -277,6 +278,41 @@ export function StudioStage({
   }, [paused, isClosing, isRestSegment, breathLiveState, warmthPhaseKey, breathSync]);
 
   const poseRadiance = isClosing || isRestSegment ? 0 : poseRadianceState;
+
+  const dubSynthRef = useRef<DubSynth | null>(null);
+  useEffect(() => {
+    return () => {
+      dubSynthRef.current?.dispose();
+      dubSynthRef.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    if (chrome.dubSynthEnabled && !paused && !muted && !isClosing) {
+      if (!dubSynthRef.current) dubSynthRef.current = createDubSynth();
+      dubSynthRef.current.update({
+        active: true,
+        paused: false,
+        liveBpm,
+        phase: isRestSegment ? 'rest' : seg.phase,
+        nostril: 'both',
+        holdTier: 0,
+        warmth: breathWarmth,
+        volume: chrome.dubSynthVolume,
+      });
+    } else {
+      dubSynthRef.current?.stop();
+    }
+  }, [
+    chrome.dubSynthEnabled,
+    chrome.dubSynthVolume,
+    paused,
+    muted,
+    isClosing,
+    liveBpm,
+    isRestSegment,
+    seg.phase,
+    breathWarmth,
+  ]);
   const twilightOpacity = Math.sin(Math.min(1, poseRadiance) * Math.PI) * 0.9;
   const invertOpacity = Math.max(0, Math.min(1, (poseRadiance - 0.1) / 0.9));
   const isSolarBright = poseRadiance >= 0.56;

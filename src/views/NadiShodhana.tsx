@@ -21,6 +21,7 @@ import {
   NADI_SOFT_CAP_ROUNDS,
   buildNadiSteps,
   completedNadiRoundsAt,
+  createDubSynth,
   createNadiProgressionState,
   createWakeLock,
   nadiHapticPattern,
@@ -29,6 +30,7 @@ import {
   vibratePattern,
 } from '../pacer';
 import type {
+  DubSynth,
   NadiNostril,
   NadiPhase,
   NadiProgressionState,
@@ -161,7 +163,14 @@ interface ActiveCalibAccum {
 
 export function NadiShodhana() {
   const sensors = useSensors();
-  const { activeSheet, openSheet, closeSheet, upsertHit } = useStudioChrome();
+  const {
+    activeSheet,
+    openSheet,
+    closeSheet,
+    upsertHit,
+    dubSynthEnabled,
+    dubSynthVolume,
+  } = useStudioChrome();
   const settingsOpen = activeSheet === 'nadi-settings';
   const {
     subscribeHrPackets,
@@ -1062,6 +1071,42 @@ export function NadiShodhana() {
     warmthRef.current = next;
     setBreathWarmth((prev) => (Math.abs(next.warmth - prev) > 0.001 ? next.warmth : prev));
   }, [warmthActive, warmthPhaseKey, breathSync]);
+
+  const dubSynthRef = useRef<DubSynth | null>(null);
+  useEffect(() => {
+    return () => {
+      dubSynthRef.current?.dispose();
+      dubSynthRef.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    if (dubSynthEnabled && running && prefs.audioMode !== 'silent') {
+      if (!dubSynthRef.current) dubSynthRef.current = createDubSynth();
+      dubSynthRef.current.update({
+        active: true,
+        paused: false,
+        liveBpm: sensors.hrStatus === 'connected' ? sensors.liveBpm : null,
+        phase: snap.phase,
+        nostril: snap.nostril,
+        holdTier: kumbhakaCount,
+        warmth: breathWarmth,
+        volume: dubSynthVolume,
+      });
+    } else {
+      dubSynthRef.current?.stop();
+    }
+  }, [
+    dubSynthEnabled,
+    dubSynthVolume,
+    running,
+    prefs.audioMode,
+    sensors.hrStatus,
+    sensors.liveBpm,
+    snap.phase,
+    snap.nostril,
+    kumbhakaCount,
+    breathWarmth,
+  ]);
 
   const roundPillText =
     running || (elapsedSec > 0 && !completedSummary)

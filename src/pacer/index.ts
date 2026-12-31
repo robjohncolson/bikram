@@ -121,3 +121,17 @@ export {
   syncMediaSession,
 } from './haptics';
 export type { MediaSessionOptions } from './haptics';
+export {
+  DUB_ROOT_HZ,
+  DUB_432_SCALE_HZ,
+  DUB_HOLD_HARMONIC_RATIOS,
+  dubStepEvents,
+  createDubSynth,
+} from './dubSynth';
+export type {
+  DubPhase,
+  DubNostril,
+  DubStepEvent,
+  DubSynthState,
+  DubSynth,
+} from './dubSynth';

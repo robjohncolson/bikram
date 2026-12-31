@@ -118,6 +118,40 @@ export function SensorsSheet() {
       )}
 
       <div className="sh-section">
+        <span className="sh-label">Heartbeat dub synth</span>
+        <div className="sh-pills">
+          <button
+            type="button"
+            aria-pressed={chrome.dubSynthEnabled}
+            onClick={() => chrome.setDubSynthEnabled(!chrome.dubSynthEnabled)}
+          >
+            {chrome.dubSynthEnabled ? 'Dub pulse On' : 'Dub pulse Off'}
+          </button>
+        </div>
+        {chrome.dubSynthEnabled && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <input
+              type="range"
+              min="10"
+              max="100"
+              value={Math.round(chrome.dubSynthVolume * 100)}
+              aria-label="Dub synth volume"
+              onChange={(e) => chrome.setDubSynthVolume(Number(e.target.value) / 100)}
+              style={{ flex: 1 }}
+            />
+            <span className="sh-note" style={{ minWidth: 36, textAlign: 'right' }}>
+              {Math.round(chrome.dubSynthVolume * 100)}%
+            </span>
+          </div>
+        )}
+        <p className="sh-note">
+          {sensors.hrStatus === 'connected' && sensors.liveBpm
+            ? `Synced offbeat to ${sensors.liveBpm} bpm · 432 Hz dub pulse (headphones recommended with mic).`
+            : 'Offbeat 432 Hz dub pulse at 60 bpm · connect HR to sync with your heartbeat (headphones recommended with mic).'}
+        </p>
+      </div>
+
+      <div className="sh-section">
         <span className="sh-label">Noisy room filter (Neural net)</span>
         <div className="sh-pills">
           <button
