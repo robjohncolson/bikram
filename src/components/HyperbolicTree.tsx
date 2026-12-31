@@ -2,10 +2,13 @@ import { useEffect, useRef } from 'react';
 import type { PhysicalEntropySource } from '../sensors';
 import {
   buildCanonicalTree,
+  createWalkState,
   poincareGeodesic,
+  resolveTrailEdges,
+  stepWalkState,
   travelTransform,
 } from './hyperbolicMath';
-import type { Complex } from './hyperbolicMath';
+import type { Complex, HyperbolicWalkState } from './hyperbolicMath';
 import './HyperbolicTree.css';
 
 export interface HyperbolicTreeProps {
@@ -16,13 +19,14 @@ export interface HyperbolicTreeProps {
   breathSync: 'neutral' | 'aligned' | 'counter';
   liveBpm: number | null;
   breathDraft: number;
+  stepKey?: string;
   warmth?: number;
   solarize?: number;
   paused?: boolean;
   size?: number;
 }
 
-const TREE = buildCanonicalTree(5);
+const TREE = buildCanonicalTree(6);
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -116,12 +120,15 @@ export function HyperbolicTree({
   breathSync,
   liveBpm,
   breathDraft,
+  stepKey,
   warmth = 0,
   solarize = 0,
   paused = false,
   size = 340,
 }: HyperbolicTreeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const walkStateRef = useRef<HyperbolicWalkState>(createWalkState());
+  const effectiveStepKey = stepKey ?? (plannedPhase === 'rest' ? 'idle' : `${plannedPhase}:${activeNostril}`);
   const propsRef = useRef({
     plannedPhase,
     activeNostril,
@@ -129,6 +136,7 @@ export function HyperbolicTree({
     breathSync,
     liveBpm,
     breathDraft,
+    stepKey: effectiveStepKey,
     warmth,
     solarize,
     paused,
@@ -140,6 +148,7 @@ export function HyperbolicTree({
     breathSync,
     liveBpm,
     breathDraft,
+    stepKey: effectiveStepKey,
     warmth,
     solarize,
     paused,
@@ -200,23 +209,30 @@ export function HyperbolicTree({
         glintAlpha = Math.max(0, glintAlpha - dt * 1.9);
       }
 
+      walkStateRef.current = stepWalkState(walkStateRef.current, {
+        stepKey: p.stepKey,
+        plannedPhase: p.plannedPhase,
+        activeNostril: p.activeNostril,
+        phaseProgress: p.phaseProgress,
+        paused: p.paused,
+      });
+      const ws = walkStateRef.current;
+
       const sol = clamp01(p.solarize);
       const warm = clamp01(p.warmth);
       const draft = p.plannedPhase === 'hold' ? 0 : clamp01(p.breathDraft);
 
-      const traveling =
-        !reducedMotion &&
-        (p.plannedPhase === 'inhale' || p.plannedPhase === 'exhale') &&
-        p.activeNostril !== 'both';
-      const travelBranch: 'left' | 'right' =
-        p.activeNostril === 'right' ? 'right' : 'left';
-      const travelProgress = traveling ? easeInOut(p.phaseProgress) : 0;
+      const traveling = !reducedMotion && ws.activeBranch !== null;
+      const travelBranch: 'left' | 'right' = ws.activeBranch ?? 'left';
+      const travelProgress = traveling ? easeInOut(ws.activeProgress) : 0;
 
       for (let i = 0; i < TREE.nodes.length; i++) {
         transformed[i] = traveling
           ? travelTransform(TREE.nodes[i].z, travelBranch, travelProgress)
           : TREE.nodes[i].z;
       }
+
+      const trailMap = resolveTrailEdges(TREE, ws.history);
 
       ctx.save();
       ctx.scale(dpr, dpr);
@@ -251,40 +267,52 @@ export function HyperbolicTree({
             ? { c0: COUNTER_BASE, c1: COUNTER_SOLAR }
             : { c0: NEUTRAL_BASE, c1: NEUTRAL_SOLAR };
 
-      // Draw tree geodesics (deeper edges quieter)
+      // Draw tree geodesics with smooth transformed-radius fade and continuous committed trail
       for (let i = 0; i < TREE.edges.length; i++) {
         const edge = TREE.edges[i];
         const z1 = transformed[edge.from];
         const z2 = transformed[edge.to];
+        const midR = Math.hypot((z1.x + z2.x) * 0.5, (z1.y + z2.y) * 0.5);
+        if (midR > 0.995) continue;
+        const radialFade = Math.max(0, Math.min(1, (0.985 - midR) / 0.985));
 
         const isRootLeft = edge.depth === 1 && edge.rootBranch === 'left';
         const isRootRight = edge.depth === 1 && edge.rootBranch === 'right';
         const isActiveTravel =
-          (p.plannedPhase === 'inhale' || p.plannedPhase === 'exhale') &&
-          ((p.activeNostril === 'left' && isRootLeft) ||
-            (p.activeNostril === 'right' && isRootRight));
+          ws.activeBranch !== null &&
+          edge.depth === 1 &&
+          edge.rootBranch === ws.activeBranch;
+        const trailHop = trailMap.get(i);
+        const trailWeight =
+          trailHop !== undefined
+            ? Math.max(0, 1 - (trailHop - 1 + travelProgress) * 0.28)
+            : 0;
         const isGlint =
+          ws.activeBranch === null &&
           p.activeNostril === 'both' &&
           glintAlpha > 0.02 &&
           ((glintBranch === 'left' && isRootLeft) || (glintBranch === 'right' && isRootRight));
 
-        const depthFade = Math.max(0.11, 0.56 - edge.depth * 0.095);
         const pulseBoost =
           pulseDepth >= 0
             ? Math.max(0, 1 - Math.abs(pulseDepth - edge.depth) * 1.15)
             : 0;
 
-        let alpha = depthFade + warm * 0.08 + pulseBoost * 0.42;
-        let width = Math.max(0.6, 1.45 - edge.depth * 0.2 + pulseBoost * 0.7);
+        let alpha = 0.06 + radialFade * 0.44 + warm * 0.08 + pulseBoost * 0.42;
+        let width = 0.55 + radialFade * 0.95 + pulseBoost * 0.7;
         let stroke = mixRgb(LINE_BASE, LINE_SOLAR, sol, Math.min(0.95, alpha));
 
         if (isActiveTravel) {
           alpha = Math.min(1, 0.48 + draft * 0.46 + pulseBoost * 0.22);
           width = 1.85 + draft * 1.15 + pulseBoost * 0.6;
           stroke = mixRgb(activeColor.c0, activeColor.c1, sol, alpha);
+        } else if (trailWeight > 0.02) {
+          alpha = Math.min(0.9, Math.max(alpha, 0.24 + trailWeight * 0.36 + pulseBoost * 0.18));
+          width = Math.max(width, 1.15 + trailWeight * 0.75 + pulseBoost * 0.4);
+          stroke = mixRgb(activeColor.c0, activeColor.c1, sol, alpha);
         } else if (isGlint) {
-          alpha = Math.min(0.95, depthFade + glintAlpha * 0.45);
-          width = 1.55 + glintAlpha * 0.55;
+          alpha = Math.min(0.95, alpha + glintAlpha * 0.45);
+          width = Math.max(width, 1.55 + glintAlpha * 0.55);
           stroke = mixRgb(PULSE_BASE, PULSE_SOLAR, sol, alpha);
         } else if (pulseBoost > 0.15) {
           stroke = mixRgb(PULSE_BASE, PULSE_SOLAR, sol, Math.min(0.92, alpha));
@@ -296,19 +324,23 @@ export function HyperbolicTree({
         strokeGeodesic(ctx, z1, z2, cxPx, cyPx, diskR);
       }
 
-      // Draw crisp vertices
+      // Draw crisp vertices with smooth transformed-radius fade
       for (let i = 0; i < TREE.nodes.length; i++) {
         const node = TREE.nodes[i];
         const z = transformed[i];
         const rNorm = Math.hypot(z.x, z.y);
         if (rNorm > 0.995) continue;
+        const rFade = Math.max(0, Math.min(1, (0.985 - rNorm) / 0.985));
 
         const px = cxPx + z.x * diskR;
         const py = cyPx - z.y * diskR;
         const pulseBoost =
           pulseDepth >= 0 ? Math.max(0, 1 - Math.abs(pulseDepth - node.depth) * 1.3) : 0;
-        const baseR = Math.max(0.8, (2.6 - node.depth * 0.42) * (1 - rNorm * 0.45));
-        const nodeAlpha = Math.max(0.16, 0.72 - node.depth * 0.11 + pulseBoost * 0.35 + (node.depth === 1 ? shimmer * 0.1 : 0));
+        const baseR = 0.7 + rFade * 1.9;
+        const nodeAlpha = Math.max(
+          0.12,
+          0.1 + rFade * 0.64 + pulseBoost * 0.35 + (node.depth === 1 ? shimmer * 0.1 : 0),
+        );
 
         ctx.fillStyle = mixRgb(NODE_BASE, NODE_SOLAR, sol, Math.min(0.96, nodeAlpha));
         ctx.beginPath();

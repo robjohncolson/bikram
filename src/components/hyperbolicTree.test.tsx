@@ -8,7 +8,10 @@ import {
   RIGHT_ANGLE,
   branchTravelPoint,
   buildCanonicalTree,
+  createWalkState,
   poincareGeodesic,
+  resolveTrailEdges,
+  stepWalkState,
   travelTransform,
 } from './hyperbolicMath';
 import { HyperbolicTree } from './HyperbolicTree';
@@ -105,5 +108,114 @@ describe('hyperbolic {∞, 3} tree geometry', () => {
     );
     expect(html).toContain('ht-canvas');
     expect(html).not.toContain('cf-canvas');
+  });
+
+  it('commits arrived vertices across Nadi phases, freezes on pause, and resets on idle', () => {
+    let ws = createWalkState();
+    ws = stepWalkState(ws, { stepKey: '1:0:inhale:left', plannedPhase: 'inhale', activeNostril: 'left', phaseProgress: 0.9 });
+    expect(ws.stepCount).toBe(0);
+    expect(ws.activeBranch).toBe('left');
+    expect(ws.history).toEqual([]);
+
+    // Hold commits 'left' and rests on the arrived vertex
+    ws = stepWalkState(ws, { stepKey: '1:1:hold:both', plannedPhase: 'hold', activeNostril: 'both', phaseProgress: 0.5 });
+    expect(ws.stepCount).toBe(1);
+    expect(ws.activeBranch).toBeNull();
+    expect(ws.activeProgress).toBe(0);
+    expect(ws.history).toEqual(['left']);
+
+    // Exhale right begins from that vertex; pause freezes mid-edge
+    ws = stepWalkState(ws, { stepKey: '1:2:exhale:right', plannedPhase: 'exhale', activeNostril: 'right', phaseProgress: 0.42 });
+    const paused = stepWalkState(ws, {
+      stepKey: 'idle',
+      plannedPhase: 'rest',
+      activeNostril: 'both',
+      phaseProgress: 0,
+      paused: true,
+    });
+    expect(paused).toBe(ws);
+    expect(paused.activeBranch).toBe('right');
+    expect(paused.activeProgress).toBe(0.42);
+    expect(paused.history).toEqual(['left']);
+
+    // Resume continues the same step without double-committing
+    ws = stepWalkState(ws, { stepKey: '1:2:exhale:right', plannedPhase: 'exhale', activeNostril: 'right', phaseProgress: 0.8 });
+    expect(ws.stepCount).toBe(1);
+    expect(ws.history).toEqual(['left']);
+
+    // Complete round: inhale right -> hold -> exhale left -> next inhale
+    ws = stepWalkState(ws, { stepKey: '1:3:inhale:right', plannedPhase: 'inhale', activeNostril: 'right', phaseProgress: 0.9 });
+    expect(ws.stepCount).toBe(2);
+    expect(ws.history).toEqual(['left', 'right']);
+
+    ws = stepWalkState(ws, { stepKey: '1:4:hold:both', plannedPhase: 'hold', activeNostril: 'both', phaseProgress: 0.4 });
+    expect(ws.stepCount).toBe(3);
+    expect(ws.history).toEqual(['left', 'right', 'right']);
+
+    ws = stepWalkState(ws, { stepKey: '1:5:exhale:left', plannedPhase: 'exhale', activeNostril: 'left', phaseProgress: 0.9 });
+    expect(ws.stepCount).toBe(3);
+    expect(ws.history).toEqual(['left', 'right', 'right']);
+
+    ws = stepWalkState(ws, { stepKey: '2:0:inhale:left', plannedPhase: 'inhale', activeNostril: 'left', phaseProgress: 0.1 });
+    expect(ws.stepCount).toBe(4);
+    expect(ws.history).toEqual(['left', 'right', 'right', 'left']);
+
+    // Returning to idle resets cleanly
+    const reset = stepWalkState(ws, { stepKey: 'idle', plannedPhase: 'rest', activeNostril: 'both', phaseProgress: 0 });
+    expect(reset).toEqual(createWalkState());
+  });
+
+  it('maintains exact geometric trail continuity across commit (t = 1 -> t = 0)', () => {
+    const tree = buildCanonicalTree(6);
+    const samePt = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      Math.hypot(a.x - b.x, a.y - b.y) < 1e-4;
+    const sameEdge = (
+      a1: { x: number; y: number },
+      a2: { x: number; y: number },
+      b1: { x: number; y: number },
+      b2: { x: number; y: number },
+    ) => (samePt(a1, b1) && samePt(a2, b2)) || (samePt(a1, b2) && samePt(a2, b1));
+
+    const histories: Array<Array<'left' | 'right'>> = [
+      [],
+      ['left'],
+      ['left', 'right'],
+      ['left', 'right', 'right'],
+    ];
+
+    for (const hist of histories) {
+      const oldTrail = resolveTrailEdges(tree, hist);
+      for (const branch of ['left', 'right'] as const) {
+        const nextTrail = resolveTrailEdges(tree, [...hist, branch]);
+        const nextByHop = new Map<number, number>();
+        for (const [edgeIdx, hop] of nextTrail.entries()) nextByHop.set(hop, edgeIdx);
+
+        // Active outgoing edge at t = 1 matches new hop 1 edge (origin <-> back)
+        const activeEdge = tree.edges.find((e) => e.from === 0 && e.side === branch)!;
+        const hop1Edge = tree.edges[nextByHop.get(1)!];
+        expect(
+          sameEdge(
+            travelTransform(tree.nodes[activeEdge.from].z, branch, 1),
+            travelTransform(tree.nodes[activeEdge.to].z, branch, 1),
+            tree.nodes[hop1Edge.from].z,
+            tree.nodes[hop1Edge.to].z,
+          ),
+        ).toBe(true);
+
+        // Every prior trail edge (hop k) at t = 1 matches new trail edge (hop k + 1)
+        for (const [oldIdx, oldHop] of oldTrail.entries()) {
+          const oldEdge = tree.edges[oldIdx];
+          const expectedNextEdge = tree.edges[nextByHop.get(oldHop + 1)!];
+          expect(
+            sameEdge(
+              travelTransform(tree.nodes[oldEdge.from].z, branch, 1),
+              travelTransform(tree.nodes[oldEdge.to].z, branch, 1),
+              tree.nodes[expectedNextEdge.from].z,
+              tree.nodes[expectedNextEdge.to].z,
+            ),
+          ).toBe(true);
+        }
+      }
+    }
   });
 });

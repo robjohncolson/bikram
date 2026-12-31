@@ -247,3 +247,115 @@ export function poincareGeodesic(z1: Complex, z2: Complex): GeodesicSegment {
     anticlockwise: delta < 0,
   };
 }
+
+export interface HyperbolicWalkState {
+  stepCount: number;
+  history: Array<'left' | 'right'>;
+  lastStepKey: string;
+  activeBranch: 'left' | 'right' | null;
+  activeProgress: number;
+}
+
+export interface WalkStepInput {
+  stepKey: string;
+  plannedPhase: 'inhale' | 'exhale' | 'hold' | 'rest';
+  activeNostril: 'left' | 'right' | 'both';
+  phaseProgress: number;
+  paused?: boolean;
+}
+
+export function createWalkState(): HyperbolicWalkState {
+  return {
+    stepCount: 0,
+    history: [],
+    lastStepKey: 'idle',
+    activeBranch: null,
+    activeProgress: 0,
+  };
+}
+
+/**
+ * Advances the committed vertex walk across breath phases:
+ * - While paused, preserves exact position, active branch, and history.
+ * - On rest/idle, resets cleanly to the origin vertex.
+ * - On each stepKey change away from an inhale/exhale travel step, commits that arrival
+ *   into `history` so hold and subsequent breaths begin from the arrived vertex.
+ */
+export function stepWalkState(
+  prev: HyperbolicWalkState,
+  input: WalkStepInput,
+  maxTrail = 5,
+): HyperbolicWalkState {
+  if (input.paused) return prev;
+  if (input.plannedPhase === 'rest' || input.stepKey === 'idle') {
+    return createWalkState();
+  }
+
+  const nextBranch: 'left' | 'right' | null =
+    (input.plannedPhase === 'inhale' || input.plannedPhase === 'exhale') &&
+    input.activeNostril !== 'both'
+      ? input.activeNostril === 'right'
+        ? 'right'
+        : 'left'
+      : null;
+
+  let stepCount = prev.stepCount;
+  let history = prev.history;
+
+  if (input.stepKey !== prev.lastStepKey) {
+    if (prev.activeBranch !== null) {
+      stepCount = prev.stepCount + 1;
+      history = [...prev.history, prev.activeBranch].slice(-maxTrail);
+    }
+  }
+
+  const activeProgress =
+    nextBranch !== null ? Math.max(0, Math.min(1, input.phaseProgress)) : 0;
+
+  if (
+    stepCount === prev.stepCount &&
+    history === prev.history &&
+    input.stepKey === prev.lastStepKey &&
+    nextBranch === prev.activeBranch &&
+    activeProgress === prev.activeProgress
+  ) {
+    return prev;
+  }
+
+  return {
+    stepCount,
+    history,
+    lastStepKey: input.stepKey,
+    activeBranch: nextBranch,
+    activeProgress,
+  };
+}
+
+/**
+ * Maps edge indices in `tree.edges` to hop distance behind the origin (1 = most recent edge).
+ * Looking back along `back`, a prior `'left'` turn bends toward `right`, and `'right'` toward `left`.
+ */
+export function resolveTrailEdges(
+  tree: CanonicalTree,
+  history: readonly ('left' | 'right')[],
+): Map<number, number> {
+  const map = new Map<number, number>();
+  if (history.length === 0) return map;
+
+  const firstIdx = tree.edges.findIndex((e) => e.from === 0 && e.side === 'back');
+  if (firstIdx < 0) return map;
+  map.set(firstIdx, 1);
+  let curNode = tree.edges[firstIdx].to;
+
+  for (let i = history.length - 1; i >= 1; i--) {
+    const hop = history.length - i + 1;
+    const turn = history[i];
+    const childSide: 'left' | 'right' = turn === 'left' ? 'right' : 'left';
+    const nextIdx = tree.edges.findIndex((e) => e.from === curNode && e.side === childSide);
+    if (nextIdx < 0) break;
+    map.set(nextIdx, hop);
+    curNode = tree.edges[nextIdx].to;
+  }
+
+  return map;
+}

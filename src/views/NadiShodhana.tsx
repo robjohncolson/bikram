@@ -1322,9 +1322,14 @@ export function NadiShodhana() {
           <div className="ns-flame-box">
             <HyperbolicTree
               entropy={sensors.entropy}
-              plannedPhase={running ? snap.phase : 'rest'}
-              activeNostril={running ? snap.nostril : 'both'}
-              phaseProgress={running ? snap.phaseProgress : 0}
+              plannedPhase={running || isPausedMidSession ? snap.phase : 'rest'}
+              activeNostril={running || isPausedMidSession ? snap.nostril : 'both'}
+              phaseProgress={running || isPausedMidSession ? snap.phaseProgress : 0}
+              stepKey={
+                running || isPausedMidSession
+                  ? `${snap.round}:${snap.stepIndex}:${snap.phase}:${snap.nostril}`
+                  : 'idle'
+              }
               breathSync={breathSync}
               liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
               breathDraft={sensors.breathDraft}
