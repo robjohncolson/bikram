@@ -1,4 +1,6 @@
-import type { CardHit } from '../storage';
+import { useState } from 'react';
+import { plainSessionTakeaway } from '../storage';
+import type { CardHit, ReflectStyle } from '../storage';
 import { SessionStatsPanel } from './StatsVisuals';
 import './CardTrace.css';
 
@@ -9,10 +11,12 @@ export interface CardTraceProps {
   tone?: 'surface' | 'stage';
   label?: string;
   showDate?: boolean;
+  analysisStyle?: ReflectStyle;
   onReflect?: () => void;
   reflecting?: boolean;
   reflectError?: string | null;
   onSelectPose?: () => void;
+  onDelete?: () => void;
 }
 
 const SVG_W = 320;
@@ -47,11 +51,14 @@ export function CardTrace({
   tone = 'surface',
   label,
   showDate = false,
+  analysisStyle = 'technical',
   onReflect,
   reflecting = false,
   reflectError = null,
   onSelectPose,
+  onDelete,
 }: CardTraceProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const hrSamples = hit.hrSamples ?? [];
   const prevHrSamples = previousHit?.hrSamples ?? [];
   const breathEvents = hit.breathEvents ?? [];
@@ -224,9 +231,24 @@ export function CardTrace({
         </span>
       </div>
 
-      <p className="ct-summary">{summaryParts.join(' · ')}</p>
-      {insightParts.length > 0 && <p className="ct-insights">{insightParts.join(' · ')}</p>}
-      {prevNote && <p className="ct-prev-note">{prevNote}</p>}
+      {analysisStyle === 'plain' ? (
+        (() => {
+          const takeaway = plainSessionTakeaway(hit, previousHit);
+          return (
+            <div className="ct-plain">
+              <p className="ct-plain-verdict">{takeaway.verdict}</p>
+              <p className="ct-plain-detail">{takeaway.detail}</p>
+              {takeaway.tip && <p className="ct-plain-tip">{takeaway.tip}</p>}
+            </div>
+          );
+        })()
+      ) : (
+        <>
+          <p className="ct-summary">{summaryParts.join(' · ')}</p>
+          {insightParts.length > 0 && <p className="ct-insights">{insightParts.join(' · ')}</p>}
+          {prevNote && <p className="ct-prev-note">{prevNote}</p>}
+        </>
+      )}
 
       {hasTrace && (
         <svg
@@ -308,29 +330,70 @@ export function CardTrace({
         </svg>
       )}
 
-      {(hit.hrSummary || hit.breathSummary || (hit.hrSamples?.length ?? 0) >= 8) && (
-        <SessionStatsPanel
-          hit={hit}
-          allHits={allHits ?? (previousHit ? [previousHit, hit] : [hit])}
-          tone={tone}
-        />
-      )}
+      {analysisStyle !== 'plain' &&
+        (hit.hrSummary || hit.breathSummary || (hit.hrSamples?.length ?? 0) >= 8) && (
+          <SessionStatsPanel
+            hit={hit}
+            allHits={allHits ?? (previousHit ? [previousHit, hit] : [hit])}
+            tone={tone}
+          />
+        )}
 
-      {hit.reflection ? (
-        <p className="ct-reflection">{hit.reflection}</p>
-      ) : onReflect ? (
+      {hit.reflection && <p className="ct-reflection">{hit.reflection}</p>}
+
+      {(onReflect || onDelete) && (
         <div className="ct-reflect-row">
-          <button
-            type="button"
-            className="ct-reflect-btn"
-            disabled={reflecting}
-            onClick={onReflect}
-          >
-            {reflecting ? 'Writing field note…' : 'Field note'}
-          </button>
+          {onReflect && (
+            <button
+              type="button"
+              className={hit.reflection ? 'ct-rewrite-btn' : 'ct-reflect-btn'}
+              disabled={reflecting}
+              onClick={onReflect}
+            >
+              {reflecting
+                ? analysisStyle === 'plain'
+                  ? 'Writing summary…'
+                  : 'Writing field note…'
+                : hit.reflection
+                  ? 'Rewrite'
+                  : analysisStyle === 'plain'
+                    ? 'Plain summary'
+                    : 'Field note'}
+            </button>
+          )}
+          {onDelete &&
+            (confirmDelete ? (
+              <span className="ct-delete-group">
+                <button
+                  type="button"
+                  className="ct-delete-confirm"
+                  onClick={() => {
+                    setConfirmDelete(false);
+                    onDelete();
+                  }}
+                >
+                  Remove?
+                </button>
+                <button
+                  type="button"
+                  className="ct-delete-cancel"
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancel
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="ct-delete-btn"
+                onClick={() => setConfirmDelete(true)}
+              >
+                Delete
+              </button>
+            ))}
           {reflectError && <span className="ct-reflect-err">{reflectError}</span>}
         </div>
-      ) : null}
+      )}
     </article>
   );
 }

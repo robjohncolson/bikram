@@ -6,6 +6,7 @@ import {
   compareRecentVsEarlier,
 } from '../sensors/statistics';
 import {
+  deleteCardHit,
   exportCardHitsJson,
   importCardHitsJson,
   localDateKey,
@@ -39,7 +40,16 @@ export function StatsSheet({
   initialFilter = 'all',
   initialPoseId = null,
 }: StatsSheetProps = {}) {
-  const { activeSheet, closeSheet, allHits, refreshHits, upsertHit } = useStudioChrome();
+  const {
+    activeSheet,
+    closeSheet,
+    allHits,
+    refreshHits,
+    upsertHit,
+    removeHit,
+    analysisStyle,
+    setAnalysisStyle,
+  } = useStudioChrome();
   const open = activeSheet === 'stats';
   const [filter, setFilter] = useState<FilterMode>(initialFilter);
   const [selectedPoseId, setSelectedPoseId] = useState<string | null>(
@@ -129,7 +139,13 @@ export function StatsSheet({
         return next;
       });
       try {
-        const { note } = await requestSessionReflection(hit, allHits, hitLabel(hit));
+        const { note } = await requestSessionReflection(
+          hit,
+          allHits,
+          hitLabel(hit),
+          fetch,
+          analysisStyle,
+        );
         const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
         await recordCardHit(updated).catch(() => {});
         upsertHit(updated);
@@ -141,7 +157,15 @@ export function StatsSheet({
         setReflectingId((prev) => (prev === hit.id ? null : prev));
       }
     },
-    [allHits, upsertHit],
+    [allHits, analysisStyle, upsertHit],
+  );
+
+  const handleDelete = useCallback(
+    async (id: string) => {
+      await deleteCardHit(id).catch(() => {});
+      removeHit(id);
+    },
+    [removeHit],
   );
 
   const handleExport = useCallback(async () => {
@@ -196,6 +220,22 @@ export function StatsSheet({
             26 &amp; 2 (1–26)
           </button>
         </div>
+        <div className="st-pills" role="group" aria-label="Analysis voice">
+          <button
+            type="button"
+            aria-pressed={analysisStyle === 'technical'}
+            onClick={() => setAnalysisStyle('technical')}
+          >
+            Technical
+          </button>
+          <button
+            type="button"
+            aria-pressed={analysisStyle === 'plain'}
+            onClick={() => setAnalysisStyle('plain')}
+          >
+            Plain English
+          </button>
+        </div>
         {filter === 'poses' && loggedPoses.length > 0 && (
           <div className="st-pills st-pose-chips" role="group" aria-label="Filter by posture">
             <button
@@ -240,8 +280,12 @@ export function StatsSheet({
                 mode={aggMode}
                 tone="surface"
               />
-              {sessionTest && <TTestCurveSvg test={sessionTest} tone="surface" />}
-              {scatter && <ScatterLsrlSvg dataset={scatter} tone="surface" />}
+              {analysisStyle !== 'plain' && sessionTest && (
+                <TTestCurveSvg test={sessionTest} tone="surface" />
+              )}
+              {analysisStyle !== 'plain' && scatter && (
+                <ScatterLsrlSvg dataset={scatter} tone="surface" />
+              )}
             </>
           )}
 
@@ -256,6 +300,7 @@ export function StatsSheet({
                   allHits={allHits}
                   label={hitLabel(hit)}
                   showDate
+                  analysisStyle={analysisStyle}
                   onSelectPose={
                     isBreath
                       ? () => {
@@ -268,6 +313,7 @@ export function StatsSheet({
                         }
                   }
                   onReflect={() => void handleReflect(hit)}
+                  onDelete={() => void handleDelete(hit.id)}
                   reflecting={reflectingId === hit.id}
                   reflectError={reflectErrors[hit.id] ?? null}
                 />

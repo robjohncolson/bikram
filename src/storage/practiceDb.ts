@@ -95,6 +95,16 @@ export async function getHitsByPoseId(poseId: string): Promise<CardHit[]> {
   return sortByStartedAt(hits);
 }
 
+export async function deleteCardHit(id: string): Promise<void> {
+  if (!hasIndexedDb()) {
+    memoryStore.delete(id);
+    return;
+  }
+  const db = await openDb();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  await reqToPromise(tx.objectStore(STORE_NAME).delete(id));
+}
+
 export async function clearAllCardHits(): Promise<void> {
   if (!hasIndexedDb()) {
     memoryStore.clear();

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildReflectPayload,
+  plainSessionTakeaway,
   requestSessionReflection,
   summarizeHitForReflect,
 } from './reflect';
@@ -144,5 +145,60 @@ describe('reflect helpers', () => {
     const labels = payload.statsContext?.distributions.map((d) => d.label) ?? [];
     expect(labels).toContain('Rest recovery');
     expect(labels).toContain('Peak rise');
+  });
+
+  it('builds jargon-free plain-English takeaways and passes style="plain" to reflect payload', () => {
+    const breathHit = makeHit('ns-plain', 'nadi-shodhana', 10_000, {
+      completed: true,
+      hrSummary: {
+        startBpm: 76,
+        peakBpm: 78,
+        minBpm: 68,
+        endBpm: 70,
+        settlingDeltaBpm: 6,
+        rsaAmplitudeBpm: 4.5,
+        coherence: 0.42,
+        rmssdMs: 42,
+        sampleCount: 40,
+        hasRrIntervals: true,
+        contactQuality: 'good',
+      },
+      breathSummary: {
+        heardCount: 10,
+        recommendedCount: 12,
+        confidence: 'clear',
+        micSource: 'earbud',
+        cueGated: false,
+        breathsPerMin: 5.0,
+        nostrilBalance: 'balanced',
+      },
+    });
+    const tBreath = plainSessionTakeaway(breathHit);
+    expect(tBreath.verdict).toBe('Strong, calming session');
+    const breathText = `${tBreath.verdict} ${tBreath.detail} ${tBreath.tip ?? ''}`;
+    expect(breathText).not.toMatch(/RSA|R²|RMSSD|z-score|p-value|coherence/i);
+    expect(breathText).toContain('6 bpm');
+    expect(breathText).toContain('10 of 12 breaths');
+
+    const poseHit = makeHit('hm-plain', 'half-moon', 20_000, {
+      poseOrder: 2,
+      hrSummary: {
+        startBpm: 80,
+        peakBpm: 96,
+        minBpm: 78,
+        endBpm: 84,
+        recoveryDropBpm: 12,
+        sampleCount: 30,
+        hasRrIntervals: false,
+        contactQuality: 'good',
+      },
+    });
+    const tPose = plainSessionTakeaway(poseHit);
+    expect(tPose.verdict).toBe('Strong effort & quick recovery');
+    expect(tPose.detail).toContain('+16 bpm');
+    expect(tPose.detail).toContain('12 bpm');
+
+    const plainPayload = buildReflectPayload(breathHit, [breathHit], 'Nadi Shodhana', 'plain');
+    expect(plainPayload.style).toBe('plain');
   });
 });

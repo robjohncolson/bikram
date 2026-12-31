@@ -54,6 +54,7 @@ import type {
   PersonalBreathProfile,
 } from '../sensors';
 import {
+  deleteCardHit,
   getHitsByPoseId,
   localDateKey,
   recordCardHit,
@@ -180,6 +181,8 @@ export function NadiShodhana() {
     openSheet,
     closeSheet,
     upsertHit,
+    removeHit,
+    analysisStyle,
     dubSynthEnabled,
     dubSynthVolume,
   } = useStudioChrome();
@@ -1149,7 +1152,13 @@ export function NadiShodhana() {
     });
     try {
       const label = hit.segments[0]?.label || 'Nadi Shodhana';
-      const { note } = await requestSessionReflection(hit, nadiHitsRef.current, label);
+      const { note } = await requestSessionReflection(
+        hit,
+        nadiHitsRef.current,
+        label,
+        fetch,
+        analysisStyle,
+      );
       const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
       await recordCardHit(updated).catch(() => {});
       upsertHit(updated);
@@ -1166,7 +1175,21 @@ export function NadiShodhana() {
     } finally {
       setReflectingId((prev) => (prev === hit.id ? null : prev));
     }
-  }, [upsertHit]);
+  }, [analysisStyle, upsertHit]);
+
+  const handleDeleteTrace = useCallback(
+    async (id: string) => {
+      await deleteCardHit(id).catch(() => {});
+      removeHit(id);
+      setNadiHits((prev) => {
+        const next = prev.filter((h) => h.id !== id);
+        nadiHitsRef.current = next;
+        return next;
+      });
+      setSessionTrace((prev) => (prev && prev.id === id ? null : prev));
+    },
+    [removeHit],
+  );
 
   const twilightOpacity = Math.sin(Math.min(1, kumbhakaRadiance) * Math.PI) * 0.9;
   const invertOpacity = Math.max(0, Math.min(1, (kumbhakaRadiance - 0.1) / 0.9));
@@ -1561,8 +1584,10 @@ export function NadiShodhana() {
                   previousHit={previousHitById.get(sessionTrace.id)}
                   allHits={nadiHits}
                   tone="stage"
+                  analysisStyle={analysisStyle}
                   label={`${styleMeta.name} · ${completedSummary?.completedRounds ?? snap.round} round${(completedSummary?.completedRounds ?? snap.round) === 1 ? '' : 's'}`}
                   onReflect={() => void handleReflectHit(sessionTrace)}
+                  onDelete={() => void handleDeleteTrace(sessionTrace.id)}
                   reflecting={reflectingId === sessionTrace.id}
                   reflectError={reflectErrors[sessionTrace.id] ?? null}
                 />

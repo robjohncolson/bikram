@@ -6,6 +6,7 @@ import {
   clearAllCardHits,
   clipSegmentsToDuration,
   dateKeysForWindow,
+  deleteCardHit,
   exportCardHitsJson,
   getAllCardHits,
   getHitsByDateKey,
@@ -194,5 +195,14 @@ describe('deckStats', () => {
     expect(stats.weekTotalHits).toBe(1);
     expect(stats.frontierOrder).toBe(2);
     expect(stats.lastHitByPoseId['nadi-shodhana']).toBeUndefined();
+  });
+
+  it('deletes a single session via deleteCardHit while preserving all other hits', async () => {
+    await clearAllCardHits();
+    await recordCardHit(makeHit({ id: 'keep-1', poseId: 'cobra', poseOrder: 16, dateKey: '2026-12-30' }));
+    await recordCardHit(makeHit({ id: 'drop-1', poseId: 'nadi-shodhana', poseOrder: 0, dateKey: '2026-12-30' }));
+    await deleteCardHit('drop-1');
+    const remaining = await getAllCardHits();
+    expect(remaining.map((h) => h.id)).toEqual(['keep-1']);
   });
 });

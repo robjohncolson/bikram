@@ -10,7 +10,18 @@ export type StudioSheetKind =
   | 'nadi-settings'
   | 'practice-settings';
 
+export type AnalysisStyle = 'technical' | 'plain';
+
 const DUB_SYNTH_KEY = 'bikram-dub-synth-v1';
+const ANALYSIS_STYLE_KEY = 'bikram-analysis-style-v1';
+
+function loadAnalysisStyle(): AnalysisStyle {
+  try {
+    return localStorage.getItem(ANALYSIS_STYLE_KEY) === 'plain' ? 'plain' : 'technical';
+  } catch {
+    return 'technical';
+  }
+}
 
 interface DubSynthPrefs {
   enabled: boolean;
@@ -41,6 +52,9 @@ export interface StudioChromeContextValue {
   allHits: CardHit[];
   refreshHits: () => Promise<void>;
   upsertHit: (hit: CardHit) => void;
+  removeHit: (id: string) => void;
+  analysisStyle: AnalysisStyle;
+  setAnalysisStyle: (style: AnalysisStyle) => void;
   cueGateMic: boolean;
   setCueGateMic: (v: boolean) => void;
   dubSynthEnabled: boolean;
@@ -56,6 +70,9 @@ const DEFAULT_VALUE: StudioChromeContextValue = {
   allHits: [],
   refreshHits: async () => {},
   upsertHit: () => {},
+  removeHit: () => {},
+  analysisStyle: 'technical',
+  setAnalysisStyle: () => {},
   cueGateMic: false,
   setCueGateMic: () => {},
   dubSynthEnabled: false,
@@ -70,6 +87,15 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
   const [activeSheet, setActiveSheet] = useState<StudioSheetKind>('none');
   const [allHits, setAllHits] = useState<CardHit[]>([]);
   const [cueGateMic, setCueGateMic] = useState(false);
+  const [analysisStyle, setAnalysisStyleState] = useState<AnalysisStyle>(loadAnalysisStyle);
+  const setAnalysisStyle = useCallback((style: AnalysisStyle) => {
+    setAnalysisStyleState(style);
+    try {
+      localStorage.setItem(ANALYSIS_STYLE_KEY, style);
+    } catch {
+      // storage optional
+    }
+  }, []);
   const initialDub = useMemo(() => loadDubSynthPrefs(), []);
   const [dubSynthEnabled, setDubSynthEnabled] = useState(initialDub.enabled);
   const [dubSynthVolume, setDubSynthVolumeRaw] = useState(initialDub.volume);
@@ -124,6 +150,10 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const removeHit = useCallback((id: string) => {
+    setAllHits((prev) => prev.filter((h) => h.id !== id));
+  }, []);
+
   const value = useMemo<StudioChromeContextValue>(
     () => ({
       activeSheet,
@@ -132,6 +162,9 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
       allHits,
       refreshHits,
       upsertHit,
+      removeHit,
+      analysisStyle,
+      setAnalysisStyle,
       cueGateMic,
       setCueGateMic,
       dubSynthEnabled,
@@ -146,6 +179,9 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
       allHits,
       refreshHits,
       upsertHit,
+      removeHit,
+      analysisStyle,
+      setAnalysisStyle,
       cueGateMic,
       dubSynthEnabled,
       dubSynthVolume,

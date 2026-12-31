@@ -20,6 +20,7 @@ export {
   getAllCardHits,
   getHitsByDateKey,
   getHitsByPoseId,
+  deleteCardHit,
   clearAllCardHits,
   exportCardHitsJson,
   importCardHitsJson,
@@ -34,12 +35,15 @@ export {
 } from './deckStats';
 
 export type {
+  ReflectStyle,
+  PlainTakeaway,
   ReflectSessionSummary,
   ReflectRequestPayload,
   ReflectResponseBody,
 } from './reflect';
 
 export {
+  plainSessionTakeaway,
   summarizeHitForReflect,
   buildReflectPayload,
   requestSessionReflection,

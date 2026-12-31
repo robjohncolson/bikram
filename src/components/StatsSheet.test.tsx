@@ -11,6 +11,9 @@ vi.mock('./StudioChromeContext', () => ({
     allHits: mockHitsState.current,
     refreshHits: async () => {},
     upsertHit: () => {},
+    removeHit: () => {},
+    analysisStyle: 'technical',
+    setAnalysisStyle: () => {},
     cueGateMic: false,
     setCueGateMic: () => {},
   }),
@@ -115,6 +118,9 @@ describe('StatsSheet (pose-pure 26 & 2 honesty gate)', () => {
     expect(html).not.toContain('sv-curve--t');
     expect(html).not.toContain('ts-grid');
     expect(html).toContain('class="ct-title ct-title-btn"');
+    expect(html).toContain('Technical');
+    expect(html).toContain('Plain English');
+    expect(html).toContain('Delete');
   });
 
   it('refuses pooled 26 & 2 trends/tests/scatter until a single posture chip is selected', () => {
