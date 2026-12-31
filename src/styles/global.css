@@ -42,6 +42,10 @@
   /* Pure pitch black for Trataka candle focus in both themes. */
   --trataka-bg: #000000;
 
+  /* Hyperbolic tree aligned gold (matches HyperbolicTree.tsx ALIGNED_BASE / ALIGNED_SOLAR). */
+  --tree-gold: #f5c272;
+  --tree-gold-solar: #5c2e0c;
+
   /* Progressive Sabattier solarization tokens for silent Kumbhaka holds. */
   --solar-mid: #1f1738;
   --solar-pearl: #ede9f7;
