@@ -973,4 +973,88 @@ describe('noisy-room DSP filters and YAMNet verdict mapping', () => {
       mapYamnetCategoriesToVerdict([{ categoryName: 'Silence', score: 0.2 }, { categoryName: 'Speech', score: 0.12 }], 100).label,
     ).toBe('uncertain');
   });
+
+  it('rejects highway car, wind, and HVAC noise while combining split road-noise probabilities and adapting floor upward', () => {
+    // Wind noise (microphone) must NOT classify as breath
+    expect(
+      mapYamnetCategoriesToVerdict([{ categoryName: 'Wind noise (microphone)', score: 0.55 }], 200).label,
+    ).toBe('non-breath');
+
+    // Split highway probability mass combines cleanly above 0.35 threshold
+    const splitHighway = mapYamnetCategoriesToVerdict(
+      [
+        { categoryName: 'Vehicle', score: 0.28 },
+        { categoryName: 'Car', score: 0.22 },
+        { categoryName: 'Engine', score: 0.16 },
+        { categoryName: 'Road', score: 0.14 },
+      ],
+      220,
+    );
+    expect(splitHighway.label).toBe('non-breath');
+    expect(splitHighway.confidence).toBeGreaterThanOrEqual(0.35);
+
+    // Cabin HVAC / fan noise rejects cleanly; genuine breathing stays breath
+    expect(
+      mapYamnetCategoriesToVerdict([{ categoryName: 'Air conditioning', score: 0.45 }], 240).label,
+    ).toBe('non-breath');
+    expect(
+      mapYamnetCategoriesToVerdict([{ categoryName: 'Mechanical fan', score: 0.42 }], 260).label,
+    ).toBe('non-breath');
+    expect(
+      mapYamnetCategoriesToVerdict([{ categoryName: 'Breathing', score: 0.48 }], 280).label,
+    ).toBe('breath');
+
+    // Low-frequency highway road rumble rejected in noisy cabin even without neural verdict
+    const det = createBreathDetector({ mode: 'standard', calibrationSec: 0.5 });
+    det.push(0, -30);
+    det.push(0.3, -30);
+    det.push(0.6, -30);
+    const rumble = det.push(0.9, -20, {
+      centroidHz: 320,
+      highLowRatioDb: -11,
+      flatness: 0.35,
+      harmonicity: 0.2,
+      crestFactor: 3.1,
+    });
+    expect(rumble.liveState).toBe('quiet');
+    expect(rumble.nonBreathRejected).toBe(true);
+
+    // Floor adapts upward during sustained rising highway noise rejected by neural net
+    // so a single subsequent 'uncertain' frame at the same cabin loudness stays quiet
+    const beforeFloor = rumble.floorDb;
+    let t = 1.0;
+    let lastFloor = beforeFloor;
+    for (let i = 0; i < 60; i++) {
+      const f = det.push(t, -20, {
+        flatness: 0.35,
+        harmonicity: 0.2,
+        crestFactor: 3.1,
+        neuralVerdict: {
+          label: 'non-breath',
+          breathScore: 0.04,
+          nonBreathScore: 0.58,
+          topLabel: 'Vehicle',
+          confidence: 0.58,
+          atMs: t * 1000,
+        },
+      });
+      lastFloor = f.floorDb;
+      t += 0.05;
+    }
+    expect(lastFloor).toBeGreaterThan(beforeFloor + 5);
+    const uncertainFrame = det.push(t, -20, {
+      flatness: 0.35,
+      harmonicity: 0.2,
+      crestFactor: 3.1,
+      neuralVerdict: {
+        label: 'uncertain',
+        breathScore: 0.12,
+        nonBreathScore: 0.22,
+        topLabel: 'Noise',
+        confidence: 0.22,
+        atMs: t * 1000,
+      },
+    });
+    expect(uncertainFrame.liveState).toBe('quiet');
+  });
 });

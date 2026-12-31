@@ -176,7 +176,7 @@ export function SensorsSheet() {
           <p className="sh-note">Unavailable ({sensors.neuralError}) — using DSP filters.</p>
         )}
         <p className="sh-note">
-          Runs locally on-device (YAMNet) to reject cafe speech, music &amp; clatter. Audio never leaves your device.
+          Runs locally on-device (YAMNet) to reject cafe speech, music, clatter &amp; highway/car noise. Audio never leaves your device.
         </p>
       </div>
 

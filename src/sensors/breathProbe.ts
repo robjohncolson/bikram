@@ -1,3 +1,4 @@
+import { NEURAL_NONBREATH_CONFIDENCE } from './neuralBreathClassifier';
 import type { NeuralAudioVerdict, NeuralBreathClassifier } from './neuralBreathClassifier';
 
 export type BreathProbeMode = 'standard' | 'pulse';
@@ -10,6 +11,9 @@ export const BREATH_BAND_EDGES_HZ = [60, 180, 400, 800, 1400, 2400, 4000, 6500] 
 export const VOICED_HARMONICITY_REJECT = 0.52;
 export const IMPULSE_CREST_REJECT = 7.5;
 export const TIMBRE_NONBREATH_THRESHOLD = 0.22;
+export const RUMBLE_FLOOR_DB = -34;
+export const RUMBLE_MAX_CENTROID_HZ = 480;
+export const RUMBLE_MAX_HIGHLOW_DB = -8;
 
 export interface BreathSpectralFeatures {
   centroidHz?: number;
@@ -773,10 +777,21 @@ export function createBreathDetector(
         spectral?.crestFactor !== undefined && spectral.crestFactor >= IMPULSE_CREST_REJECT;
       const isNeuralNonBreath =
         spectral?.neuralVerdict?.label === 'non-breath' &&
-        spectral.neuralVerdict.confidence >= 0.45;
-      const isRejectedNonBreath = isTonal || isVoiced || isImpulse || isNeuralNonBreath;
+        spectral.neuralVerdict.confidence >= NEURAL_NONBREATH_CONFIDENCE;
+      const isRoadRumble =
+        floorDb >= RUMBLE_FLOOR_DB &&
+        spectral?.centroidHz !== undefined &&
+        spectral.centroidHz < RUMBLE_MAX_CENTROID_HZ &&
+        spectral?.highLowRatioDb !== undefined &&
+        spectral.highLowRatioDb < RUMBLE_MAX_HIGHLOW_DB;
+      const isRejectedNonBreath =
+        isTonal || isVoiced || isImpulse || isNeuralNonBreath || isRoadRumble;
       const adaptFloor = () => {
         const rate = levelDb < floorDb ? 0.04 : 0.004;
+        floorDb += rate * (levelDb - floorDb);
+      };
+      const adaptAmbientFloor = () => {
+        const rate = levelDb < floorDb ? 0.04 : 0.025;
         floorDb += rate * (levelDb - floorDb);
       };
 
@@ -817,6 +832,8 @@ export function createBreathDetector(
         }
         if (snrDb < exitDb) {
           adaptFloor();
+        } else if (pulseArmed && (isNeuralNonBreath || isRoadRumble) && !isImpulse) {
+          adaptAmbientFloor();
         }
       } else {
         if (active === null) {
@@ -827,6 +844,8 @@ export function createBreathDetector(
             liveState = predictLivePhase(tSec, active, spectral);
           } else if (!isRejectedNonBreath && snrDb < enterDb) {
             adaptFloor();
+          } else if ((isNeuralNonBreath || isRoadRumble) && !isImpulse) {
+            adaptAmbientFloor();
           }
         } else {
           if (!isRejectedNonBreath && snrDb >= exitDb) {

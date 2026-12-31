@@ -26,6 +26,8 @@ const WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@1.5.0/was
 const YAMNET_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite';
 
+export const NEURAL_NONBREATH_CONFIDENCE = 0.35;
+
 const BREATH_TERMS = [
   'breathing',
   'sigh',
@@ -34,7 +36,6 @@ const BREATH_TERMS = [
   'snort',
   'wheeze',
   'snoring',
-  'wind noise (microphone)',
 ] as const;
 
 const NON_BREATH_TERMS = [
@@ -61,6 +62,40 @@ const NON_BREATH_TERMS = [
   'radio',
   'traffic',
   'motor vehicle',
+  'vehicle',
+  'car',
+  'truck',
+  'bus',
+  'motorcycle',
+  'rail',
+  'train',
+  'aircraft',
+  'airplane',
+  'engine',
+  'idling',
+  'accelerating',
+  'vroom',
+  'siren',
+  'horn',
+  'air brake',
+  'road',
+  'tire',
+  'skidding',
+  'wind',
+  'howl',
+  'air conditioning',
+  'mechanical fan',
+  'ventilation',
+  'hum',
+  'rumble',
+  'noise',
+  'static',
+  'hiss',
+  'whoosh',
+  'swoosh',
+  'vibration',
+  'outside, urban',
+  'environmental noise',
   'typing',
   'telephone',
   'cough',
@@ -86,7 +121,8 @@ export function mapYamnetCategoriesToVerdict(
   nowMs: number = performance.now(),
 ): NeuralAudioVerdict {
   let breathScore = 0;
-  let nonBreathScore = 0;
+  let nonBreathMax = 0;
+  let nonBreathSum = 0;
   let topLabel = '';
   let topScore = 0;
 
@@ -99,16 +135,20 @@ export function mapYamnetCategoriesToVerdict(
     if (matchesAny(cat.categoryName, BREATH_TERMS)) {
       breathScore = Math.max(breathScore, score);
     } else if (matchesAny(cat.categoryName, NON_BREATH_TERMS)) {
-      nonBreathScore = Math.max(nonBreathScore, score);
+      nonBreathMax = Math.max(nonBreathMax, score);
+      nonBreathSum += score;
     }
   }
+
+  // Combine split probability mass across co-occurring car/highway labels
+  const nonBreathScore = Math.max(nonBreathMax, Math.min(1, nonBreathSum * 0.72));
 
   let label: NeuralAudioVerdict['label'];
   let confidence: number;
   if (breathScore >= 0.25 && breathScore >= nonBreathScore * 0.85) {
     label = 'breath';
     confidence = breathScore;
-  } else if (nonBreathScore >= 0.35 && nonBreathScore > breathScore * 1.4) {
+  } else if (nonBreathScore >= NEURAL_NONBREATH_CONFIDENCE && nonBreathScore > breathScore * 1.4) {
     label = 'non-breath';
     confidence = nonBreathScore;
   } else {

@@ -43,6 +43,7 @@ import type {
 } from '../pacer';
 import {
   BREATH_BAND_COUNT,
+  NEURAL_NONBREATH_CONFIDENCE,
   TIMBRE_NONBREATH_THRESHOLD,
   breathTimbreSimilarity,
   buildProfileFromLabeledSamples,
@@ -506,7 +507,8 @@ export function NadiShodhana() {
           : null;
       const timbreMismatch = timbreSim !== null && timbreSim < TIMBRE_NONBREATH_THRESHOLD;
       const neuralNonBreath =
-        frame.neuralVerdict?.label === 'non-breath' && frame.neuralVerdict.confidence >= 0.45;
+        frame.neuralVerdict?.label === 'non-breath' &&
+        frame.neuralVerdict.confidence >= NEURAL_NONBREATH_CONFIDENCE;
       breathNonBreathRef.current = Boolean(
         frame.nonBreathRejected || timbreMismatch || neuralNonBreath,
       );

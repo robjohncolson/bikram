@@ -36,6 +36,9 @@ export {
   VOICED_HARMONICITY_REJECT,
   IMPULSE_CREST_REJECT,
   TIMBRE_NONBREATH_THRESHOLD,
+  RUMBLE_FLOOR_DB,
+  RUMBLE_MAX_CENTROID_HZ,
+  RUMBLE_MAX_HIGHLOW_DB,
   isLikelyBluetoothMic,
   computeBandSpectralFeatures,
   computePitchHarmonicity,
@@ -58,6 +61,7 @@ export type {
 } from './neuralBreathClassifier';
 
 export {
+  NEURAL_NONBREATH_CONFIDENCE,
   mapYamnetCategoriesToVerdict,
   createNeuralBreathClassifier,
 } from './neuralBreathClassifier';
