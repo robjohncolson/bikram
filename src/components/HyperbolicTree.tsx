@@ -27,6 +27,7 @@ export interface HyperbolicTreeProps {
   solarize?: number;
   paused?: boolean;
   size?: number;
+  fill?: boolean;
 }
 
 const TREE = buildCanonicalTree(6);
@@ -128,6 +129,7 @@ export function HyperbolicTree({
   solarize = 0,
   paused = false,
   size = 340,
+  fill = false,
 }: HyperbolicTreeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const walkStateRef = useRef<HyperbolicWalkState>(createWalkState());
@@ -372,13 +374,16 @@ export function HyperbolicTree({
         if (nodeAlpha < 0.015) continue;
 
         if (pulseBoost > 0.12) {
-          const haloR = (baseR + 2.5) * 2.4;
-          const haloGrad = ctx.createRadialGradient(px, py, 0, px, py, haloR);
-          haloGrad.addColorStop(0, mixRgb(PULSE_BASE, PULSE_SOLAR, sol, 0.22 * pulseBoost));
-          haloGrad.addColorStop(1, mixRgb(PULSE_BASE, PULSE_SOLAR, sol, 0));
-          ctx.fillStyle = haloGrad;
+          const outerHaloR = (baseR + 2.5) * 2.1;
+          ctx.fillStyle = mixRgb(PULSE_BASE, PULSE_SOLAR, sol, 0.11 * pulseBoost);
           ctx.beginPath();
-          ctx.arc(px, py, haloR, 0, Math.PI * 2);
+          ctx.arc(px, py, outerHaloR, 0, Math.PI * 2);
+          ctx.fill();
+
+          const midHaloR = (baseR + 1.6) * 1.45;
+          ctx.fillStyle = mixRgb(PULSE_BASE, PULSE_SOLAR, sol, 0.2 * pulseBoost);
+          ctx.beginPath();
+          ctx.arc(px, py, midHaloR, 0, Math.PI * 2);
           ctx.fill();
         }
 
@@ -435,13 +440,15 @@ export function HyperbolicTree({
     };
   }, [entropy, size, paused]);
 
+  const dimStyle = fill ? { width: '100%', height: '100%' } : { width: size, height: size };
+
   return (
-    <div className="ht-wrap" style={{ width: size, height: size }}>
+    <div className="ht-wrap" style={dimStyle}>
       <canvas
         ref={canvasRef}
         className="ht-canvas"
         aria-hidden="true"
-        style={{ width: size, height: size }}
+        style={dimStyle}
       />
     </div>
   );

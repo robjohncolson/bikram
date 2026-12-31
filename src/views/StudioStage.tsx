@@ -16,9 +16,11 @@ import type { SparkleSync } from '../components/sparklesEngine';
 import { PoseMotion } from '../components/PoseMotion';
 import { holdUntilLoaded } from '../components/rigFallback';
 import type { ClassSnapshot } from '../pacer';
-import { useSensors } from '../sensors';
-import type { BreathLiveState } from '../sensors';
+import { createPhysicalEntropySource } from '../sensors';
+import type { BreathLiveState, PhysicalEntropySource } from '../sensors';
 import './StudioStage.css';
+
+const FALLBACK_ENTROPY = createPhysicalEntropySource();
 
 export interface StudioStageProps {
   snapshot: ClassSnapshot;
@@ -30,6 +32,7 @@ export interface StudioStageProps {
   breathLiveState?: BreathLiveState | null;
   breathDraft?: number;
   heartPaceLabel?: string | null;
+  entropy?: PhysicalEntropySource;
   onTogglePause: () => void;
   onToggleMute: () => void;
   onBack: () => void;
@@ -116,6 +119,7 @@ export function StudioStage({
   breathLiveState = null,
   breathDraft = 0,
   heartPaceLabel = null,
+  entropy = FALLBACK_ENTROPY,
   onTogglePause,
   onToggleMute,
   onBack,
@@ -124,7 +128,6 @@ export function StudioStage({
 }: StudioStageProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const chrome = useStudioChrome();
-  const { entropy } = useSensors();
   const stageRef = useRef<number>(stageSize());
   const [, bumpStage] = useReducer((n: number) => n + 1, 0);
 
@@ -416,7 +419,8 @@ export function StudioStage({
               breathDraft={breathDraft}
               warmth={breathWarmth}
               paused={paused}
-              size={stage}
+              size={Math.min(stage, 360)}
+              fill
             />
           </div>
           {hrPeriodSec !== null && (

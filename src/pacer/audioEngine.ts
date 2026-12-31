@@ -81,6 +81,7 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
   let nextBeatSec = 0;
   let nextEventIdx = 0;
   let completed = false;
+  let lastResumeAttemptWall = -Infinity;
 
   function whenForTimelineSec(tlSec: number): number {
     return anchorAudioTime + (tlSec - anchorTimelineSec) / tempoRate;
@@ -212,7 +213,7 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
     const fEnd = inhale ? (is8020 ? 293.66 : 261.63) : is8020 ? 246.94 : 196.0;
     const attack = inhale ? Math.min(0.9, span * (is8020 ? 0.25 : 0.4)) : Math.min(0.45, span * 0.2);
     const release = Math.max(0.35, span - attack);
-    const peak = is8020 ? 0.24 : 0.22;
+    const peak = is8020 ? 0.32 : 0.3;
 
     const osc = trackNode(ctx.createOscillator());
     const gain = ctx.createGain();
@@ -359,10 +360,25 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
 
   function schedule() {
     if (state !== 'running' || !timeline || !ctx) return;
-    if (ctx.state && ctx.state !== 'running') return;
+    const nowWall = wallNow();
+    if (ctx.state && ctx.state !== 'running') {
+      if (nowWall - lastResumeAttemptWall >= 0.5) {
+        lastResumeAttemptWall = nowWall;
+        void ctx.resume?.().catch(() => {});
+      }
+      const wallSec = Math.max(
+        0,
+        Math.min(timeline.totalSec, anchorTimelineSec + (nowWall - anchorWallTime) * tempoRate),
+      );
+      if (wallSec >= timeline.totalSec && !completed) {
+        completed = true;
+        stop();
+        opts.onComplete?.();
+      }
+      return;
+    }
 
     const now = ctx.currentTime;
-    const nowWall = wallNow();
     const wallElapsed = nowWall - anchorWallTime;
     const audioElapsed = now - anchorAudioTime;
 
@@ -453,6 +469,12 @@ export function createClassAudioEngine(opts: ClassAudioEngineOptions = {}): Clas
     if (!timeline || state === 'idle') return 0;
     if (state === 'paused' || state === 'stopped') return pausedAtSec;
     if (!ctx) return pausedAtSec;
+    if (ctx.state && ctx.state !== 'running') {
+      return Math.max(
+        0,
+        Math.min(timeline.totalSec, anchorTimelineSec + (wallNow() - anchorWallTime) * tempoRate),
+      );
+    }
     return Math.max(
       0,
       Math.min(timeline.totalSec, anchorTimelineSec + (ctx.currentTime - anchorAudioTime) * tempoRate),

@@ -1592,6 +1592,7 @@ export function Practice() {
             breathLiveState={sensors.micActive ? sensors.breathLiveState : null}
             breathDraft={sensors.micActive ? sensors.breathDraft : 0}
             heartPaceLabel={prefs.paceMode === 'heart' ? heartPaceLabel : null}
+            entropy={sensors.entropy}
             onTogglePause={togglePause}
             onToggleMute={toggleMute}
             onBack={() => skipPose(-1)}

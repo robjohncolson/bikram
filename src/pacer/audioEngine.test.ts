@@ -206,4 +206,68 @@ describe('createClassAudioEngine', () => {
 
     engine.dispose();
   });
+
+  it('advances along wall clock and retries resume when AudioContext is suspended', () => {
+    let time = 10;
+    let state: AudioContextState = 'suspended';
+    const resume = vi.fn(() => Promise.resolve());
+    const startedOsc: number[] = [];
+    const makeParam = (initial = 1) => ({
+      value: initial,
+      setValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+      cancelScheduledValues: vi.fn(),
+    });
+    const fakeCtx = {
+      get currentTime() {
+        return time;
+      },
+      get state() {
+        return state;
+      },
+      destination: {},
+      resume,
+      close: vi.fn().mockResolvedValue(undefined),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      createGain: () => ({ gain: makeParam(1), connect: vi.fn() }),
+      createOscillator: () => ({
+        type: 'sine',
+        frequency: makeParam(440),
+        connect: vi.fn(),
+        onended: null as (() => void) | null,
+        start: (when = 0) => startedOsc.push(when),
+        stop: vi.fn(),
+      }),
+    } as unknown as AudioContext;
+
+    let wall = 50;
+    const timeline = compileClassTimeline(SHORT_CLASS, { beatsPerBar: 6 });
+    const engine = createClassAudioEngine({
+      wallNow: () => wall,
+      createContext: () => fakeCtx,
+    });
+
+    engine.start(timeline, 0);
+    // Wall clock moves 2.5s while AudioContext stays suspended and currentTime stays frozen
+    wall += 2.5;
+    vi.advanceTimersByTime(600);
+    expect(engine.currentSeconds()).toBeCloseTo(2.5, 2);
+    expect(resume.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(startedOsc.length).toBe(0);
+
+    // Once AudioContext resumes, stall recovery resyncs clock and breath swells play
+    state = 'running';
+    wall += 0.1;
+    vi.advanceTimersByTime(100);
+    expect(engine.currentSeconds()).toBeCloseTo(2.6, 1);
+
+    // Advance to 5.9s so the 6.0s breath swell enters the 200ms lookahead window
+    time += 3.3;
+    wall += 3.3;
+    vi.advanceTimersByTime(100);
+    expect(startedOsc.length).toBeGreaterThan(0);
+    engine.dispose();
+  });
 });

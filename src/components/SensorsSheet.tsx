@@ -16,12 +16,13 @@ const ENTROPY_LABEL: Record<EntropySourceKind, string> = {
 
 export function SensorsSheet() {
   const sensors = useSensors();
+  const { refreshMics } = sensors;
   const chrome = useStudioChrome();
   const open = chrome.activeSheet === 'sensors';
 
   useEffect(() => {
-    if (open) void sensors.refreshMics();
-  }, [open, sensors]);
+    if (open) void refreshMics();
+  }, [open, refreshMics]);
 
   return (
     <DrawerSheet

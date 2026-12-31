@@ -432,7 +432,12 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
   const refreshMics = useCallback(async () => {
     try {
       const inputs = await listAudioInputs();
-      setAvailableMics(inputs);
+      setAvailableMics((prev) =>
+        prev.length === inputs.length &&
+        prev.every((d, i) => d.deviceId === inputs[i].deviceId && d.label === inputs[i].label)
+          ? prev
+          : inputs,
+      );
       return inputs;
     } catch {
       return [] as AudioInputDevice[];
