@@ -367,6 +367,8 @@ export function StudioStage({
         warmth={breathWarmth}
         iridescence={poseRadiance}
         solarize={poseRadiance}
+        holdTier={Math.floor(poseRadiance * 3.99)}
+        liveBpm={liveBpm}
         phaseKey={pranaPhaseKey}
         paused={paused}
         size={Math.round(stage * 1.2)}

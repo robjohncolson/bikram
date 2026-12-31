@@ -2,8 +2,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BreathSparkles } from './BreathSparkles';
 import {
-  PRANA_BASE_FREQ_HZ,
-  PRANA_HARMONIC_432_HZ,
+  MAX_FRACTAL_CIRCLES,
+  MAX_FRACTAL_DUST,
+  MAX_FRACTAL_SEGMENTS,
+  MAX_HOPF_FIBERS,
   SPARKLE_BLOOM_AGE,
   SPARKLE_BROWNIAN_LEASH_PX,
   SPARKLE_COUNTER_DECAY_RATE,
@@ -21,10 +23,14 @@ import {
   createPhaseVerdictState,
   createPoseSolarizeState,
   deterministicPranaSeat,
-  evalStarHarmonicTwinkle,
+  evalHopfStarTwinkle,
+  evalPursuitSpiralSegments,
   fnv1a32,
-  harmonicTier432,
-  starHarmonic432,
+  hopfAngularVelocity,
+  hopfFiberPoint,
+  hopfProjectToS2,
+  projectHopfFiberRing,
+  screenToHopfBase,
   stepBreathWarmth,
   stepHoldCharge,
   stepKumbhakaRadiance,
@@ -1598,46 +1604,50 @@ describe('sparklesEngine', () => {
     expect(inactive).toBe(0);
   });
 
-  it('progresses up the 432 Hz harmonic ladder as calm twinkling and retracts star trails during Kumbhaka', () => {
-    expect(PRANA_BASE_FREQ_HZ).toBe(432);
-    expect(PRANA_HARMONIC_432_HZ.length).toBeGreaterThanOrEqual(8);
-    const ratios = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 2, 5 / 2, 3, 4];
-    for (const f of PRANA_HARMONIC_432_HZ) {
-      expect(f).toBeGreaterThan(0);
-      expect(f).toBeLessThan(30);
-      const octFolded = (f * 128) / PRANA_BASE_FREQ_HZ;
-      expect(ratios.some((r) => Math.abs(octFolded - r) < 1e-6)).toBe(true);
+  it('lifts stars onto S³ → S² via Hopf fibration with ψ-invariant projection and coherent spiral twinkle', () => {
+    // Center maps to north pole θ = 0; radius R = 0.36 * minDim maps to equator θ = π/2
+    const center = screenToHopfBase(200, 400, 400, 800);
+    expect(center.theta).toBeCloseTo(0, 6);
+    const R = 400 * 0.36;
+    const eq = screenToHopfBase(200 + R, 400, 400, 800);
+    expect(eq.theta).toBeCloseTo(Math.PI * 0.5, 6);
+    expect(eq.phi).toBeCloseTo(0, 6);
+
+    // Every fiber point lies on unit S³ and projects to the same point on S² for all ψ
+    const baseProj = hopfProjectToS2(hopfFiberPoint(1.1, 0.7, 0));
+    for (const psi of [0, 0.6, 1.9, 3.14, 5.2]) {
+      const p = hopfFiberPoint(1.1, 0.7, psi);
+      const normSq = p.x1 * p.x1 + p.x2 * p.x2 + p.x3 * p.x3 + p.x4 * p.x4;
+      expect(normSq).toBeCloseTo(1, 6);
+      const proj = hopfProjectToS2(p);
+      expect(proj.sx).toBeCloseTo(baseProj.sx, 6);
+      expect(proj.sy).toBeCloseTo(baseProj.sy, 6);
+      expect(proj.sz).toBeCloseTo(baseProj.sz, 6);
     }
 
-    // Tier 0 starts on lowest harmonic with focusScale === 1; frequency rises & focusScale narrows
-    const t0 = harmonicTier432(0);
-    expect(t0.freqHz).toBe(PRANA_HARMONIC_432_HZ[0]);
-    expect(t0.focusScale).toBe(1);
-    for (let i = 1; i < PRANA_HARMONIC_432_HZ.length; i++) {
-      const prev = harmonicTier432(i - 1);
-      const cur = harmonicTier432(i);
-      expect(cur.freqHz).toBeGreaterThan(prev.freqHz);
-      expect(cur.focusScale).toBeLessThan(prev.focusScale);
-    }
-
-    // Twinkle depth narrows as harmonic tier rises, keeping wave/glint strictly in [0, 1]
-    const seed = fnv1a32('star-432');
-    const tw0 = evalStarHarmonicTwinkle(seed, 0.17, 1.2, 0);
-    const tw1 = evalStarHarmonicTwinkle(seed, 0.17, 1.2, 1);
-    const tw4 = evalStarHarmonicTwinkle(seed, 0.17, 1.2, 4);
-    const tw9 = evalStarHarmonicTwinkle(seed, 0.17, 1.2, 9);
-    expect(tw0.freqHz).toBe(PRANA_HARMONIC_432_HZ[0]);
-    expect(tw9.freqHz).toBe(PRANA_HARMONIC_432_HZ[9]);
-    expect(tw0.depth).toBeGreaterThan(tw1.depth);
-    expect(tw1.depth).toBeGreaterThan(tw4.depth);
-    expect(tw4.depth).toBeGreaterThan(tw9.depth);
-    for (const tw of [tw0, tw1, tw4, tw9]) {
+    // Coherent wave produces bounded [0, 1] outputs, varies smoothly by φ, and steps winding with holdTier
+    const a = evalHopfStarTwinkle({ x: 340, y: 400, width: 400, height: 800, psi: 0.9, holdCharge: 0.8, holdTier: 0 });
+    const b = evalHopfStarTwinkle({ x: 60, y: 400, width: 400, height: 800, psi: 0.9, holdCharge: 0.8, holdTier: 0 });
+    const t2 = evalHopfStarTwinkle({ x: 340, y: 400, width: 400, height: 800, psi: 0.9, holdCharge: 0.8, holdTier: 2 });
+    expect(a.wave).not.toBeCloseTo(b.wave, 2);
+    expect(a.huePhase).not.toBeCloseTo(b.huePhase, 2);
+    expect(t2.winding).toBeGreaterThan(a.winding);
+    expect(t2.depth).toBeLessThan(a.depth);
+    for (const tw of [a, b, t2]) {
+      expect(Number.isFinite(tw.wave)).toBe(true);
       expect(tw.wave).toBeGreaterThanOrEqual(0);
       expect(tw.wave).toBeLessThanOrEqual(1);
       expect(tw.glint).toBeGreaterThanOrEqual(0);
       expect(tw.glint).toBeLessThanOrEqual(1);
+      expect(tw.depth).toBeGreaterThanOrEqual(0);
+      expect(tw.depth).toBeLessThanOrEqual(1);
     }
-    expect(starHarmonic432(seed, 2).freqHz).toBe(PRANA_HARMONIC_432_HZ[2]);
+
+    // Angular velocity responds to liveBpm and slows during holds
+    expect(hopfAngularVelocity(null, 'inhale', 0)).toBeCloseTo(0.75, 5);
+    expect(hopfAngularVelocity(90, 'inhale', 0)).toBeGreaterThan(hopfAngularVelocity(60, 'inhale', 0));
+    expect(hopfAngularVelocity(60, 'hold', 0)).toBeLessThan(hopfAngularVelocity(60, 'inhale', 0));
+    expect(hopfAngularVelocity(60, 'hold', 3)).toBeGreaterThan(hopfAngularVelocity(60, 'hold', 0));
 
     // Ghost trails are full during breathing and retract during Kumbhaka
     expect(computeTrailStrength(0)).toBe(1);
@@ -1646,12 +1656,13 @@ describe('sparklesEngine', () => {
     expect(computeTrailStrength(1)).toBeCloseTo(0.12, 5);
   });
 
-  it('builds a real-time multi-depth Kumbhaka fractal anchored on every living star within the mobile segment cap', () => {
+  it('builds a progressive holdTier Kumbhaka fractal ladder anchored on every living star within mobile caps', () => {
     expect(buildKumbhakaFractal([], { width: 400, height: 800, seed: 42 }).segments).toEqual([]);
 
-    // Works cleanly with 1–2 early stars and still anchors them
+    // Works cleanly with 1–2 early stars and still anchors them at depth 0
     const solo = [{ x: 100, y: 180 }];
     const soloFrac = buildKumbhakaFractal(solo, { width: 400, height: 800, seed: 7, holdTier: 0 });
+    expect(soloFrac.mode).toBe('sierpinski');
     expect(soloFrac.maxDepth).toBeGreaterThanOrEqual(2);
     const soloD0 = soloFrac.segments.filter((s) => s.depth === 0);
     expect(
@@ -1662,13 +1673,15 @@ describe('sparklesEngine', () => {
       ),
     ).toBe(true);
 
-    // Every star appears as an exact depth-0 endpoint; respects <= 420 segment mobile budget
     const stars = Array.from({ length: 12 }, (_, i) => {
       const a = (i / 12) * Math.PI * 2;
       return { x: 200 + Math.cos(a) * 140, y: 400 + Math.sin(a) * 260 };
     });
-    const frac = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 2 });
-    const d0 = frac.segments.filter((s) => s.depth === 0);
+
+    // Tier 0: Sierpiński medial-triangle subdivision
+    const f0 = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 0 });
+    expect(f0.mode).toBe('sierpinski');
+    const d0 = f0.segments.filter((s) => s.depth === 0);
     for (const st of stars) {
       const connected = d0.some(
         (s) =>
@@ -1677,17 +1690,56 @@ describe('sparklesEngine', () => {
       );
       expect(connected).toBe(true);
     }
-    expect(frac.maxDepth).toBeGreaterThanOrEqual(2);
-    expect(frac.segments.length).toBeLessThanOrEqual(420);
-    expect(frac.vertices.length).toBeGreaterThan(0);
+    expect(f0.maxDepth).toBeGreaterThanOrEqual(2);
+    expect(f0.segments.length).toBeLessThanOrEqual(MAX_FRACTAL_SEGMENTS);
+    expect(f0.vertices.length).toBeGreaterThan(0);
 
-    // Heavy star field (30 stars) still stays strictly inside the segment budget
+    // Tier 1: Whirling pursuit spirals (live breathing helper responds to ratio)
+    const f1 = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 1 });
+    expect(f1.mode).toBe('pursuit');
+    expect(f1.triangles.length).toBeGreaterThan(0);
+    const pLow = evalPursuitSpiralSegments(f1.triangles, 0.1, 6, 460);
+    const pHigh = evalPursuitSpiralSegments(f1.triangles, 0.22, 6, 460);
+    expect(pLow.length).toBeGreaterThan(0);
+    expect(pHigh.length).toBeGreaterThan(0);
+    expect(pLow[0].x1).not.toBeCloseTo(pHigh[0].x1, 2);
+
+    // Tier 2: Apollonian tangent circle packing + IFS chaos-game pixel dust
+    const f2 = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 2 });
+    expect(f2.mode).toBe('apollonian');
+    expect(f2.circles.length).toBeGreaterThan(0);
+    expect(f2.circles.length).toBeLessThanOrEqual(MAX_FRACTAL_CIRCLES);
+    for (const c of f2.circles) {
+      expect(c.r).toBeGreaterThan(0);
+      expect(Number.isFinite(c.cx) && Number.isFinite(c.cy)).toBe(true);
+    }
+    expect(f2.dust.length).toBeGreaterThan(0);
+    expect(f2.dust.length).toBeLessThanOrEqual(MAX_FRACTAL_DUST);
+
+    // Tier 3+: Projected S¹ Hopf Villarceau fiber rings + dust + finite ring projection
+    const f3 = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 3 });
+    expect(f3.mode).toBe('hopf');
+    expect(f3.fibers.length).toBeGreaterThan(0);
+    expect(f3.fibers.length).toBeLessThanOrEqual(MAX_HOPF_FIBERS);
+    expect(f3.dust.length).toBeGreaterThan(0);
+    const ring = projectHopfFiberRing(f3.fibers[0], 1.23, { width: 400, height: 800 });
+    expect(ring.points).toHaveLength(36);
+    for (const pt of ring.points) {
+      expect(Number.isFinite(pt.x) && Number.isFinite(pt.y)).toBe(true);
+    }
+    expect(Number.isFinite(ring.bead.x) && Number.isFinite(ring.bead.y)).toBe(true);
+
+    // Heavy star field (30 stars) stays strictly inside every mobile cap
     const crowded = Array.from({ length: 30 }, (_, i) => ({
       x: 40 + (i % 6) * 60,
       y: 80 + Math.floor(i / 6) * 140,
     }));
     const crowdedFrac = buildKumbhakaFractal(crowded, { width: 400, height: 800, seed: 123, holdTier: 4 });
-    expect(crowdedFrac.segments.length).toBeLessThanOrEqual(420);
+    expect(crowdedFrac.mode).toBe('hopf');
+    expect(crowdedFrac.segments.length).toBeLessThanOrEqual(MAX_FRACTAL_SEGMENTS);
+    expect(crowdedFrac.circles.length).toBeLessThanOrEqual(MAX_FRACTAL_CIRCLES);
+    expect(crowdedFrac.dust.length).toBeLessThanOrEqual(MAX_FRACTAL_DUST);
+    expect(crowdedFrac.fibers.length).toBeLessThanOrEqual(MAX_HOPF_FIBERS);
   });
 
   it('keeps hold verdict aligned under steady background noise and counter on real breath loudness', () => {
@@ -1820,6 +1872,8 @@ describe('BreathSparkles', () => {
         fullscreen
         iridescence={0.8}
         solarize={0.8}
+        holdTier={3}
+        liveBpm={64}
         plannedPhase="inhale"
         breathSync="aligned"
         size={320}

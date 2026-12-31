@@ -1274,6 +1274,7 @@ export function NadiShodhana() {
         iridescence={kumbhakaRadiance}
         solarize={kumbhakaRadiance}
         holdTier={kumbhakaCount}
+        liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
         phaseKey={warmthPhaseKey}
         paused={isPausedMidSession}
         size={380}
