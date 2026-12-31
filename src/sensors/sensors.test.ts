@@ -577,6 +577,56 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     const withJet = computeBandSpectralFeatures(jetDb, sampleRate, fftSize, floor);
     expect(withJet.bandLevelDb!).toBeGreaterThan(steady.bandLevelDb! + 6);
   });
+
+  it('suppresses steady 60-400 Hz vibration-plate hum while preserving breath turbulence above it', () => {
+    const sampleRate = 48000;
+    const fftSize = 2048;
+    const binHz = sampleRate / fftSize;
+    const bins = fftSize / 2;
+
+    const plateDb = new Float32Array(bins).fill(-82);
+    for (let i = 0; i < bins; i++) {
+      const f = i * binHz;
+      if (f >= 60 && f < 400) plateDb[i] = -38;
+    }
+    const floor = computeBandSpectralFeatures(plateDb, sampleRate, fftSize).rawBandPower;
+    const plateOnly = computeBandSpectralFeatures(plateDb, sampleRate, fftSize, floor);
+
+    // Slight plate surge (+2 dB in 180-400 Hz) shouldn't spike heavily; broadband breath (500-4500 Hz) does
+    const breathOnPlate = new Float32Array(plateDb);
+    for (let i = 0; i < bins; i++) {
+      const f = i * binHz;
+      if (f >= 500 && f <= 4500) breathOnPlate[i] = -46;
+    }
+    const withBreath = computeBandSpectralFeatures(breathOnPlate, sampleRate, fftSize, floor);
+    expect(withBreath.bandLevelDb!).toBeGreaterThan(plateOnly.bandLevelDb! + 6);
+  });
+
+  it('absorbs sustained background hum (>9.5s) back into floorDb without firing a false breath', () => {
+    const d = createBreathDetector({ mode: 'standard', calibrationSec: 1 });
+    d.push(0, -65);
+    d.push(1, -65);
+
+    // Machine turns on steadily at -57 dB (+8 dB above old floor)
+    let last = d.push(2.0, -57, { centroidHz: 350, flatness: 0.35 });
+    for (let t = 2.5; t <= 12.0; t += 0.5) {
+      last = d.push(t, -57, { centroidHz: 350, flatness: 0.35 });
+    }
+    expect(last.liveState).toBe('quiet');
+    expect(last.inhaleCount).toBe(0);
+    expect(last.exhaleCount).toBe(0);
+    expect(last.floorDb).toBeGreaterThanOrEqual(-58);
+
+    // Sub-enter ambient rumble slowly adapts floor upward too
+    const d2 = createBreathDetector({ mode: 'standard', calibrationSec: 1 });
+    d2.push(0, -65);
+    d2.push(1, -65);
+    let r = d2.push(2, -61.5, { centroidHz: 300, flatness: 0.4 });
+    for (let t = 2.2; t <= 12; t += 0.2) {
+      r = d2.push(t, -61.5, { centroidHz: 300, flatness: 0.4 });
+    }
+    expect(r.floorDb).toBeGreaterThan(-64.5);
+  });
 });
 
 describe('isLikelyBluetoothMic', () => {

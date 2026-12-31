@@ -125,6 +125,8 @@ export interface KumbhakaRadianceState {
   holdDurationSec: number;
   holdQuietSec: number;
   holdNoiseSec: number;
+  recentBreathLevelDb: number | null;
+  recentBreathSnrDb: number | null;
   stillHoldsCompleted: number;
   radiance: number;
 }
@@ -137,6 +139,8 @@ export interface KumbhakaRadianceInput {
   stepDurationSec?: number;
   dt?: number;
   liveState: 'calibrating' | 'quiet' | 'inhaling' | 'exhaling' | 'pulse' | null;
+  levelDb?: number;
+  snrDb?: number;
   graceSec?: number;
 }
 
@@ -149,16 +153,18 @@ export function createKumbhakaRadianceState(): KumbhakaRadianceState {
     holdDurationSec: 0,
     holdQuietSec: 0,
     holdNoiseSec: 0,
+    recentBreathLevelDb: null,
+    recentBreathSnrDb: null,
     stillHoldsCompleted: 0,
     radiance: 0,
   };
 }
 
 /**
- * Tracks consecutive silent Kumbhaka holds using duration-scaled grace and
- * accumulated quiet vs. noise duration. Live shimmer ramps smoothly from
- * actual quiet time (never flashing before stillness is heard).
- * Builds `radiance` progressively in [0, 1] across 4 silent holds.
+ * Tracks consecutive breath-absent Kumbhaka holds using duration-scaled grace,
+ * accumulated quiet vs. breath duration, and a relative loudness/SNR drop
+ * against the user's own active breathing so steady background noise (such as
+ * a vibration plate) does not disqualify an actual hold.
  */
 export function stepKumbhakaRadiance(
   state: KumbhakaRadianceState,
@@ -176,6 +182,8 @@ export function stepKumbhakaRadiance(
     holdDurationSec,
     holdQuietSec,
     holdNoiseSec,
+    recentBreathLevelDb,
+    recentBreathSnrDb,
   } = state;
   const isNewPhase = input.phaseKey !== state.phaseKey;
 
@@ -201,6 +209,28 @@ export function stepKumbhakaRadiance(
   const holdDur = Math.max(1.0, input.stepDurationSec ?? 4);
   const grace = input.graceSec ?? Math.min(1.0, Math.max(0.35, holdDur * 0.28));
 
+  if (
+    (input.plannedPhase === 'inhale' || input.plannedPhase === 'exhale') &&
+    (input.liveState === 'inhaling' || input.liveState === 'exhaling')
+  ) {
+    if (
+      typeof input.levelDb === 'number' &&
+      Number.isFinite(input.levelDb) &&
+      (input.snrDb === undefined || input.snrDb >= 4)
+    ) {
+      recentBreathLevelDb =
+        recentBreathLevelDb === null
+          ? input.levelDb
+          : recentBreathLevelDb * 0.92 + input.levelDb * 0.08;
+    }
+    if (typeof input.snrDb === 'number' && Number.isFinite(input.snrDb) && input.snrDb >= 4) {
+      recentBreathSnrDb =
+        recentBreathSnrDb === null
+          ? input.snrDb
+          : recentBreathSnrDb * 0.92 + input.snrDb * 0.08;
+    }
+  }
+
   if (input.plannedPhase === 'hold') {
     const prevElapsed = !isNewPhase && inHold ? holdElapsedSec : 0;
     const prevDur = !isNewPhase && inHold ? holdDurationSec : 0;
@@ -217,10 +247,24 @@ export function stepKumbhakaRadiance(
     holdNoiseSec = prevNoise;
 
     if (input.stepElapsedSec >= grace) {
-      if (input.liveState === 'inhaling' || input.liveState === 'exhaling') {
-        holdNoiseSec += safeDt;
-      } else if (input.liveState === 'quiet') {
+      if (input.liveState === 'quiet') {
         holdQuietSec += safeDt;
+      } else if (input.liveState === 'inhaling' || input.liveState === 'exhaling') {
+        const droppedBelowBreath =
+          typeof input.levelDb === 'number' &&
+          Number.isFinite(input.levelDb) &&
+          recentBreathLevelDb !== null &&
+          input.levelDb <= recentBreathLevelDb - 3.5;
+        const weakAmbientRipple =
+          typeof input.snrDb === 'number' &&
+          Number.isFinite(input.snrDb) &&
+          recentBreathSnrDb !== null &&
+          input.snrDb <= Math.min(5.5, recentBreathSnrDb * 0.45);
+        if (droppedBelowBreath || weakAmbientRipple) {
+          holdQuietSec += safeDt;
+        } else {
+          holdNoiseSec += safeDt;
+        }
       }
     }
 
@@ -252,6 +296,8 @@ export function stepKumbhakaRadiance(
     holdDurationSec,
     holdQuietSec,
     holdNoiseSec,
+    recentBreathLevelDb,
+    recentBreathSnrDb,
     stillHoldsCompleted,
     radiance,
   };

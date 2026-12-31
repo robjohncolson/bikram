@@ -897,6 +897,83 @@ describe('sparklesEngine', () => {
     expect(k).toEqual(createKumbhakaRadianceState());
   });
 
+  it('qualifies Kumbhaka holds during steady background noise (vibration plate) by comparing against active breath level', () => {
+    let k = createKumbhakaRadianceState();
+
+    // Establish active breathing baseline at -26 dB / SNR 14 dB
+    for (let i = 0; i < 6; i++) {
+      k = stepKumbhakaRadiance(k, {
+        active: true,
+        phaseKey: '1-0',
+        plannedPhase: 'inhale',
+        stepElapsedSec: 0.5 + i * 0.25,
+        stepDurationSec: 4,
+        dt: 0.25,
+        liveState: 'inhaling',
+        levelDb: -26,
+        snrDb: 14,
+      });
+    }
+    expect(k.recentBreathLevelDb).toBeCloseTo(-26, 1);
+
+    // Hold with vibration plate keeping liveState='inhaling' at -33 dB / SNR 6 dB (absence of breath)
+    for (let i = 0; i < 6; i++) {
+      k = stepKumbhakaRadiance(k, {
+        active: true,
+        phaseKey: '1-1',
+        plannedPhase: 'hold',
+        stepElapsedSec: 1.1 + i * 0.25,
+        stepDurationSec: 4,
+        dt: 0.25,
+        liveState: 'inhaling',
+        levelDb: -33,
+        snrDb: 6,
+      });
+    }
+    expect(k.hadBreathNoise).toBe(false);
+    k = stepKumbhakaRadiance(k, {
+      active: true,
+      phaseKey: '1-2',
+      plannedPhase: 'exhale',
+      stepElapsedSec: 0.1,
+      stepDurationSec: 4,
+      dt: 0.1,
+      liveState: 'exhaling',
+      levelDb: -26,
+      snrDb: 14,
+    });
+    expect(k.stillHoldsCompleted).toBe(1);
+    expect(k.radiance).toBeCloseTo(0.25, 5);
+
+    // Actual breathing during the next hold (-26 dB / SNR 14 dB) still disqualifies and steps down
+    for (let i = 0; i < 6; i++) {
+      k = stepKumbhakaRadiance(k, {
+        active: true,
+        phaseKey: '2-1',
+        plannedPhase: 'hold',
+        stepElapsedSec: 1.1 + i * 0.25,
+        stepDurationSec: 4,
+        dt: 0.25,
+        liveState: 'inhaling',
+        levelDb: -26,
+        snrDb: 14,
+      });
+    }
+    k = stepKumbhakaRadiance(k, {
+      active: true,
+      phaseKey: '2-2',
+      plannedPhase: 'exhale',
+      stepElapsedSec: 0.1,
+      stepDurationSec: 4,
+      dt: 0.1,
+      liveState: 'exhaling',
+      levelDb: -26,
+      snrDb: 14,
+    });
+    expect(k.stillHoldsCompleted).toBe(0);
+    expect(k.radiance).toBe(0);
+  });
+
   it('places deterministic FNV-1a constellation seats outside the central exclusion zone', () => {
     expect(fnv1a32('seat-a')).toBe(fnv1a32('seat-a'));
     expect(fnv1a32('seat-a')).not.toBe(fnv1a32('seat-b'));

@@ -223,6 +223,8 @@ export function NadiShodhana() {
   micActiveRef.current = sensors.micActive;
   const breathLiveStateRef = useRef(sensors.breathLiveState);
   breathLiveStateRef.current = sensors.breathLiveState;
+  const breathLevelDbRef = useRef<number | undefined>(undefined);
+  const breathSnrDbRef = useRef<number | undefined>(undefined);
   const verdictRef = useRef(createPhaseVerdictState());
   const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
   const kumbhakaRef = useRef(createKumbhakaRadianceState());
@@ -468,6 +470,8 @@ export function NadiShodhana() {
     });
 
     const unsubBreath = subscribeBreathFrames((frame) => {
+      breathLevelDbRef.current = frame.levelDb;
+      breathSnrDbRef.current = frame.snrDb;
       if (!runningRef.current) return;
       const sr = stepRunRef.current;
       const curStep = stepsRef.current[sr.stepIndex];
@@ -678,6 +682,8 @@ export function NadiShodhana() {
           stepDurationSec,
           dt,
           liveState: breathLiveStateRef.current,
+          levelDb: breathLevelDbRef.current,
+          snrDb: breathSnrDbRef.current,
         });
         kumbhakaRef.current = nextKumbhaka;
         setKumbhakaRadiance((prev) =>

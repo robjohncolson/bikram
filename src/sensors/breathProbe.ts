@@ -131,6 +131,7 @@ const PROFILE_OVERRIDE_MARGIN = 1.8;
 const PROFILE_OVERRIDE_MAX_DIST = 1.2;
 const HANGOVER_SEC = 0.28;
 const MIN_PHASE_DURATION_SEC = 0.35;
+const MAX_CONTINUOUS_PHASE_SEC = 9.5;
 const MAX_PAIR_GAP_SEC = 6.0;
 const PULSE_REFRACTORY_SEC = 0.42;
 const DEFAULT_CENTROID_SPLIT_HZ = 1350;
@@ -153,6 +154,7 @@ interface ActivePhaseAccumulator {
   startSec: number;
   lastAboveExitSec: number;
   peakSnrDb: number;
+  minLevelDb: number;
   frameCount: number;
   centroidWeightedSum: number;
   centroidWeight: number;
@@ -373,11 +375,12 @@ export function createBreathDetector(
   let peakSessionSnrDb = 0;
   let events: BreathProbeEvent[] = [];
 
-  function makeAccumulator(startSec: number, snrDb: number): ActivePhaseAccumulator {
+  function makeAccumulator(startSec: number, snrDb: number, levelDb: number): ActivePhaseAccumulator {
     return {
       startSec,
       lastAboveExitSec: startSec,
       peakSnrDb: snrDb,
+      minLevelDb: levelDb,
       frameCount: 0,
       centroidWeightedSum: 0,
       centroidWeight: 0,
@@ -684,14 +687,21 @@ export function createBreathDetector(
         if (active === null) {
           lastClassifierScore = undefined;
           if (!isTonal && snrDb >= enterDb) {
-            active = makeAccumulator(tSec, snrDb);
+            active = makeAccumulator(tSec, snrDb, levelDb);
             accumulate(active, snrDb, spectral);
             liveState = predictLivePhase(tSec, active, spectral);
-          } else if (snrDb < exitDb) {
+          } else if (!isTonal && snrDb < enterDb) {
             adaptFloor();
           }
         } else {
           if (!isTonal && snrDb >= exitDb) {
+            if (levelDb < active.minLevelDb) active.minLevelDb = levelDb;
+            if (tSec - active.startSec >= MAX_CONTINUOUS_PHASE_SEC) {
+              // Continuous steady sound (e.g., vibration plate/fan turning on mid-sit) — absorb into floor
+              floorDb = Math.max(floorDb, active.minLevelDb);
+              active = null;
+              liveState = 'quiet';
+            } else {
             const valleyThresh = Math.min(
               active.peakSnrDb - 9,
               Math.max(exitDb + 2.5, active.peakSnrDb * 0.35),
@@ -710,7 +720,7 @@ export function createBreathDetector(
                 const finished = active;
                 finished.lastAboveExitSec = active.troughStartSec;
                 triggered = finalizePhase(finished);
-                active = makeAccumulator(tSec, snrDb);
+                active = makeAccumulator(tSec, snrDb, levelDb);
                 accumulate(active, snrDb, spectral);
                 liveState = predictLivePhase(tSec, active, spectral);
               } else {
@@ -734,6 +744,7 @@ export function createBreathDetector(
               if (snrDb > active.peakSnrDb) active.peakSnrDb = snrDb;
               accumulate(active, snrDb, spectral);
               liveState = predictLivePhase(tSec, active, spectral);
+            }
             }
           } else if (tSec - active.lastAboveExitSec >= HANGOVER_SEC) {
             const finished = active;
@@ -901,7 +912,7 @@ export function computeBandSpectralFeatures(
       const hi = BREATH_BAND_EDGES_HZ[b + 1];
       if (f >= lo && (b === BREATH_BAND_COUNT - 1 ? f <= hi : f < hi)) {
         rawBandPower[b] += p;
-        if (b >= 1) triggerBandPower += p;
+        if (b >= 2) triggerBandPower += p;
         break;
       }
     }
@@ -970,7 +981,10 @@ export function computeBandSpectralFeatures(
   const lowJetExcess = hasFloor
     ? Math.max(0, rawBandPower[0] - Math.max(1e-9, floorBandPower[0]) * 1.5)
     : 0;
-  const effectiveTriggerPower = triggerBandPower + lowJetExcess;
+  const lowMidExcess = hasFloor
+    ? Math.max(0, rawBandPower[1] - Math.max(1e-9, floorBandPower[1]) * 1.35)
+    : rawBandPower[1];
+  const effectiveTriggerPower = triggerBandPower + lowMidExcess + lowJetExcess;
   const bandLevelDb =
     effectiveTriggerPower > 0 ? 10 * Math.log10(effectiveTriggerPower) : undefined;
 
