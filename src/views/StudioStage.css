@@ -13,6 +13,44 @@
   background: radial-gradient(120% 90% at 50% 0%, var(--cm-bg-top) 0%, var(--cm-bg) 60%);
   color: var(--cm-text);
   text-align: center;
+  transition: color 0.8s ease;
+}
+
+.cm-solar-twilight,
+.cm-solar-invert {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  will-change: opacity;
+  transition: opacity 0.9s ease;
+}
+
+.cm-solar-twilight {
+  background: radial-gradient(
+    80% 75% at 50% 48%,
+    color-mix(in srgb, var(--solar-mid) 95%, transparent) 0%,
+    var(--trataka-bg) 100%
+  );
+}
+
+.cm-solar-invert {
+  background: radial-gradient(
+    85% 80% at 50% 48%,
+    var(--solar-pearl) 0%,
+    var(--solar-pearl-edge) 100%
+  );
+}
+
+.cm[data-solar-bright='true'] {
+  --cm-text: var(--solar-ink);
+  --cm-soft: var(--solar-ink-soft);
+  --cm-faint: var(--solar-ink-soft);
+  --cm-line: var(--solar-ink-line);
+  --cm-track: color-mix(in srgb, var(--solar-ink) 16%, transparent);
+  --cm-hover: color-mix(in srgb, var(--solar-ink) 8%, transparent);
+  --cm-bg-top: var(--solar-pearl);
+  --cm-bg: var(--solar-pearl-edge);
 }
 
 .cm:focus-visible {
@@ -137,48 +175,18 @@
   display: grid;
   place-items: center;
   z-index: 0;
-  opacity: 0.44;
+  opacity: 0.58;
   pointer-events: none;
   transition: opacity 0.6s ease;
 }
 
 .cm-tree-backdrop[data-rest='true'] {
-  opacity: 0.22;
+  opacity: 0.24;
 }
 
 .cm-tree-backdrop .ht-wrap {
   max-width: 100%;
   max-height: 100%;
-}
-
-.cm-ring-rest {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: 50%;
-  border: 1px solid var(--cm-line);
-  transform: scale(0.84);
-  pointer-events: none;
-}
-
-/* Continuous breath ring: driven directly by snapshot.phaseProgress so it stays
-   in 100% phase lock with Web Audio and freezes pixel-perfectly on pause. */
-.cm-ring {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--cm-ember) 72%, transparent);
-  box-shadow:
-    0 0 26px color-mix(in srgb, var(--cm-ember) 22%, transparent),
-    inset 0 0 42px color-mix(in srgb, var(--cm-ember) 10%, transparent);
-  will-change: transform;
-  pointer-events: none;
-}
-
-.cm-ring[data-phase='idle'] {
-  border-color: var(--cm-line);
-  box-shadow: none;
 }
 
 .cm-figure {
@@ -591,77 +599,4 @@
 .cm-bottom {
   position: relative;
   z-index: 3;
-}
-
-.cm-hr-pulse {
-  position: absolute;
-  inset: 12%;
-  border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--cm-ember) 48%, transparent);
-  background: radial-gradient(
-    circle at 50% 50%,
-    color-mix(in srgb, var(--cm-ember) 24%, transparent) 0%,
-    transparent 68%
-  );
-  pointer-events: none;
-  animation: cm-heartbeat var(--hr-period, 0.85s) ease-in-out infinite;
-}
-
-.cm-hr-wave {
-  position: absolute;
-  inset: 14%;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--cm-ember) 52%, transparent);
-  pointer-events: none;
-  animation: cm-hr-expand var(--hr-period, 0.85s) ease-out infinite;
-}
-
-.cm-hr-pulse[data-paused='true'],
-.cm-hr-wave[data-paused='true'] {
-  animation-play-state: paused;
-}
-
-@keyframes cm-hr-expand {
-  0% {
-    transform: scale(0.76);
-    opacity: 0.72;
-  }
-  100% {
-    transform: scale(1.24);
-    opacity: 0;
-  }
-}
-
-@keyframes cm-heartbeat {
-  0% {
-    transform: scale(0.92);
-    opacity: 0.25;
-  }
-  16% {
-    transform: scale(1.04);
-    opacity: 0.72;
-  }
-  32% {
-    transform: scale(0.98);
-    opacity: 0.42;
-  }
-  44% {
-    transform: scale(1.02);
-    opacity: 0.58;
-  }
-  100% {
-    transform: scale(0.92);
-    opacity: 0.25;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cm-hr-pulse {
-    animation: none;
-    opacity: 0.35;
-  }
-  .cm-hr-wave {
-    animation: none;
-    opacity: 0;
-  }
 }

@@ -122,8 +122,13 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('cm-sensor-mic');
     expect(html).toContain('data-state="inhaling"');
     expect(html).toContain('data-sync="aligned"');
-    expect(html).toContain('cm-hr-pulse');
-    expect(html).toContain('--hr-period:0.714s');
+    expect(html).toContain('cm-tree-backdrop');
+    expect(html).toContain('ht-canvas');
+    expect(html).toContain('cm-solar-twilight');
+    expect(html).toContain('cm-solar-invert');
+    expect(html).not.toContain('cm-hr-pulse');
+    expect(html).not.toContain('cm-hr-wave');
+    expect(html).not.toContain('cm-ring');
 
     const closingSnap = snapshotAt(timeline, timeline.closingStartSec + 5);
     const closingHtml = renderToStaticMarkup(

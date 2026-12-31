@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { PoseMotion as Motion } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
@@ -52,24 +51,6 @@ function stageSize(): number {
   const w = window.innerWidth;
   const h = window.innerHeight;
   return Math.max(140, Math.round(Math.min(w * 0.88, h - 380, 720)));
-}
-
-function ringScale(snapshot: ClassSnapshot): number {
-  const { phase, phaseProgress, pulseActive, cadence, entering, kind } = snapshot.segment;
-  const ease = (p: number) => (1 - Math.cos(Math.PI * Math.min(1, Math.max(0, p)))) / 2;
-
-  if (phase === 'pulse') {
-    if (!pulseActive) return 0.88;
-    const p = Math.min(1, Math.max(0, phaseProgress));
-    return p < 0.2 ? 0.92 - (p / 0.2) * 0.12 : 0.8 + ((p - 0.2) / 0.8) * 0.12;
-  }
-
-  const isWorking = !entering && kind !== 'rest' && kind !== 'situp';
-  const floor = isWorking && cadence === '80-20' ? 0.91 : 0.84;
-  if (phase === 'inhale') {
-    return floor + (1.0 - floor) * ease(phaseProgress);
-  }
-  return 1.0 - (1.0 - floor) * ease(phaseProgress);
 }
 
 function phaseLabel(snapshot: ClassSnapshot): string {
@@ -188,8 +169,6 @@ export function StudioStage({
     };
   }, [waitingFor]);
 
-  const scale = ringScale(snapshot);
-  const ringStyle: CSSProperties = { transform: `scale(${scale.toFixed(4)})` };
   const seg = snapshot.segment;
   const isPulse = seg.phase === 'pulse';
   const word = phaseLabel(snapshot);
@@ -274,18 +253,20 @@ export function StudioStage({
   const warmthRef = useRef(createBreathWarmthState());
   const [breathWarmth, setBreathWarmth] = useState(0);
   useEffect(() => {
+    if (paused) return;
     const next = stepBreathWarmth(warmthRef.current, {
-      active: sparklesActive && !isRestSegment,
+      active: !isClosing && !isRestSegment && breathLiveState !== null,
       phaseKey: warmthPhaseKey,
       breathSync,
     });
     warmthRef.current = next;
     setBreathWarmth((prev) => (Math.abs(next.warmth - prev) > 0.001 ? next.warmth : prev));
-  }, [sparklesActive, isRestSegment, warmthPhaseKey, breathSync]);
-  const starIridescence = Math.max(0, Math.min(0.65, (breathWarmth - 0.35) * 0.9));
+  }, [paused, isClosing, isRestSegment, breathLiveState, warmthPhaseKey, breathSync]);
 
-  const hrPeriodSec =
-    liveBpm !== null && liveBpm >= 35 && liveBpm <= 220 ? 60 / liveBpm : null;
+  const poseRadiance = isClosing || isRestSegment ? 0 : breathWarmth;
+  const twilightOpacity = Math.sin(Math.min(1, poseRadiance) * Math.PI) * 0.9;
+  const invertOpacity = Math.max(0, Math.min(1, (poseRadiance - 0.1) / 0.9));
+  const isSolarBright = poseRadiance >= 0.56;
 
   const treeResting = isClosing || isRestSegment;
   const treePhase: 'inhale' | 'exhale' | 'hold' | 'rest' = treeResting
@@ -308,6 +289,7 @@ export function StudioStage({
       className="cm"
       data-state={paused ? 'paused' : isClosing ? 'closing' : 'active'}
       data-sync={breathSync}
+      data-solar-bright={isSolarBright ? 'true' : undefined}
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -317,6 +299,16 @@ export function StudioStage({
       }
       tabIndex={-1}
     >
+      <div
+        className="cm-solar-twilight"
+        style={{ opacity: twilightOpacity.toFixed(3) }}
+        aria-hidden="true"
+      />
+      <div
+        className="cm-solar-invert"
+        style={{ opacity: invertOpacity.toFixed(3) }}
+        aria-hidden="true"
+      />
       <BreathSparkles
         fullscreen
         active={sparklesActive}
@@ -324,7 +316,8 @@ export function StudioStage({
         breathSync={sparklesSync}
         intensity={breathDraft}
         warmth={breathWarmth}
-        iridescence={starIridescence}
+        iridescence={poseRadiance}
+        solarize={poseRadiance}
         phaseKey={pranaPhaseKey}
         paused={paused}
         size={Math.round(stage * 1.2)}
@@ -418,34 +411,12 @@ export function StudioStage({
               liveBpm={liveBpm}
               breathDraft={breathDraft}
               warmth={breathWarmth}
+              solarize={poseRadiance}
               paused={paused}
               size={Math.min(stage, 360)}
               fill
             />
           </div>
-          {hrPeriodSec !== null && (
-            <>
-              <div
-                className="cm-hr-pulse"
-                data-paused={paused ? 'true' : undefined}
-                style={{ '--hr-period': `${hrPeriodSec.toFixed(3)}s` } as CSSProperties}
-                aria-hidden="true"
-              />
-              <div
-                className="cm-hr-wave"
-                data-paused={paused ? 'true' : undefined}
-                style={{ '--hr-period': `${hrPeriodSec.toFixed(3)}s` } as CSSProperties}
-                aria-hidden="true"
-              />
-            </>
-          )}
-          <div className="cm-ring-rest" aria-hidden="true" />
-          <div
-            className="cm-ring"
-            data-phase={paused ? 'idle' : seg.phase}
-            style={ringStyle}
-            aria-hidden="true"
-          />
           {shown.motion && figSize > 0 && (
             <div className="cm-figure">
               <PoseMotion
