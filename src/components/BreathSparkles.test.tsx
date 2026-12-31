@@ -14,13 +14,14 @@ import {
   SPARKLE_MAX_PARTICLES,
   SPARKLE_MIN_LIFE,
   SPARKLE_PALETTE_SIZE,
+  buildKumbhakaFractal,
   computeTrailStrength,
   createBreathWarmthState,
   createKumbhakaRadianceState,
   createPhaseVerdictState,
   createPoseSolarizeState,
   deterministicPranaSeat,
-  evalStarVibration,
+  evalStarHarmonicTwinkle,
   fnv1a32,
   harmonicTier432,
   starHarmonic432,
@@ -1597,7 +1598,7 @@ describe('sparklesEngine', () => {
     expect(inactive).toBe(0);
   });
 
-  it('progresses up the 432 Hz harmonic ladder with focusing amplitude and retracts star trails during Kumbhaka', () => {
+  it('progresses up the 432 Hz harmonic ladder as calm twinkling and retracts star trails during Kumbhaka', () => {
     expect(PRANA_BASE_FREQ_HZ).toBe(432);
     expect(PRANA_HARMONIC_432_HZ.length).toBeGreaterThanOrEqual(8);
     const ratios = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 2, 5 / 2, 3, 4];
@@ -1619,34 +1620,74 @@ describe('sparklesEngine', () => {
       expect(cur.focusScale).toBeLessThan(prev.focusScale);
     }
 
-    // Big amplitude on Kumbhaka #1 focusing tighter as harmonic tier progresses
+    // Twinkle depth narrows as harmonic tier rises, keeping wave/glint strictly in [0, 1]
     const seed = fnv1a32('star-432');
-    const aTier0 = evalStarVibration(seed, 0.17, 2, 0.4, 0);
-    const aTier1 = evalStarVibration(seed, 0.17, 2, 0.4, 1);
-    const aTier4 = evalStarVibration(seed, 0.17, 2, 0.4, 4);
-    const aTier9 = evalStarVibration(seed, 0.17, 2, 0.4, 9);
-    expect(aTier0.freqHz).toBe(PRANA_HARMONIC_432_HZ[0]);
-    expect(aTier9.freqHz).toBe(PRANA_HARMONIC_432_HZ[9]);
-    expect(aTier0.amp).toBeGreaterThan(aTier1.amp);
-    expect(aTier1.amp).toBeGreaterThan(aTier4.amp);
-    expect(aTier4.amp).toBeGreaterThan(aTier9.amp);
+    const tw0 = evalStarHarmonicTwinkle(seed, 0.17, 1.2, 0);
+    const tw1 = evalStarHarmonicTwinkle(seed, 0.17, 1.2, 1);
+    const tw4 = evalStarHarmonicTwinkle(seed, 0.17, 1.2, 4);
+    const tw9 = evalStarHarmonicTwinkle(seed, 0.17, 1.2, 9);
+    expect(tw0.freqHz).toBe(PRANA_HARMONIC_432_HZ[0]);
+    expect(tw9.freqHz).toBe(PRANA_HARMONIC_432_HZ[9]);
+    expect(tw0.depth).toBeGreaterThan(tw1.depth);
+    expect(tw1.depth).toBeGreaterThan(tw4.depth);
+    expect(tw4.depth).toBeGreaterThan(tw9.depth);
+    for (const tw of [tw0, tw1, tw4, tw9]) {
+      expect(tw.wave).toBeGreaterThanOrEqual(0);
+      expect(tw.wave).toBeLessThanOrEqual(1);
+      expect(tw.glint).toBeGreaterThanOrEqual(0);
+      expect(tw.glint).toBeLessThanOrEqual(1);
+    }
     expect(starHarmonic432(seed, 2).freqHz).toBe(PRANA_HARMONIC_432_HZ[2]);
-
-    // Within a single hold, amplitude still grows strictly & unboundedly
-    const v0 = evalStarVibration(seed, 0.17, 0, 0.4, 0);
-    const v1 = evalStarVibration(seed, 0.17, 1, 0.4, 0);
-    const v4 = evalStarVibration(seed, 0.17, 4, 0.4, 0);
-    const v10 = evalStarVibration(seed, 0.17, 10, 0.4, 0);
-    expect(Math.hypot(v0.dx, v0.dy)).toBeGreaterThan(0);
-    expect(v1.amp).toBeGreaterThan(v0.amp);
-    expect(v4.amp).toBeGreaterThan(v1.amp);
-    expect(v10.amp).toBeGreaterThan(v4.amp);
 
     // Ghost trails are full during breathing and retract during Kumbhaka
     expect(computeTrailStrength(0)).toBe(1);
     expect(computeTrailStrength(0.5)).toBeLessThan(1);
     expect(computeTrailStrength(1)).toBeLessThan(computeTrailStrength(0.5));
     expect(computeTrailStrength(1)).toBeCloseTo(0.12, 5);
+  });
+
+  it('builds a real-time multi-depth Kumbhaka fractal anchored on every living star within the mobile segment cap', () => {
+    expect(buildKumbhakaFractal([], { width: 400, height: 800, seed: 42 }).segments).toEqual([]);
+
+    // Works cleanly with 1–2 early stars and still anchors them
+    const solo = [{ x: 100, y: 180 }];
+    const soloFrac = buildKumbhakaFractal(solo, { width: 400, height: 800, seed: 7, holdTier: 0 });
+    expect(soloFrac.maxDepth).toBeGreaterThanOrEqual(2);
+    const soloD0 = soloFrac.segments.filter((s) => s.depth === 0);
+    expect(
+      soloD0.some(
+        (s) =>
+          (Math.abs(s.x1 - solo[0].x) < 0.01 && Math.abs(s.y1 - solo[0].y) < 0.01) ||
+          (Math.abs(s.x2 - solo[0].x) < 0.01 && Math.abs(s.y2 - solo[0].y) < 0.01),
+      ),
+    ).toBe(true);
+
+    // Every star appears as an exact depth-0 endpoint; respects <= 420 segment mobile budget
+    const stars = Array.from({ length: 12 }, (_, i) => {
+      const a = (i / 12) * Math.PI * 2;
+      return { x: 200 + Math.cos(a) * 140, y: 400 + Math.sin(a) * 260 };
+    });
+    const frac = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 2 });
+    const d0 = frac.segments.filter((s) => s.depth === 0);
+    for (const st of stars) {
+      const connected = d0.some(
+        (s) =>
+          (Math.abs(s.x1 - st.x) < 0.01 && Math.abs(s.y1 - st.y) < 0.01) ||
+          (Math.abs(s.x2 - st.x) < 0.01 && Math.abs(s.y2 - st.y) < 0.01),
+      );
+      expect(connected).toBe(true);
+    }
+    expect(frac.maxDepth).toBeGreaterThanOrEqual(2);
+    expect(frac.segments.length).toBeLessThanOrEqual(420);
+    expect(frac.vertices.length).toBeGreaterThan(0);
+
+    // Heavy star field (30 stars) still stays strictly inside the segment budget
+    const crowded = Array.from({ length: 30 }, (_, i) => ({
+      x: 40 + (i % 6) * 60,
+      y: 80 + Math.floor(i / 6) * 140,
+    }));
+    const crowdedFrac = buildKumbhakaFractal(crowded, { width: 400, height: 800, seed: 123, holdTier: 4 });
+    expect(crowdedFrac.segments.length).toBeLessThanOrEqual(420);
   });
 
   it('keeps hold verdict aligned under steady background noise and counter on real breath loudness', () => {

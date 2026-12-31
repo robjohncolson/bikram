@@ -674,26 +674,217 @@ export function starHarmonic432(
 }
 
 /**
- * Evaluates a star's 2D Lissajous harmonic vibration around its seat/expanded
- * position. The first Kumbhaka starts at the lowest harmonic with BIG amplitude;
- * each subsequent Kumbhaka climbs upward in frequency while tightening amplitude
- * bit by bit to convey focusing. Within any single hold, amplitude grows
- * unboundedly with `holdCharge` until the breath is exhaled.
+ * Evaluates a star's calm harmonic twinkle at the current progressive 432 Hz
+ * ladder tier (zero positional shaking). The lowest harmonic starts with a deep
+ * luminous swell; higher tiers tighten into a faster, more focused shimmer.
  */
-export function evalStarVibration(
+export function evalStarHarmonicTwinkle(
   seed: number,
   timeSec: number,
   holdCharge: number,
-  nurtured: number,
   holdTier = 0,
-): { dx: number; dy: number; amp: number; freqHz: number } {
+): { freqHz: number; focusScale: number; wave: number; glint: number; depth: number } {
   const h = starHarmonic432(seed, holdTier);
-  const baseAmp = (1.1 + Math.max(0, Math.min(1, nurtured)) * 0.6) * (0.55 + 0.45 * h.focusScale);
-  const holdGain = 11.5 * h.focusScale;
-  const amp = baseAmp + Math.max(0, holdCharge) * holdGain;
-  const dx = Math.sin(timeSec * h.freqHz * Math.PI * 2 + h.phaseX) * amp;
-  const dy = Math.cos(timeSec * h.freqHz * h.ratioY * Math.PI * 2 + h.phaseY) * amp;
-  return { dx, dy, amp, freqHz: h.freqHz };
+  const w1 = 0.5 + 0.5 * Math.sin(timeSec * h.freqHz * Math.PI * 2 + h.phaseX);
+  const w2 = 0.5 + 0.5 * Math.sin(timeSec * h.freqHz * h.ratioY * Math.PI * 2 + h.phaseY);
+  const wave = 0.65 * w1 + 0.35 * w2;
+  const glint = Math.pow(wave, 3.8);
+  const depth = (0.35 + 0.5 * h.focusScale) * Math.min(1, 0.35 + Math.max(0, holdCharge) * 0.65);
+  return { freqHz: h.freqHz, focusScale: h.focusScale, wave, glint, depth };
+}
+
+export interface FractalSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** 0 = star backbone (MST + outer closures), 1..3 = recursive Koch/Sierpinski folds */
+  depth: number;
+}
+
+export interface FractalVertex {
+  x: number;
+  y: number;
+  depth: number;
+}
+
+export interface KumbhakaFractal {
+  segments: FractalSegment[];
+  vertices: FractalVertex[];
+  maxDepth: number;
+}
+
+const MAX_FRACTAL_ANCHORS = 24;
+const MAX_FRACTAL_SEGMENTS = 420;
+
+/**
+ * Computes a real-time self-similar Koch / Sierpinski fractal pattern anchored
+ * directly on the living stars' positions at the start of a Kumbhaka hold.
+ * All living stars are exact depth-0 vertices; recursive triangular folds
+ * unfold outward away from the central hyperbolic tree within a strict
+ * mobile-friendly segment budget.
+ */
+export function buildKumbhakaFractal(
+  stars: readonly { x: number; y: number }[],
+  opts: { width: number; height: number; seed: number; holdTier?: number },
+): KumbhakaFractal {
+  if (stars.length === 0) {
+    return { segments: [], vertices: [], maxDepth: 0 };
+  }
+
+  const w = Math.max(80, opts.width);
+  const h = Math.max(80, opts.height);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const minDim = Math.min(w, h);
+  const seed = opts.seed >>> 0;
+
+  const anchors: { x: number; y: number }[] = stars
+    .slice(0, MAX_FRACTAL_ANCHORS)
+    .map((s) => ({ x: s.x, y: s.y }));
+
+  // Ensure even 1–2 early stars anchor a genuine polygon fractal passing through them
+  if (anchors.length < 3) {
+    const ringR = minDim * 0.34;
+    const baseAngle = Math.atan2(anchors[0].y - cy, anchors[0].x - cx);
+    const targetCount = 4;
+    for (let i = anchors.length; i < targetCount; i++) {
+      const a = baseAngle + (i / targetCount) * Math.PI * 2;
+      anchors.push({
+        x: Math.max(18, Math.min(w - 18, cx + Math.cos(a) * ringR)),
+        y: Math.max(18, Math.min(h - 18, cy + Math.sin(a) * ringR)),
+      });
+    }
+  }
+
+  const n = anchors.length;
+  const segments: FractalSegment[] = [];
+  const vertices: FractalVertex[] = [];
+  const usedPairs = new Set<string>();
+  const pairKey = (i: number, j: number) => (i < j ? `${i}:${j}` : `${j}:${i}`);
+
+  // Depth 0 backbone: Prim's Euclidean Minimum Spanning Tree connecting every anchor
+  const inTree = new Uint8Array(n);
+  inTree[0] = 1;
+  for (let added = 1; added < n; added++) {
+    let bestI = -1;
+    let bestJ = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!inTree[i]) continue;
+      for (let j = 0; j < n; j++) {
+        if (inTree[j]) continue;
+        const d = Math.hypot(anchors[i].x - anchors[j].x, anchors[i].y - anchors[j].y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestI = i;
+          bestJ = j;
+        }
+      }
+    }
+    if (bestI >= 0 && bestJ >= 0) {
+      inTree[bestJ] = 1;
+      usedPairs.add(pairKey(bestI, bestJ));
+      segments.push({
+        x1: anchors[bestI].x,
+        y1: anchors[bestI].y,
+        x2: anchors[bestJ].x,
+        y2: anchors[bestJ].y,
+        depth: 0,
+      });
+    }
+  }
+
+  // Add a few shortest non-MST closures outside the center exclusion ring to form crisp polygons
+  const closureCandidates: { i: number; j: number; d: number }[] = [];
+  const exclR = minDim * 0.22;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (usedPairs.has(pairKey(i, j))) continue;
+      const mx = (anchors[i].x + anchors[j].x) * 0.5;
+      const my = (anchors[i].y + anchors[j].y) * 0.5;
+      if (Math.hypot(mx - cx, my - cy) < exclR) continue;
+      closureCandidates.push({
+        i,
+        j,
+        d: Math.hypot(anchors[i].x - anchors[j].x, anchors[i].y - anchors[j].y),
+      });
+    }
+  }
+  closureCandidates.sort((a, b) => a.d - b.d);
+  const maxClosures = Math.min(6, Math.max(1, Math.floor(n / 2)));
+  for (let k = 0; k < closureCandidates.length && k < maxClosures; k++) {
+    const c = closureCandidates[k];
+    segments.push({
+      x1: anchors[c.i].x,
+      y1: anchors[c.i].y,
+      x2: anchors[c.j].x,
+      y2: anchors[c.j].y,
+      depth: 0,
+    });
+  }
+
+  // Depths 1..3: outward-facing self-similar Koch + Sierpinski medial chord subdivision
+  const heightRatio = 0.24 + seededUnit(seed, 3) * 0.1; // ~0.24–0.34 (equilateral Koch ≈ 0.289)
+  let frontier: FractalSegment[] = [...segments];
+  let maxDepth = 0;
+
+  for (let depth = 1; depth <= 3; depth++) {
+    if (segments.length >= MAX_FRACTAL_SEGMENTS) break;
+    const nextFrontier: FractalSegment[] = [];
+
+    for (const seg of frontier) {
+      if (segments.length >= MAX_FRACTAL_SEGMENTS) break;
+      const dx = seg.x2 - seg.x1;
+      const dy = seg.y2 - seg.y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 14) continue;
+
+      const p1x = seg.x1 + dx / 3;
+      const p1y = seg.y1 + dy / 3;
+      const p2x = seg.x1 + (dx * 2) / 3;
+      const p2y = seg.y1 + (dy * 2) / 3;
+      const mx = (seg.x1 + seg.x2) * 0.5;
+      const my = (seg.y1 + seg.y2) * 0.5;
+
+      // Orient normal outward away from center so folds blossom around the tree
+      let nx = -dy / len;
+      let ny = dx / len;
+      if (nx * (mx - cx) + ny * (my - cy) < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      const peakX = Math.max(8, Math.min(w - 8, mx + nx * len * heightRatio));
+      const peakY = Math.max(8, Math.min(h - 8, my + ny * len * heightRatio));
+
+      const koch: FractalSegment[] = [
+        { x1: seg.x1, y1: seg.y1, x2: p1x, y2: p1y, depth },
+        { x1: p1x, y1: p1y, x2: peakX, y2: peakY, depth },
+        { x1: peakX, y1: peakY, x2: p2x, y2: p2y, depth },
+        { x1: p2x, y1: p2y, x2: seg.x2, y2: seg.y2, depth },
+      ];
+      for (const ks of koch) {
+        if (segments.length >= MAX_FRACTAL_SEGMENTS) break;
+        segments.push(ks);
+        nextFrontier.push(ks);
+      }
+
+      // Sierpinski medial chord closing the raised equilateral triangle on depths 1 & 2
+      if (depth <= 2 && segments.length < MAX_FRACTAL_SEGMENTS) {
+        segments.push({ x1: p1x, y1: p1y, x2: p2x, y2: p2y, depth });
+      }
+
+      vertices.push({ x: peakX, y: peakY, depth });
+      if (depth === 1) {
+        vertices.push({ x: p1x, y: p1y, depth }, { x: p2x, y: p2y, depth });
+      }
+      maxDepth = depth;
+    }
+
+    frontier = nextFrontier;
+  }
+
+  return { segments, vertices, maxDepth };
 }
 
 /**
