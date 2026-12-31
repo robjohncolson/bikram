@@ -37,6 +37,8 @@ import type {
 } from '../pacer';
 import {
   BREATH_BAND_COUNT,
+  TIMBRE_NONBREATH_THRESHOLD,
+  breathTimbreSimilarity,
   buildProfileFromLabeledSamples,
   summarizeBreaths,
   summarizeHeartRate,
@@ -225,6 +227,7 @@ export function NadiShodhana() {
   breathLiveStateRef.current = sensors.breathLiveState;
   const breathLevelDbRef = useRef<number | undefined>(undefined);
   const breathSnrDbRef = useRef<number | undefined>(undefined);
+  const breathNonBreathRef = useRef(false);
   const verdictRef = useRef(createPhaseVerdictState());
   const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
   const kumbhakaRef = useRef(createKumbhakaRadianceState());
@@ -473,6 +476,16 @@ export function NadiShodhana() {
     const unsubBreath = subscribeBreathFrames((frame) => {
       breathLevelDbRef.current = frame.levelDb;
       breathSnrDbRef.current = frame.snrDb;
+      const timbreSim =
+        breathProfileRef.current && frame.bandProfileDb
+          ? breathTimbreSimilarity(frame.bandProfileDb, breathProfileRef.current)
+          : null;
+      const timbreMismatch = timbreSim !== null && timbreSim < TIMBRE_NONBREATH_THRESHOLD;
+      const neuralNonBreath =
+        frame.neuralVerdict?.label === 'non-breath' && frame.neuralVerdict.confidence >= 0.45;
+      breathNonBreathRef.current = Boolean(
+        frame.nonBreathRejected || timbreMismatch || neuralNonBreath,
+      );
       if (!runningRef.current) return;
       const sr = stepRunRef.current;
       const curStep = stepsRef.current[sr.stepIndex];
@@ -673,6 +686,7 @@ export function NadiShodhana() {
           liveState: breathLiveStateRef.current,
           levelDb: breathLevelDbRef.current,
           snrDb: breathSnrDbRef.current,
+          nonBreathAudio: breathNonBreathRef.current,
         });
         kumbhakaRef.current = nextKumbhaka;
         setKumbhakaRadiance((prev) =>
@@ -694,6 +708,7 @@ export function NadiShodhana() {
           snrDb: breathSnrDbRef.current,
           recentBreathLevelDb: nextKumbhaka.recentBreathLevelDb,
           recentBreathSnrDb: nextKumbhaka.recentBreathSnrDb,
+          nonBreathAudio: breathNonBreathRef.current,
         });
         verdictRef.current = nextVerdict;
         setPhaseVerdict((prev) => (prev === nextVerdict.verdict ? prev : nextVerdict.verdict));

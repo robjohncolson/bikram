@@ -34,6 +34,13 @@ import type {
   MicBreathProbe,
   PersonalBreathProfile,
 } from './breathProbe';
+import {
+  createNeuralBreathClassifier,
+} from './neuralBreathClassifier';
+import type {
+  NeuralBreathClassifier,
+  NeuralClassifierStatus,
+} from './neuralBreathClassifier';
 import { createPhysicalEntropySource } from './entropy';
 import type { EntropySourceKind, PhysicalEntropySource } from './entropy';
 
@@ -88,6 +95,12 @@ export interface SensorsContextValue {
   saveBreathProfile(profile: PersonalBreathProfile): void;
   clearBreathProfile(): void;
 
+  neuralEnabled: boolean;
+  neuralStatus: NeuralClassifierStatus;
+  neuralError: string;
+  neuralTopLabel: string;
+  setNeuralEnabled(on: boolean): Promise<void>;
+
   entropy: PhysicalEntropySource;
   activeEntropySources: EntropySourceKind[];
 
@@ -130,6 +143,11 @@ const DEFAULT_VALUE: SensorsContextValue = {
   breathProfile: null,
   saveBreathProfile: () => {},
   clearBreathProfile: () => {},
+  neuralEnabled: false,
+  neuralStatus: 'off',
+  neuralError: '',
+  neuralTopLabel: '',
+  setNeuralEnabled: async () => {},
   entropy: FALLBACK_ENTROPY,
   activeEntropySources: ['crypto'],
   subscribeHrPackets: () => NOOP_UNSUB,
@@ -148,20 +166,22 @@ interface PersistedSensorPrefs {
   preferredMicId: string;
   lastHrDeviceId: string;
   lastHrDeviceName: string;
+  neuralEnabled: boolean;
 }
 
 function loadSensorPrefs(): PersistedSensorPrefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { preferredMicId: '', lastHrDeviceId: '', lastHrDeviceName: '' };
+    if (!raw) return { preferredMicId: '', lastHrDeviceId: '', lastHrDeviceName: '', neuralEnabled: false };
     const parsed = JSON.parse(raw) as Partial<PersistedSensorPrefs>;
     return {
       preferredMicId: typeof parsed.preferredMicId === 'string' ? parsed.preferredMicId : '',
       lastHrDeviceId: typeof parsed.lastHrDeviceId === 'string' ? parsed.lastHrDeviceId : '',
       lastHrDeviceName: typeof parsed.lastHrDeviceName === 'string' ? parsed.lastHrDeviceName : '',
+      neuralEnabled: Boolean(parsed.neuralEnabled),
     };
   } catch {
-    return { preferredMicId: '', lastHrDeviceId: '', lastHrDeviceName: '' };
+    return { preferredMicId: '', lastHrDeviceId: '', lastHrDeviceName: '', neuralEnabled: false };
   }
 }
 
@@ -269,6 +289,13 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
   const [activeTrack, setActiveTrack] = useState<ActiveTrackInfo | null>(null);
   const [breathLiveState, setBreathLiveState] = useState<BreathLiveState | null>(null);
   const [breathDraft, setBreathDraft] = useState(0);
+  const [neuralEnabled, setNeuralEnabledState] = useState(initialPrefs.neuralEnabled);
+  const [neuralStatus, setNeuralStatus] = useState<NeuralClassifierStatus>('off');
+  const [neuralError, setNeuralError] = useState('');
+  const [neuralTopLabel, setNeuralTopLabel] = useState('');
+  const neuralEnabledRef = useRef(neuralEnabled);
+  neuralEnabledRef.current = neuralEnabled;
+  const neuralClassifierRef = useRef<NeuralBreathClassifier | null>(null);
   const [activeEntropySources, setActiveEntropySources] = useState<EntropySourceKind[]>(['crypto']);
   const profilesMapRef = useRef<Record<string, PersonalBreathProfile> | null>(null);
   if (!profilesMapRef.current) {
@@ -308,12 +335,12 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ preferredMicId, lastHrDeviceId, lastHrDeviceName }),
+        JSON.stringify({ preferredMicId, lastHrDeviceId, lastHrDeviceName, neuralEnabled }),
       );
     } catch {
       // storage optional
     }
-  }, [preferredMicId, lastHrDeviceId, lastHrDeviceName]);
+  }, [preferredMicId, lastHrDeviceId, lastHrDeviceName, neuralEnabled]);
 
   useEffect(() => {
     const detachMotion = entropy.attachMotionListener();
@@ -387,9 +414,55 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       clearInterval(poll);
       detachMotion();
       hrClient.disconnect();
+      micProbe.setNeuralClassifier(null);
+      neuralClassifierRef.current?.dispose();
+      neuralClassifierRef.current = null;
       micProbe.stop();
     };
   }, [entropy]);
+
+  const ensureNeuralStarted = useCallback(async () => {
+    let clf = neuralClassifierRef.current;
+    if (!clf) {
+      clf = createNeuralBreathClassifier({
+        onStatus: (status, detail) => {
+          setNeuralStatus(status);
+          if (status === 'error' && detail) {
+            setNeuralError(detail);
+          } else if (status === 'ready' || status === 'off' || status === 'loading') {
+            setNeuralError('');
+          }
+          if (status === 'off' || status === 'error') {
+            setNeuralTopLabel('');
+          }
+        },
+        onVerdict: (verdict) => {
+          setNeuralTopLabel((prev) => (prev === verdict.topLabel ? prev : verdict.topLabel));
+        },
+      });
+      neuralClassifierRef.current = clf;
+    }
+    micProbeRef.current?.setNeuralClassifier(clf);
+    await clf.start();
+  }, []);
+
+  const setNeuralEnabled = useCallback(
+    async (on: boolean) => {
+      setNeuralEnabledState(on);
+      neuralEnabledRef.current = on;
+      if (on) {
+        await ensureNeuralStarted();
+      } else {
+        micProbeRef.current?.setNeuralClassifier(null);
+        neuralClassifierRef.current?.dispose();
+        neuralClassifierRef.current = null;
+        setNeuralStatus('off');
+        setNeuralError('');
+        setNeuralTopLabel('');
+      }
+    },
+    [ensureNeuralStarted],
+  );
 
   const connectHr = useCallback(async (opts?: { acceptAllDevices?: boolean }) => {
     setHrError('');
@@ -466,7 +539,11 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
           deviceId: candidate?.deviceId,
           mode: micModeRef.current,
           profile: preProfile,
+          neuralClassifier: neuralEnabledRef.current ? neuralClassifierRef.current : null,
         });
+        if (neuralEnabledRef.current) {
+          void ensureNeuralStarted();
+        }
         const unlocked = await refreshMics();
 
         const matched = unlocked.find(
@@ -501,7 +578,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
         setBreathDraft(0);
       }
     },
-    [refreshMics],
+    [refreshMics, ensureNeuralStarted],
   );
 
   const stopMic = useCallback(() => {
@@ -620,6 +697,11 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       breathProfile,
       saveBreathProfile,
       clearBreathProfile,
+      neuralEnabled,
+      neuralStatus,
+      neuralError,
+      neuralTopLabel,
+      setNeuralEnabled,
       entropy,
       activeEntropySources,
       subscribeHrPackets,
@@ -657,6 +739,11 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       breathProfile,
       saveBreathProfile,
       clearBreathProfile,
+      neuralEnabled,
+      neuralStatus,
+      neuralError,
+      neuralTopLabel,
+      setNeuralEnabled,
       entropy,
       activeEntropySources,
       subscribeHrPackets,

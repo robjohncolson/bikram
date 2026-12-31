@@ -1727,6 +1727,82 @@ describe('sparklesEngine', () => {
     }
     expect(vc.verdict).toBe('counter');
   });
+
+  it('ignores transient < 0.22s café clinks and nonBreathAudio frames during Kumbhaka holds while still penalizing real continuous breath', () => {
+    let k = createKumbhakaRadianceState();
+    // Brief 0.16s spike followed by quiet frames adds 0 to holdNoiseSec
+    for (let i = 0; i < 2; i++) {
+      k = stepKumbhakaRadiance(k, {
+        active: true,
+        phaseKey: 'clink-hold',
+        plannedPhase: 'hold',
+        stepElapsedSec: 1.1 + i * 0.08,
+        stepDurationSec: 4,
+        dt: 0.08,
+        liveState: 'inhaling',
+      });
+    }
+    expect(k.holdNoiseSec).toBe(0);
+    for (let i = 0; i < 8; i++) {
+      k = stepKumbhakaRadiance(k, {
+        active: true,
+        phaseKey: 'clink-hold',
+        plannedPhase: 'hold',
+        stepElapsedSec: 1.3 + i * 0.15,
+        stepDurationSec: 4,
+        dt: 0.15,
+        liveState: 'quiet',
+      });
+    }
+    expect(k.holdNoiseSec).toBe(0);
+
+    // nonBreathAudio frames (speech/music/timbre mismatch/neural) count as stillness even if liveState is 'inhaling'
+    for (let i = 0; i < 6; i++) {
+      k = stepKumbhakaRadiance(k, {
+        active: true,
+        phaseKey: 'clink-hold',
+        plannedPhase: 'hold',
+        stepElapsedSec: 2.5 + i * 0.2,
+        stepDurationSec: 4,
+        dt: 0.2,
+        liveState: 'inhaling',
+        nonBreathAudio: true,
+      });
+    }
+    expect(k.holdNoiseSec).toBe(0);
+    expect(k.holdQuietSec).toBeGreaterThan(2.0);
+
+    // Continuous actual breath (>= 0.22s) flushes its full streak into holdNoiseSec
+    let b = createKumbhakaRadianceState();
+    for (let i = 0; i < 4; i++) {
+      b = stepKumbhakaRadiance(b, {
+        active: true,
+        phaseKey: 'real-breath-hold',
+        plannedPhase: 'hold',
+        stepElapsedSec: 1.1 + i * 0.1,
+        stepDurationSec: 4,
+        dt: 0.1,
+        liveState: 'inhaling',
+      });
+    }
+    expect(b.holdNoiseSec).toBeCloseTo(0.4, 5);
+
+    // stepPhaseVerdict stays aligned during holds when nonBreathAudio is true
+    let pv = createPhaseVerdictState();
+    for (let i = 0; i < 5; i++) {
+      pv = stepPhaseVerdict(pv, {
+        active: true,
+        phaseKey: 'cafe-hold',
+        plannedPhase: 'hold',
+        stepElapsedSec: 0.6 + i * 0.15,
+        stepDurationSec: 4,
+        dt: 0.15,
+        liveState: 'inhaling',
+        nonBreathAudio: true,
+      });
+    }
+    expect(pv.verdict).toBe('aligned');
+  });
 });
 
 describe('BreathSparkles', () => {

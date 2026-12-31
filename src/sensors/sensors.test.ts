@@ -1,15 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  breathTimbreSimilarity,
   buildPersonalBreathProfile,
   buildProfileFromLabeledSamples,
   classifyWithProfile,
   classifyWithProfileConfidence,
   computeBandSpectralFeatures,
+  computeImpulseCrest,
+  computePitchHarmonicity,
   createBreathDetector,
   createHeartRateClient,
   createPhysicalEntropySource,
   isCueWindowAt,
   isLikelyBluetoothMic,
+  mapYamnetCategoriesToVerdict,
   micProfileKey,
   mixEntropyPool,
   parseHeartRateMeasurement,
@@ -880,5 +884,93 @@ describe('per-mic profile keys and BLE reconnectLast', () => {
     } finally {
       vi.stubGlobal('navigator', origNav);
     }
+  });
+});
+
+describe('noisy-room DSP filters and YAMNet verdict mapping', () => {
+  it('separates voiced pitch harmonicity from broadband breath turbulence', () => {
+    const sr = 16000;
+    const sine = new Float32Array(512);
+    for (let i = 0; i < sine.length; i++) {
+      sine[i] = Math.sin((2 * Math.PI * 200 * i) / sr);
+    }
+    expect(computePitchHarmonicity(sine, sr)).toBeGreaterThan(0.7);
+
+    let seed = 1234567;
+    const noise = new Float32Array(512);
+    for (let i = 0; i < noise.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      noise[i] = (seed / 0xffffffff) * 2 - 1;
+    }
+    expect(computePitchHarmonicity(noise, sr)).toBeLessThan(0.35);
+  });
+
+  it('flags impulsive cup clinks via crest factor and scores 7-band timbre similarity', () => {
+    const smooth = new Float32Array(256);
+    for (let i = 0; i < smooth.length; i++) {
+      smooth[i] = i % 2 === 0 ? 0.5 : -0.5;
+    }
+    expect(computeImpulseCrest(smooth)).toBeLessThan(5);
+
+    const clink = new Float32Array(256);
+    clink[100] = 1.0;
+    expect(computeImpulseCrest(clink)).toBeGreaterThan(8);
+
+    const profile = buildPersonalBreathProfile([
+      { phase: 'inhale', bandProfileDb: [-2, 0, 2, 4, 3, -1, -6], snrDb: 16, durationSec: 3.5 },
+      { phase: 'exhale', bandProfileDb: [4, 3, 1, 0, -2, -3, -3], snrDb: 18, durationSec: 3.8 },
+    ])!;
+    expect(breathTimbreSimilarity([-2, 0, 2, 4, 3, -1, -6], profile)).toBeGreaterThan(0.95);
+    expect(breathTimbreSimilarity([6, -5, -4, -3, 1, 2, 3], profile)!).toBeLessThan(0.2);
+  });
+
+  it('rejects voiced, impulsive, and neural non-breath frames in createBreathDetector', () => {
+    const det = createBreathDetector({ calibrationSec: 0.5 });
+    det.push(0, -50);
+    det.push(0.6, -50);
+
+    // Voiced speech frame above enterDb is rejected
+    const voiced = det.push(1.0, -30, { flatness: 0.35, harmonicity: 0.78 });
+    expect(voiced.liveState).toBe('quiet');
+    expect(voiced.nonBreathRejected).toBe(true);
+
+    // Impulsive clink frame above enterDb is rejected
+    const impulse = det.push(1.2, -25, { flatness: 0.35, crestFactor: 9.5 });
+    expect(impulse.liveState).toBe('quiet');
+    expect(impulse.nonBreathRejected).toBe(true);
+
+    // Neural non-breath verdict rejects café sound
+    const neural = det.push(1.4, -28, {
+      flatness: 0.35,
+      neuralVerdict: {
+        label: 'non-breath',
+        breathScore: 0.05,
+        nonBreathScore: 0.82,
+        topLabel: 'Speech',
+        confidence: 0.82,
+        atMs: 1400,
+      },
+    });
+    expect(neural.liveState).toBe('quiet');
+    expect(neural.nonBreathRejected).toBe(true);
+    expect(det.getEvents().length).toBe(0);
+  });
+
+  it('maps YAMNet categories into breath, non-breath, and uncertain verdicts', () => {
+    expect(
+      mapYamnetCategoriesToVerdict([{ categoryName: 'Speech', score: 0.72 }, { categoryName: 'Breathing', score: 0.05 }], 100).label,
+    ).toBe('non-breath');
+    expect(
+      mapYamnetCategoriesToVerdict([{ categoryName: 'Music', score: 0.61 }], 100).label,
+    ).toBe('non-breath');
+    expect(
+      mapYamnetCategoriesToVerdict([{ categoryName: 'Dishes, pots, and pans', score: 0.54 }], 100).label,
+    ).toBe('non-breath');
+    expect(
+      mapYamnetCategoriesToVerdict([{ categoryName: 'Breathing', score: 0.48 }, { categoryName: 'Sigh', score: 0.3 }], 100).label,
+    ).toBe('breath');
+    expect(
+      mapYamnetCategoriesToVerdict([{ categoryName: 'Silence', score: 0.2 }, { categoryName: 'Speech', score: 0.12 }], 100).label,
+    ).toBe('uncertain');
   });
 });

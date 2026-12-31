@@ -22,6 +22,8 @@ export interface PhaseVerdictInput {
   snrDb?: number;
   recentBreathLevelDb?: number | null;
   recentBreathSnrDb?: number | null;
+  /** True when DSP/timbre/neural filter classified frame sound as non-breath (speech/music/clink). */
+  nonBreathAudio?: boolean;
 }
 
 const VERDICT_MIN_EVIDENCE_SEC = 0.25;
@@ -64,7 +66,7 @@ export function stepPhaseVerdict(
 
   if (input.plannedPhase === 'hold') {
     const grace = input.graceSec ?? 0.35;
-    if (input.liveState === 'quiet') {
+    if (input.liveState === 'quiet' || input.nonBreathAudio === true) {
       alignedSec += safeDt;
     } else if (isBreathing && input.stepElapsedSec >= grace) {
       const droppedBelowBreath =
@@ -143,6 +145,7 @@ export interface KumbhakaRadianceState {
   holdDurationSec: number;
   holdQuietSec: number;
   holdNoiseSec: number;
+  holdNoiseStreakSec: number;
   recentBreathLevelDb: number | null;
   recentBreathSnrDb: number | null;
   stillHoldsCompleted: number;
@@ -160,6 +163,8 @@ export interface KumbhakaRadianceInput {
   levelDb?: number;
   snrDb?: number;
   graceSec?: number;
+  /** True when DSP/timbre/neural filter classified frame sound as non-breath (speech/music/clink). */
+  nonBreathAudio?: boolean;
 }
 
 export function createKumbhakaRadianceState(): KumbhakaRadianceState {
@@ -171,6 +176,7 @@ export function createKumbhakaRadianceState(): KumbhakaRadianceState {
     holdDurationSec: 0,
     holdQuietSec: 0,
     holdNoiseSec: 0,
+    holdNoiseStreakSec: 0,
     recentBreathLevelDb: null,
     recentBreathSnrDb: null,
     stillHoldsCompleted: 0,
@@ -200,6 +206,7 @@ export function stepKumbhakaRadiance(
     holdDurationSec,
     holdQuietSec,
     holdNoiseSec,
+    holdNoiseStreakSec,
     recentBreathLevelDb,
     recentBreathSnrDb,
   } = state;
@@ -254,6 +261,7 @@ export function stepKumbhakaRadiance(
     const prevDur = !isNewPhase && inHold ? holdDurationSec : 0;
     const prevQuiet = !isNewPhase && inHold ? holdQuietSec : 0;
     const prevNoise = !isNewPhase && inHold ? holdNoiseSec : 0;
+    const prevStreak = !isNewPhase && inHold ? holdNoiseStreakSec : 0;
     const safeDt =
       input.dt !== undefined
         ? Math.max(0, Math.min(0.25, input.dt))
@@ -263,9 +271,11 @@ export function stepKumbhakaRadiance(
     holdDurationSec = Math.max(prevDur, holdDur);
     holdQuietSec = prevQuiet;
     holdNoiseSec = prevNoise;
+    holdNoiseStreakSec = prevStreak;
 
     if (input.stepElapsedSec >= grace) {
-      if (input.liveState === 'quiet') {
+      if (input.liveState === 'quiet' || input.nonBreathAudio === true) {
+        holdNoiseStreakSec = 0;
         holdQuietSec += safeDt;
       } else if (input.liveState === 'inhaling' || input.liveState === 'exhaling') {
         const droppedBelowBreath =
@@ -279,9 +289,17 @@ export function stepKumbhakaRadiance(
           recentBreathSnrDb !== null &&
           input.snrDb <= Math.min(5.5, recentBreathSnrDb * 0.45);
         if (droppedBelowBreath || weakAmbientRipple) {
+          holdNoiseStreakSec = 0;
           holdQuietSec += safeDt;
         } else {
-          holdNoiseSec += safeDt;
+          // Reject brief < 0.22 s café clinks/impulses while preserving full duration of continuous breaths
+          const wasConfirmed = holdNoiseStreakSec >= 0.22;
+          holdNoiseStreakSec += safeDt;
+          if (wasConfirmed) {
+            holdNoiseSec += safeDt;
+          } else if (holdNoiseStreakSec >= 0.22) {
+            holdNoiseSec += holdNoiseStreakSec;
+          }
         }
       }
     }
@@ -295,6 +313,7 @@ export function stepKumbhakaRadiance(
     holdDurationSec = 0;
     holdQuietSec = 0;
     holdNoiseSec = 0;
+    holdNoiseStreakSec = 0;
   }
 
   const baseRadiance = Math.min(1, stillHoldsCompleted / 4);
@@ -314,6 +333,7 @@ export function stepKumbhakaRadiance(
     holdDurationSec,
     holdQuietSec,
     holdNoiseSec,
+    holdNoiseStreakSec,
     recentBreathLevelDb,
     recentBreathSnrDb,
     stillHoldsCompleted,

@@ -33,8 +33,14 @@ export type {
 export {
   BREATH_BAND_COUNT,
   BREATH_BAND_EDGES_HZ,
+  VOICED_HARMONICITY_REJECT,
+  IMPULSE_CREST_REJECT,
+  TIMBRE_NONBREATH_THRESHOLD,
   isLikelyBluetoothMic,
   computeBandSpectralFeatures,
+  computePitchHarmonicity,
+  computeImpulseCrest,
+  breathTimbreSimilarity,
   buildPersonalBreathProfile,
   buildProfileFromLabeledSamples,
   classifyWithProfile,
@@ -43,6 +49,18 @@ export {
   listAudioInputs,
   createMicBreathProbe,
 } from './breathProbe';
+
+export type {
+  NeuralClassifierStatus,
+  NeuralAudioCategory,
+  NeuralAudioVerdict,
+  NeuralBreathClassifier,
+} from './neuralBreathClassifier';
+
+export {
+  mapYamnetCategoriesToVerdict,
+  createNeuralBreathClassifier,
+} from './neuralBreathClassifier';
 
 export {
   summarizeHeartRate,

@@ -118,6 +118,35 @@ export function SensorsSheet() {
       )}
 
       <div className="sh-section">
+        <span className="sh-label">Noisy room filter (Neural net)</span>
+        <div className="sh-pills">
+          <button
+            type="button"
+            aria-pressed={sensors.neuralEnabled}
+            disabled={sensors.neuralStatus === 'loading'}
+            onClick={() => void sensors.setNeuralEnabled(!sensors.neuralEnabled)}
+          >
+            {sensors.neuralStatus === 'loading'
+              ? 'Loading neural model…'
+              : sensors.neuralEnabled
+                ? 'Cafe neural filter On'
+                : 'Cafe neural filter Off'}
+          </button>
+        </div>
+        {sensors.neuralStatus === 'ready' && (
+          <p className="sh-note">
+            Ready{sensors.neuralTopLabel ? ` · ${sensors.neuralTopLabel}` : ''}
+          </p>
+        )}
+        {sensors.neuralStatus === 'error' && sensors.neuralError && (
+          <p className="sh-note">Unavailable ({sensors.neuralError}) — using DSP filters.</p>
+        )}
+        <p className="sh-note">
+          Runs locally on-device (YAMNet) to reject cafe speech, music &amp; clatter. Audio never leaves your device.
+        </p>
+      </div>
+
+      <div className="sh-section">
         <BreathCalibration tone="surface" />
       </div>
 

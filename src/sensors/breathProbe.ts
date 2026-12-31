@@ -1,3 +1,5 @@
+import type { NeuralAudioVerdict, NeuralBreathClassifier } from './neuralBreathClassifier';
+
 export type BreathProbeMode = 'standard' | 'pulse';
 export type BreathProbeConfidence = 'clear' | 'faint' | 'noisy';
 export type BreathPhaseKind = 'inhale' | 'exhale' | 'pulse';
@@ -5,6 +7,9 @@ export type BreathLiveState = 'calibrating' | 'quiet' | 'inhaling' | 'exhaling' 
 
 export const BREATH_BAND_COUNT = 7;
 export const BREATH_BAND_EDGES_HZ = [60, 180, 400, 800, 1400, 2400, 4000, 6500] as const;
+export const VOICED_HARMONICITY_REJECT = 0.52;
+export const IMPULSE_CREST_REJECT = 7.5;
+export const TIMBRE_NONBREATH_THRESHOLD = 0.22;
 
 export interface BreathSpectralFeatures {
   centroidHz?: number;
@@ -13,6 +18,12 @@ export interface BreathSpectralFeatures {
   flatness?: number;
   /** Mean-subtracted 7-band relative excess-SNR timbre vector (60–6500 Hz, gain/distance-invariant). */
   bandProfileDb?: number[];
+  /** Normalized autocorrelation peak in 85–420 Hz (speech/music > 0.52, breath turbulence < 0.35). */
+  harmonicity?: number;
+  /** Time-domain peak / RMS crest factor (cup clinks / bangs >= 7.5). */
+  crestFactor?: number;
+  /** Optional on-device neural audio classifier verdict (YAMNet). */
+  neuralVerdict?: NeuralAudioVerdict;
 }
 
 export interface CalibrationSample {
@@ -62,6 +73,11 @@ export interface BreathDetectorFrame {
   bandProfileDb?: number[];
   /** Fisher classifier score when calibrated (positive = inhale side, negative = exhale side). */
   classifierScore?: number;
+  harmonicity?: number;
+  crestFactor?: number;
+  neuralVerdict?: NeuralAudioVerdict;
+  /** True when tonal chime, voiced speech/music, sharp impulse, or neural non-breath rejected this frame. */
+  nonBreathRejected?: boolean;
   calibrating: boolean;
   liveState: BreathLiveState;
   confidence: BreathProbeConfidence;
@@ -107,9 +123,11 @@ export interface MicBreathProbe {
     deviceId?: string;
     mode: BreathProbeMode;
     profile?: PersonalBreathProfile | null;
+    neuralClassifier?: NeuralBreathClassifier | null;
   }): Promise<ActiveTrackInfo>;
   setMode(mode: BreathProbeMode): void;
   setProfile(profile: PersonalBreathProfile | null): void;
+  setNeuralClassifier(classifier: NeuralBreathClassifier | null): void;
   recalibrate(): void;
   flipPolarity(): void;
   stop(): void;
@@ -324,6 +342,111 @@ export function classifyWithProfile(
   profile: PersonalBreathProfile,
 ): 'inhale' | 'exhale' {
   return classifyWithProfileConfidence(features, profile).phase;
+}
+
+/**
+ * Zero-mean normalized autocorrelation across 85–420 Hz to detect pitched/voiced
+ * sound (nearby café speech, singing, music). Breath turbulence scores low (< 0.35),
+ * voiced speech and musical notes score high (> 0.55).
+ */
+export function computePitchHarmonicity(samples: Float32Array, sampleRate: number): number {
+  if (!samples || samples.length < 256 || sampleRate <= 0) return 0;
+  const winLen = Math.min(512, samples.length);
+  const start = samples.length - winLen;
+  let mean = 0;
+  for (let i = 0; i < winLen; i++) mean += samples[start + i];
+  mean /= winLen;
+
+  let energy = 0;
+  for (let i = 0; i < winLen; i++) {
+    const v = samples[start + i] - mean;
+    energy += v * v;
+  }
+  if (energy <= 1e-7) return 0;
+
+  const minLag = Math.max(2, Math.floor(sampleRate / 420));
+  const maxLag = Math.min(winLen - 32, Math.ceil(sampleRate / 85));
+  if (maxLag <= minLag) return 0;
+
+  let best = 0;
+  for (let lag = minLag; lag <= maxLag; lag += 2) {
+    let sum = 0;
+    let e0 = 0;
+    let e1 = 0;
+    const limit = winLen - lag;
+    for (let i = 0; i < limit; i += 2) {
+      const a = samples[start + i] - mean;
+      const b = samples[start + i + lag] - mean;
+      sum += a * b;
+      e0 += a * a;
+      e1 += b * b;
+    }
+    const denom = Math.sqrt(e0 * e1);
+    if (denom > 1e-9) {
+      const r = sum / denom;
+      if (r > best) best = r;
+    }
+  }
+  return Math.round(Math.max(0, Math.min(1, best)) * 1000) / 1000;
+}
+
+/**
+ * Time-domain crest factor (`peak / rms`) to flag sharp café transients such as
+ * cup clinks, chair bumps, or sudden bangs (>= IMPULSE_CREST_REJECT).
+ */
+export function computeImpulseCrest(samples: Float32Array): number {
+  if (!samples || samples.length === 0) return 0;
+  let peak = 0;
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i];
+    const abs = v < 0 ? -v : v;
+    if (abs > peak) peak = abs;
+    sumSq += v * v;
+  }
+  const rms = Math.sqrt(sumSq / samples.length);
+  if (rms <= 1e-6) return 0;
+  return Math.round((peak / rms) * 100) / 100;
+}
+
+function cosineSimilarity(a: readonly number[], b: readonly number[]): number | null {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  const normA = Math.sqrt(na);
+  const normB = Math.sqrt(nb);
+  if (normA < 0.5 || normB < 0.5) return null;
+  return dot / (normA * normB);
+}
+
+/**
+ * Max cosine similarity in [-1, 1] between a live 7-band timbre vector and the
+ * user's calibrated inhale/exhale breath prototypes. Returns null if uncalibrated.
+ */
+export function breathTimbreSimilarity(
+  bandProfileDb: readonly number[],
+  profile: PersonalBreathProfile,
+): number | null {
+  if (
+    !isValidBandVector(bandProfileDb) ||
+    !isValidBandVector(profile.inhaleBands) ||
+    !isValidBandVector(profile.exhaleBands)
+  ) {
+    return null;
+  }
+  const simIn = cosineSimilarity(bandProfileDb, profile.inhaleBands);
+  const simOut = cosineSimilarity(bandProfileDb, profile.exhaleBands);
+  if (simIn === null && simOut === null) return null;
+  const best =
+    simIn !== null && simOut !== null
+      ? Math.max(simIn, simOut)
+      : (simIn ?? simOut ?? 0);
+  return Math.round(best * 1000) / 1000;
 }
 
 function classifyByBrightness(
@@ -644,6 +767,14 @@ export function createBreathDetector(
       );
       const isTonal =
         spectral?.flatness !== undefined && spectral.flatness < TONAL_FLATNESS_REJECT;
+      const isVoiced =
+        spectral?.harmonicity !== undefined && spectral.harmonicity >= VOICED_HARMONICITY_REJECT;
+      const isImpulse =
+        spectral?.crestFactor !== undefined && spectral.crestFactor >= IMPULSE_CREST_REJECT;
+      const isNeuralNonBreath =
+        spectral?.neuralVerdict?.label === 'non-breath' &&
+        spectral.neuralVerdict.confidence >= 0.45;
+      const isRejectedNonBreath = isTonal || isVoiced || isImpulse || isNeuralNonBreath;
       const adaptFloor = () => {
         const rate = levelDb < floorDb ? 0.04 : 0.004;
         floorDb += rate * (levelDb - floorDb);
@@ -654,9 +785,13 @@ export function createBreathDetector(
 
       if (mode === 'pulse') {
         if (!pulseArmed) {
-          if (snrDb <= exitDb || isTonal) pulseArmed = true;
+          if (snrDb <= exitDb || isRejectedNonBreath) pulseArmed = true;
           else liveState = 'pulse';
-        } else if (!isTonal && snrDb >= enterDb && tSec - lastPulseSec >= PULSE_REFRACTORY_SEC) {
+        } else if (
+          !isRejectedNonBreath &&
+          snrDb >= enterDb &&
+          tSec - lastPulseSec >= PULSE_REFRACTORY_SEC
+        ) {
           pulseArmed = false;
           lastPulseSec = tSec;
           breathCount += 1;
@@ -686,15 +821,15 @@ export function createBreathDetector(
       } else {
         if (active === null) {
           lastClassifierScore = undefined;
-          if (!isTonal && snrDb >= enterDb) {
+          if (!isRejectedNonBreath && snrDb >= enterDb) {
             active = makeAccumulator(tSec, snrDb, levelDb);
             accumulate(active, snrDb, spectral);
             liveState = predictLivePhase(tSec, active, spectral);
-          } else if (!isTonal && snrDb < enterDb) {
+          } else if (!isRejectedNonBreath && snrDb < enterDb) {
             adaptFloor();
           }
         } else {
-          if (!isTonal && snrDb >= exitDb) {
+          if (!isRejectedNonBreath && snrDb >= exitDb) {
             if (levelDb < active.minLevelDb) active.minLevelDb = levelDb;
             if (tSec - active.startSec >= MAX_CONTINUOUS_PHASE_SEC) {
               // Continuous steady sound (e.g., vibration plate/fan turning on mid-sit) — absorb into floor
@@ -779,6 +914,10 @@ export function createBreathDetector(
         highLowRatioDb: spectral?.highLowRatioDb,
         bandProfileDb: spectral?.bandProfileDb,
         classifierScore: lastClassifierScore,
+        harmonicity: spectral?.harmonicity,
+        crestFactor: spectral?.crestFactor,
+        neuralVerdict: spectral?.neuralVerdict,
+        nonBreathRejected: isRejectedNonBreath,
         calibrating: false,
         liveState,
         confidence,
@@ -1010,12 +1149,15 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
   let startedAtMs = 0;
   let detector = createBreathDetector();
   let activeProfile: PersonalBreathProfile | null = null;
+  let neuralClassifier: NeuralBreathClassifier | null = null;
+  let lastTickMs = 0;
   let smoothLevelDb: number | null = null;
   let calBandSamples: number[][] = Array.from({ length: BREATH_BAND_COUNT }, () => []);
   let floorBandPower: number[] | undefined;
 
   function resetCalibrationBuffers() {
     smoothLevelDb = null;
+    lastTickMs = 0;
     calBandSamples = Array.from({ length: BREATH_BAND_COUNT }, () => []);
     floorBandPower = undefined;
   }
@@ -1043,9 +1185,11 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
       deviceId?: string;
       mode: BreathProbeMode;
       profile?: PersonalBreathProfile | null;
+      neuralClassifier?: NeuralBreathClassifier | null;
     }): Promise<ActiveTrackInfo> {
       stop();
       if (opts.profile !== undefined) activeProfile = opts.profile;
+      if (opts.neuralClassifier !== undefined) neuralClassifier = opts.neuralClassifier;
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         const msg = 'Microphone access is not available in this browser.';
         callbacks.onError?.(msg);
@@ -1106,12 +1250,33 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
           analyser.getFloatTimeDomainData(timeSamples);
           analyser.getFloatFrequencyData(freqDb);
 
+          const nowMs = performance.now();
+          const dtSec = lastTickMs > 0 ? Math.max(0.008, Math.min(0.1, (nowMs - lastTickMs) / 1000)) : 0.016;
+          lastTickMs = nowMs;
+
           let sumSq = 0;
           for (let i = 0; i < timeSamples.length; i++) {
             sumSq += timeSamples[i] * timeSamples[i];
           }
           const rms = Math.sqrt(sumSq / timeSamples.length);
           const timeLevelDb = rms > 0 ? 20 * Math.log10(rms) : -100;
+          const harmonicity = computePitchHarmonicity(timeSamples, audioCtx.sampleRate);
+          const crestFactor = computeImpulseCrest(timeSamples);
+
+          let neuralVerdict: NeuralAudioVerdict | undefined;
+          if (neuralClassifier && neuralClassifier.getStatus() === 'ready') {
+            const hop = Math.min(
+              timeSamples.length,
+              Math.max(1, Math.round(dtSec * audioCtx.sampleRate)),
+            );
+            neuralClassifier.pushPcm(
+              timeSamples.subarray(timeSamples.length - hop),
+              audioCtx.sampleRate,
+              nowMs,
+            );
+            neuralVerdict = neuralClassifier.getLatestVerdict(nowMs) ?? undefined;
+          }
+
           const analysis = computeBandSpectralFeatures(
             freqDb,
             audioCtx.sampleRate,
@@ -1125,8 +1290,13 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
             const alpha = rawLevelDb > smoothLevelDb ? 0.55 : 0.35;
             smoothLevelDb += alpha * (rawLevelDb - smoothLevelDb);
           }
-          const tSec = (performance.now() - startedAtMs) / 1000;
-          const frame = detector.push(tSec, smoothLevelDb, analysis.spectral);
+          const tSec = (nowMs - startedAtMs) / 1000;
+          const frame = detector.push(tSec, smoothLevelDb, {
+            ...analysis.spectral,
+            harmonicity,
+            crestFactor,
+            neuralVerdict,
+          });
 
           if (frame.calibrating) {
             for (let b = 0; b < BREATH_BAND_COUNT; b++) {
@@ -1178,6 +1348,10 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
     setProfile(profile: PersonalBreathProfile | null) {
       activeProfile = profile;
       detector.setProfile(profile);
+    },
+
+    setNeuralClassifier(classifier: NeuralBreathClassifier | null) {
+      neuralClassifier = classifier;
     },
 
     recalibrate() {
