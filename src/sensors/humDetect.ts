@@ -1,4 +1,4 @@
-export const HUM_MIN_HZ = 85;
+export const HUM_MIN_HZ = 80;
 export const HUM_MAX_HZ = 360;
 export const HUM_HARMONICITY_MIN = 0.45;
 export const HUM_SNR_MIN_DB = 4;

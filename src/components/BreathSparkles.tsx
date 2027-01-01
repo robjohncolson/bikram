@@ -7,12 +7,19 @@ import {
   evalHopfStarTwinkle,
   evalPursuitSpiralSegments,
   fnv1a32,
+  fractalBackboneRgb,
+  fractalBranchRgb,
+  fractalInversionAmount,
   hopfAngularVelocity,
   projectHopfFiberRing,
   seededUnit,
   stepHoldCharge,
   stepSparkles,
 } from './sparklesEngine';
+import {
+  readPracticeBreathSession,
+  writePracticeBreathStars,
+} from './practiceBreathSession';
 import type {
   FractalCircle,
   FractalSegment,
@@ -40,6 +47,8 @@ export interface BreathSparklesProps {
   phaseKey?: string;
   paused?: boolean;
   fullscreen?: boolean;
+  persistSession?: boolean;
+  persistHold?: boolean;
   size: number;
   onConstellationChange?: (stars: readonly StarVoiceInput[]) => void;
   triggeredStarKeysRef?: { current: Map<string, number> };
@@ -61,6 +70,11 @@ interface PranaTheme {
   solarInnerRgb: [number, number, number];
   solarOuterRgb: [number, number, number];
   solarThreadRgb: [number, number, number];
+  fractalGoldRgb: [number, number, number];
+  fractalGoldHiRgb: [number, number, number];
+  fractalBlueDeepRgb: [number, number, number];
+  fractalBlueMidRgb: [number, number, number];
+  fractalBlueHiRgb: [number, number, number];
 }
 
 const STAR_COLOR_FALLBACKS: readonly StarColor[] = [
@@ -113,6 +127,11 @@ function readPranaTheme(): PranaTheme {
     solarInnerRgb: parseHexToken(css, '--prana-solar-inner', [64, 38, 128]),
     solarOuterRgb: parseHexToken(css, '--prana-solar-outer', [26, 14, 62]),
     solarThreadRgb: parseHexToken(css, '--prana-solar-thread', [42, 26, 92]),
+    fractalGoldRgb: parseHexToken(css, '--fractal-gold', [245, 199, 107]),
+    fractalGoldHiRgb: parseHexToken(css, '--fractal-gold-hi', [255, 240, 194]),
+    fractalBlueDeepRgb: parseHexToken(css, '--fractal-blue-deep', [29, 78, 216]),
+    fractalBlueMidRgb: parseHexToken(css, '--fractal-blue-mid', [56, 189, 248]),
+    fractalBlueHiRgb: parseHexToken(css, '--fractal-blue-hi', [224, 242, 254]),
   };
 }
 
@@ -259,6 +278,8 @@ export function BreathSparkles({
   phaseKey,
   paused = false,
   fullscreen = false,
+  persistSession = false,
+  persistHold = false,
   size,
   onConstellationChange,
   triggeredStarKeysRef,
@@ -277,6 +298,8 @@ export function BreathSparkles({
     phaseKey,
     paused,
     fullscreen,
+    persistSession,
+    persistHold,
     size,
     onConstellationChange,
     triggeredStarKeysRef,
@@ -294,6 +317,8 @@ export function BreathSparkles({
     phaseKey,
     paused,
     fullscreen,
+    persistSession,
+    persistHold,
     size,
     onConstellationChange,
     triggeredStarKeysRef,
@@ -326,24 +351,26 @@ export function BreathSparkles({
       }
     }
 
-    let particles: SparkleParticle[] = [];
-    let spawnCarry = 0;
-    let dust: SparkleDust[] = [];
-    let flights: SparkleFlight[] = [];
-    let dissolves: SparkleDissolve[] = [];
-    let seatSeq = 0;
-    let dustSeq = 0;
-    let lastAlignedPhaseKey = '';
-    let lastAlignedKind: SparkleKind = 'inhale';
+    const restored = propsRef.current.persistSession ? readPracticeBreathSession() : null;
+    let particles: SparkleParticle[] = restored ? restored.particles.map((p) => ({ ...p })) : [];
+    let spawnCarry = restored?.spawnCarry ?? 0;
+    let dust: SparkleDust[] = restored ? restored.dust.map((d) => ({ ...d })) : [];
+    let flights: SparkleFlight[] = restored ? restored.flights.map((f) => ({ ...f })) : [];
+    let dissolves: SparkleDissolve[] = restored ? restored.dissolves.map((d) => ({ ...d })) : [];
+    let seatSeq = restored?.seatSeq ?? 0;
+    let dustSeq = restored?.dustSeq ?? 0;
+    let lastAlignedPhaseKey = restored?.lastAlignedPhaseKey ?? '';
+    let lastAlignedKind: SparkleKind = restored?.lastAlignedKind ?? 'inhale';
     let animTimeSec = 0;
     let hopfPsi = 0;
     let iridBlend = 0;
     let solarBlend = 0;
-    let holdCharge = 0;
+    let holdCharge = restored?.holdCharge ?? 0;
     const trailMap = new Map<string, Array<{ x: number; y: number }>>();
     let trailSampleAccum = 0;
     let activeFractal: KumbhakaFractal | null = null;
     let fractalPhaseKey = '';
+    let fractalHoldTier = -1;
     let lastConstellationSig = '';
     let raf = 0;
     let lastTime = performance.now();
@@ -442,6 +469,7 @@ export function BreathSparkles({
         warmth: p.warmth,
         phaseKey: p.phaseKey,
         paused: p.paused,
+        persistHold: p.persistHold,
         kumbhakaBlessed: targetIrid > 0.15,
         dust,
         flights,
@@ -478,8 +506,8 @@ export function BreathSparkles({
 
       // Compute the real-time fractal anchored directly on the living stars at Kumbhaka onset
       const holdKey = p.phaseKey ?? 'hold';
-      if (p.active && p.plannedPhase === 'hold') {
-        if (activeFractal === null || fractalPhaseKey !== holdKey) {
+      if ((p.active || p.persistHold) && p.plannedPhase === 'hold') {
+        if (activeFractal === null || fractalPhaseKey !== holdKey || fractalHoldTier !== activeHoldTier) {
           activeFractal = buildKumbhakaFractal(particles, {
             width: dimW,
             height: dimH,
@@ -487,6 +515,7 @@ export function BreathSparkles({
             holdTier: activeHoldTier,
           });
           fractalPhaseKey = holdKey;
+          fractalHoldTier = activeHoldTier;
         }
       } else if (holdCharge <= 0.005) {
         activeFractal = null;
@@ -609,7 +638,8 @@ export function BreathSparkles({
 
       // Layer 1.5: Progressive holdTier Kumbhaka fractal with wavefront reveal
       if (activeFractal && holdCharge > 0.01) {
-        const fRgb = lerpRgb([255, 255, 255], [0, 0, 0], darkCoreT);
+        const inversionT = fractalInversionAmount(p.solarize ?? 0);
+        const shimmer = 0.5 + 0.5 * Math.sin(animTimeSec * 2.4);
         const depthStarts: readonly number[] = [0.0, 0.22, 0.52, 0.88];
         const depthMaxAlphas: readonly number[] = [0.24, 0.18, 0.13, 0.09];
         const invBoost = darkCoreT > 0.45 ? 1.22 : 1.0;
@@ -648,8 +678,29 @@ export function BreathSparkles({
           for (let b = 0; b < 4; b++) {
             const list = segBuckets[d][b];
             if (list.length === 0) continue;
-            const segAlpha = Math.min(0.42, ((b + 1) / 4) * depthMaxAlphas[d] * invBoost);
+            const segAlpha = Math.min(0.48, ((b + 1) / 4) * depthMaxAlphas[d] * invBoost * (1 + holdCharge * 0.35));
+            const sample = list[0];
+            const angle = Math.atan2(sample.y2 - sample.y1, sample.x2 - sample.x1);
+            const fRgb =
+              d === 0
+                ? fractalBackboneRgb(
+                    inversionT,
+                    0.35 + 0.45 * shimmer,
+                    theme.fractalGoldRgb,
+                    theme.fractalGoldHiRgb,
+                    theme.fractalBlueDeepRgb,
+                    theme.fractalBlueHiRgb,
+                  )
+                : fractalBranchRgb(
+                    inversionT,
+                    d,
+                    angle,
+                    shimmer,
+                    theme.fractalBlueMidRgb,
+                    theme.fractalBlueHiRgb,
+                  );
             ctx.strokeStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${segAlpha.toFixed(3)})`;
+            ctx.lineWidth = d === 0 ? 1.15 + holdCharge * 0.35 : 1;
             ctx.beginPath();
             for (const seg of list) {
               ctx.moveTo(Math.round(seg.x1) + 0.5, Math.round(seg.y1) + 0.5);
@@ -665,6 +716,14 @@ export function BreathSparkles({
           if (b === 0) continue;
           const d = Math.max(0, Math.min(3, v.depth));
           const vAlpha = Math.min(0.55, ((b + 1) / 4) * depthMaxAlphas[d] * invBoost * 1.45);
+          const fRgb = fractalBranchRgb(
+            inversionT,
+            d,
+            v.x * 0.01,
+            shimmer,
+            theme.fractalBlueMidRgb,
+            theme.fractalBlueHiRgb,
+          );
           ctx.fillStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${vAlpha.toFixed(3)})`;
           ctx.fillRect(Math.round(v.x), Math.round(v.y), 1, 1);
         }
@@ -683,6 +742,14 @@ export function BreathSparkles({
               const list = circBuckets[d][b];
               if (list.length === 0) continue;
               const cAlpha = Math.min(0.42, ((b + 1) / 4) * depthMaxAlphas[d] * invBoost * 1.05);
+              const fRgb = fractalBranchRgb(
+                inversionT,
+                d,
+                animTimeSec,
+                shimmer,
+                theme.fractalBlueMidRgb,
+                theme.fractalBlueHiRgb,
+              );
               ctx.strokeStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${cAlpha.toFixed(3)})`;
               ctx.beginPath();
               for (const c of list) {
@@ -701,6 +768,14 @@ export function BreathSparkles({
             if (b === 0) continue;
             const d = Math.max(0, Math.min(3, pt.depth));
             const dustAlpha = Math.min(0.46, ((b + 1) / 4) * depthMaxAlphas[d] * invBoost * 2.1);
+            const fRgb = fractalBranchRgb(
+              inversionT,
+              d,
+              pt.x * 0.02,
+              shimmer,
+              theme.fractalBlueMidRgb,
+              theme.fractalBlueHiRgb,
+            );
             ctx.fillStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${dustAlpha.toFixed(3)})`;
             ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 1, 1);
           }
@@ -716,6 +791,14 @@ export function BreathSparkles({
             if (ring.points.length < 3) continue;
             const depthCue = clamp01(0.55 + ring.avgZ * 0.35);
             const rAlpha = Math.min(0.38, reveal * 0.22 * depthCue * invBoost);
+            const fRgb = fractalBackboneRgb(
+              inversionT,
+              shimmer,
+              theme.fractalGoldRgb,
+              theme.fractalGoldHiRgb,
+              theme.fractalBlueDeepRgb,
+              theme.fractalBlueHiRgb,
+            );
             ctx.strokeStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${rAlpha.toFixed(3)})`;
             ctx.beginPath();
             ctx.moveTo(ring.points[0].x, ring.points[0].y);
@@ -1044,6 +1127,21 @@ export function BreathSparkles({
         }
       }
 
+      if (p.persistSession) {
+        writePracticeBreathStars({
+          particles,
+          spawnCarry,
+          dust,
+          flights,
+          dissolves,
+          seatSeq,
+          dustSeq,
+          lastAlignedPhaseKey,
+          lastAlignedKind,
+          holdCharge,
+        });
+      }
+
       ctx.restore();
       raf = requestAnimationFrame(render);
     };
@@ -1051,6 +1149,20 @@ export function BreathSparkles({
     raf = requestAnimationFrame(render);
     return () => {
       cancelAnimationFrame(raf);
+      if (propsRef.current.persistSession) {
+        writePracticeBreathStars({
+          particles,
+          spawnCarry,
+          dust,
+          flights,
+          dissolves,
+          seatSeq,
+          dustSeq,
+          lastAlignedPhaseKey,
+          lastAlignedKind,
+          holdCharge,
+        });
+      }
       propsRef.current.onConstellationChange?.([]);
       if (colorSchemeQuery) {
         if (typeof colorSchemeQuery.removeEventListener === 'function') {

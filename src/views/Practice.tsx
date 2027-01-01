@@ -49,10 +49,15 @@ import {
   getAllCardHits,
   importCardHitsJson,
   localDateKey,
+  nextUntouchedLabel,
   recordCardHit,
   requestSessionReflection,
   summarizeDeck,
 } from '../storage';
+import {
+  ensurePracticeBreathSession,
+  resetPracticeBreathSession,
+} from '../components/practiceBreathSession';
 import type {
   BreathEvent,
   CardHit,
@@ -652,6 +657,7 @@ export function Practice() {
     ) => {
       const engine = engineRef.current;
       if (!engine) return;
+      ensurePracticeBreathSession();
       const p = prefsRef.current;
       const basePace: 6 | 4 = p.paceMode === '4' ? 4 : 6;
       const tl = compileClassTimeline(prog, { beatsPerBar: basePace, rotation });
@@ -737,7 +743,7 @@ export function Practice() {
     } else if (selection.kind === 'short') {
       launchProgram(SHORT_CLASS, { mode: 'class', sets: 1 });
     } else {
-      startFromCard(1, sets);
+      startFromCard(summarizeDeck(cardHitsRef.current).frontierOrder, sets);
     }
   }, [selection, prefs.sets, startLadder, startFromCard, launchProgram]);
 
@@ -817,6 +823,7 @@ export function Practice() {
       engine.stop();
     }
     if (runIdRef.current) setLastCheckoutRunId(runIdRef.current);
+    resetPracticeBreathSession();
     clearToastTimer();
     setLoggedToast(null);
     setClockSec(0);
@@ -888,10 +895,8 @@ export function Practice() {
   }, [startPrimary, togglePause, skipPose, toggleMute]);
 
   const deckStats = useMemo(() => summarizeDeck(cardHits), [cardHits]);
-  const frontierPose =
-    deckStats.todayTotalHits > 0
-      ? poses.find((p) => p.order === deckStats.frontierOrder)
-      : undefined;
+  const frontierPose = poses.find((p) => p.order === deckStats.frontierOrder) ?? poses[0];
+  const nextUntouchedText = nextUntouchedLabel(frontierPose.order);
 
   const previousHitById = useMemo(() => {
     const byPose = new Map<string, CardHit[]>();
@@ -996,7 +1001,7 @@ export function Practice() {
 
   const selectionPose =
     selection.order !== null ? poses.find((p) => p.order === selection.order) : undefined;
-  const previewPose = selectionPose ?? poses[0];
+  const previewPose = selectionPose ?? frontierPose;
   const restingBreath = useRestingBreath(prefs.pace);
 
   const selectionBannerText =
@@ -1052,26 +1057,7 @@ export function Practice() {
         <div className="pr-copy">
           <p className="eyebrow">Bikram Hot Yoga</p>
           <h1 className="pr-title">26 &amp; 2</h1>
-          {windowTotalHits > 0 ? (
-            <button
-              type="button"
-              className="pr-meta pr-meta-btn"
-              aria-expanded={showCardRail}
-              onClick={() => {
-                setCardRailOpen((open) => {
-                  const next = !open;
-                  if (next && expandedHitIds.size === 0 && recentWindowHits[0]) {
-                    setExpandedHitIds(new Set([recentWindowHits[0].id]));
-                  }
-                  return next;
-                });
-              }}
-            >
-              {`${prefs.coverageWindow === '7d' ? '7 days' : 'Today'} · ${windowTotalHits} hit${windowTotalHits === 1 ? '' : 's'} across ${windowUniqueCards} card${windowUniqueCards === 1 ? '' : 's'} ${showCardRail ? '▾' : '▸'}`}
-            </button>
-          ) : (
-            <p className="pr-meta">{`Starts at #1 · ${shortPoseName(poses[0])}`}</p>
-          )}
+          <p className="pr-meta">{nextUntouchedText}</p>
           {selectionBannerText && (
             <div className="pr-from-banner">
               <span>{selectionBannerText}</span>
@@ -1138,6 +1124,15 @@ export function Practice() {
           <button type="button" className="pr-begin" onClick={startPrimary}>
             Begin
           </button>
+          {selection.kind === 'none' && (
+            <button
+              type="button"
+              className="pr-next-untouched"
+              onClick={() => startFromCard(frontierPose.order)}
+            >
+              {nextUntouchedText}
+            </button>
+          )}
 
           <div className="pr-quiet-row">
             <button
@@ -1151,6 +1146,24 @@ export function Practice() {
             >
               Jump to pose
             </button>
+            {hasCards && (
+              <button
+                type="button"
+                className="pr-quiet-toggle"
+                aria-expanded={showCardRail}
+                onClick={() => {
+                  setCardRailOpen((open) => {
+                    const next = !open;
+                    if (next && expandedHitIds.size === 0 && recentWindowHits[0]) {
+                      setExpandedHitIds(new Set([recentWindowHits[0].id]));
+                    }
+                    return next;
+                  });
+                }}
+              >
+                Cards
+              </button>
+            )}
             <button
               type="button"
               className="pr-quiet-toggle"
@@ -1199,7 +1212,11 @@ export function Practice() {
                 const effectivePose = prefs.sets === 1 ? firstSetOnly(pose) : pose;
                 const approxMin = Math.max(1, Math.round(poseGridSeconds(effectivePose, prefs.pace) / 60));
                 return (
-                  <li key={pose.id} className="pr-picker-item">
+                  <li
+                    key={pose.id}
+                    className="pr-picker-item"
+                    data-touched={count > 0 ? 'true' : undefined}
+                  >
                     <button
                       type="button"
                       className="pr-picker-start"
@@ -1208,7 +1225,7 @@ export function Practice() {
                       <span className="pr-picker-order">{String(pose.order).padStart(2, '0')}</span>
                       <span className="pr-picker-name">{shortPoseName(pose)}</span>
                       <span className="pr-picker-meta">
-                        ~{approxMin}m{count > 0 ? ` · ${count}×` : ''}
+                        {count > 0 ? 'touched' : 'untouched'} · ~{approxMin}m
                       </span>
                     </button>
                     {pose.order >= 2 && (
@@ -1586,7 +1603,6 @@ export function Practice() {
             snapshot={snapshot}
             paused={state === 'paused'}
             muted={prefs.muted}
-            loggedCount={runLoggedCount}
             loggedToast={loggedToast}
             liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
             breathLiveState={sensors.micActive ? sensors.breathLiveState : null}
@@ -1623,6 +1639,13 @@ export function Practice() {
                   Continue to #{completedNextOrder}
                 </button>
               )}
+              <button
+                type="button"
+                className="pr-complete-btn-secondary"
+                onClick={() => startFromCard(frontierPose.order, runSetsRef.current)}
+              >
+                {nextUntouchedText}
+              </button>
             </div>
           </div>,
           document.body,

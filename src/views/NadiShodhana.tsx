@@ -30,9 +30,9 @@ import {
   createSongArcState,
   createUjjayiEngine,
   createWakeLock,
-  isSoundscapeId,
-  isSoundscapePref,
   isWalkBeatsPerBreath,
+  migrateSoundscapeId,
+  migrateSoundscapePref,
   nadiHapticPattern,
   nextSwapSoundscape,
   pranayamaMeta,
@@ -252,8 +252,8 @@ function restorePrefs(): NadiPrefs {
       orchestraVolume: clampVolume(p.orchestraVolume, 0.7),
       breathToneVolume: clampVolume(p.breathToneVolume, 0.7),
       vocalsVolume: clampVolume(p.vocalsVolume, 0.7),
-      soundscapePref: isSoundscapePref(p.soundscapePref) ? p.soundscapePref : 'auto',
-      lastAutoSoundscape: isSoundscapeId(p.lastAutoSoundscape) ? p.lastAutoSoundscape : null,
+      soundscapePref: migrateSoundscapePref(p.soundscapePref),
+      lastAutoSoundscape: migrateSoundscapeId(p.lastAutoSoundscape),
       walkPaceEpoch: 2,
     };
   } catch {
@@ -377,12 +377,13 @@ export function NadiShodhana() {
   const breathNonBreathRef = useRef(false);
   const songArcRef = useRef<SongArcState>(createSongArcState());
   const [songArc, setSongArc] = useState<SongArcState>(createSongArcState);
-  const sessionSoundscapeRef = useRef<SoundscapeId>('hypnotic-choir');
-  const [sessionSoundscape, setSessionSoundscape] = useState<SoundscapeId>('hypnotic-choir');
+  const sessionSoundscapeRef = useRef<SoundscapeId>('lush-chops');
+  const [sessionSoundscape, setSessionSoundscape] = useState<SoundscapeId>('lush-chops');
   const pendingSoundscapeRef = useRef<SoundscapeId | null>(null);
   const cycleHeardRef = useRef(false);
   const cycleClearRef = useRef(false);
   const humAmplitudeRef = useRef(0);
+  const humHzRef = useRef<number | null>(null);
   const lastArcRoundRef = useRef(1);
   const verdictRef = useRef(createPhaseVerdictState());
   const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
@@ -685,8 +686,14 @@ export function NadiShodhana() {
       breathNonBreathRef.current = Boolean(
         (frame.nonBreathRejected || timbreMismatch || neuralNonBreath) && !(humMode && humNow.humming),
       );
-      if (humMode && humNow.humming) humAmplitudeRef.current = humNow.amplitude;
-      else if (frame.liveState === 'quiet') humAmplitudeRef.current *= 0.82;
+      if (humMode && humNow.humming) {
+        humAmplitudeRef.current = humNow.amplitude;
+        if (typeof frame.centroidHz === 'number' && Number.isFinite(frame.centroidHz)) {
+          humHzRef.current = frame.centroidHz;
+        }
+      } else if (frame.liveState === 'quiet') {
+        humAmplitudeRef.current *= 0.82;
+      }
       if (!runningRef.current) return;
       if (
         prefsRef.current.pranayama === 'ujjayi' &&
@@ -1066,6 +1073,7 @@ export function NadiShodhana() {
     cycleClearRef.current = false;
     lastArcRoundRef.current = 1;
     humAmplitudeRef.current = 0;
+    humHzRef.current = null;
     setHeartPaceNote(null);
     const p = overridePrefs ?? prefsRef.current;
     if (overridePrefs) {
@@ -1350,6 +1358,7 @@ export function NadiShodhana() {
           cycleClearRef.current = false;
           lastArcRoundRef.current = 1;
           humAmplitudeRef.current = 0;
+          humHzRef.current = null;
         }
         sessionStartedAtRef.current = Date.now();
         sessionHrRef.current = [];
@@ -1532,6 +1541,7 @@ export function NadiShodhana() {
           breakdown: pausedMid || songArc.brokenDown,
           soundscapeId: sessionSoundscape,
           humAmplitude: humAmplitudeRef.current,
+          humHz: humHzRef.current,
           stars: starVoicesRef.current,
           mixer: {
             drums: prefs.drumVolume,
@@ -2094,7 +2104,7 @@ export function NadiShodhana() {
                       aria-pressed={prefs.soundscapePref === 'auto'}
                       onClick={() => setPrefs((p) => ({ ...p, soundscapePref: 'auto' }))}
                     >
-                      Auto-Rotate (Driving)
+                      Auto-Rotate
                     </button>
                     {SOUNDSCAPE_IDS.map((id) => (
                       <button

@@ -6,9 +6,11 @@ import {
   arpNotesPerBeat,
 } from './breathArp';
 import {
+  baritoneCloseHarmony,
   chordDegreeHz,
   chordForBreath,
   chordRootHz,
+  lowVocalChopHz,
 } from './harmony';
 import {
   DRUM_DUB_END_HZ,
@@ -30,8 +32,6 @@ import type { SongStage } from './songArc';
 import { arrangementTierForStage } from './songArc';
 import type { SoundscapeId } from './soundscape';
 import {
-  soundscapeIsFloating,
-  soundscapeUsesChoir,
   soundscapeUsesChops,
   soundscapeUsesHum,
 } from './soundscape';
@@ -70,6 +70,7 @@ export interface UjjayiEngineState {
   breakdown: boolean;
   soundscapeId: SoundscapeId;
   humAmplitude: number;
+  humHz: number | null;
   stars: readonly StarVoiceInput[];
   mixer: UjjayiMixer;
 }
@@ -84,8 +85,6 @@ export interface UjjayiEngine {
 const SCHEDULER_MS = 30;
 const LOOKAHEAD_SEC = 0.12;
 const MAX_ARP_VOICES = 4;
-const FORMANT_OO = [300, 870, 2240] as const;
-const FORMANT_AH = [730, 1090, 2440] as const;
 const CHOP_VOWELS = [
   [730, 1090, 2440],
   [570, 840, 2410],
@@ -98,10 +97,6 @@ function makeContext(): AudioContext | null {
     window.AudioContext ??
     (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   return Ctor ? new Ctor() : null;
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * Math.max(0, Math.min(1, t));
 }
 
 export function createUjjayiEngine(
@@ -131,10 +126,8 @@ export function createUjjayiEngine(
   const voices = createVoicePool();
   const liveMelodic: Array<{ stop: () => void }> = [];
   const liveArp: Array<{ stop: () => void }> = [];
-  let choirNodes: Array<OscillatorNode | GainNode | BiquadFilterNode> = [];
-  let choirGain: GainNode | null = null;
-  let choirFilters: BiquadFilterNode[] = [];
   let haloGain: GainNode | null = null;
+  let haloLowerGain: GainNode | null = null;
   let haloOsc: OscillatorNode[] = [];
   let delayL: DelayNode | null = null;
   let delayR: DelayNode | null = null;
@@ -158,8 +151,9 @@ export function createUjjayiEngine(
     steadyBreaths: 0,
     stage: 1,
     breakdown: false,
-    soundscapeId: 'hypnotic-choir',
+    soundscapeId: 'lush-chops',
     humAmplitude: 0,
+    humHz: null,
     stars: [],
     mixer: {
       drums: 0.7,
@@ -217,10 +211,10 @@ export function createUjjayiEngine(
     arpHigh.frequency.value = ARP_MIN_HZ;
     const vocalHigh = ctx.createBiquadFilter();
     vocalHigh.type = 'highpass';
-    vocalHigh.frequency.value = 250;
+    vocalHigh.frequency.value = 70;
     const vocalLow = ctx.createBiquadFilter();
     vocalLow.type = 'lowpass';
-    vocalLow.frequency.value = 2800;
+    vocalLow.frequency.value = 1800;
 
     drumBus.connect(eqLow);
     orchestraBus.connect(eqLow);
@@ -473,15 +467,15 @@ export function createUjjayiEngine(
     }
   }
 
-  function playArpNote(when: number, freqHz: number, velocity: number, pan: number, floating: boolean) {
+  function playArpNote(when: number, freqHz: number, velocity: number, pan: number) {
     if (!ctx || !arpBus) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = floating ? 'triangle' : 'square';
+    osc.type = 'triangle';
     osc.frequency.setValueAtTime(Math.max(ARP_MIN_HZ, Math.min(ARP_MAX_HZ, freqHz)), when);
-    const decay = floating ? 0.28 : 0.11;
+    const decay = 0.28;
     gain.gain.setValueAtTime(0.0001, when);
-    gain.gain.exponentialRampToValueAtTime((floating ? 0.05 : 0.035) * velocity, when + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.05 * velocity, when + 0.006);
     gain.gain.exponentialRampToValueAtTime(0.0001, when + decay);
     if (typeof ctx.createStereoPanner === 'function') {
       const panner = ctx.createStereoPanner();
@@ -510,81 +504,6 @@ export function createUjjayiEngine(
       if (idx >= 0) liveArp.splice(idx, 1);
     };
     opts.onDrumTransient?.(40);
-  }
-
-  function stopChoir() {
-    for (const node of choirNodes) {
-      try {
-        if ('stop' in node) (node as OscillatorNode).stop();
-      } catch {
-        // already stopped
-      }
-      try {
-        node.disconnect();
-      } catch {
-        // already disconnected
-      }
-    }
-    choirNodes = [];
-    choirGain = null;
-    choirFilters = [];
-  }
-
-  function ensureChoir() {
-    if (!ctx || !vocalBus || choirGain) return;
-    const mix = ctx.createGain();
-    mix.gain.value = 0.0001;
-    const filters = FORMANT_OO.map((freq) => {
-      const filter = ctx!.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = freq;
-      filter.Q.value = 6;
-      filter.connect(mix);
-      return filter;
-    });
-    const oscA = ctx.createOscillator();
-    const oscB = ctx.createOscillator();
-    oscA.type = 'sawtooth';
-    oscB.type = 'triangle';
-    oscA.frequency.value = 196;
-    oscB.frequency.value = 197.4;
-    oscA.connect(filters[0]);
-    oscA.connect(filters[1]);
-    oscA.connect(filters[2]);
-    oscB.connect(filters[0]);
-    oscB.connect(filters[1]);
-    oscB.connect(filters[2]);
-    mix.connect(vocalBus);
-    oscA.start();
-    oscB.start();
-    choirGain = mix;
-    choirFilters = filters;
-    choirNodes = [oscA, oscB, mix, ...filters];
-  }
-
-  function updateChoir(when: number) {
-    if (!ctx || !current.mixer.vocalsOn || current.stage < 4 || current.paused || current.breakdown) {
-      if (choirGain) choirGain.gain.setTargetAtTime(0.0001, when, 0.18);
-      return;
-    }
-    if (!soundscapeUsesChoir(current.soundscapeId)) {
-      if (choirGain) choirGain.gain.setTargetAtTime(0.0001, when, 0.18);
-      return;
-    }
-    ensureChoir();
-    if (!choirGain) return;
-    const open = current.phase === 'inhale' ? current.phaseProgress : 1 - current.phaseProgress;
-    for (let i = 0; i < 3; i++) {
-      const freq = lerp(FORMANT_OO[i], FORMANT_AH[i], open);
-      choirFilters[i]?.frequency.setTargetAtTime(freq, when, 0.12);
-    }
-    const chord = chordForBreath(current.breathIndex);
-    const root = Math.max(160, Math.min(320, chordRootHz(chord, 55)));
-    const oscs = choirNodes.filter((node): node is OscillatorNode => 'start' in node);
-    oscs[0]?.frequency.setTargetAtTime(root, when, 0.2);
-    oscs[1]?.frequency.setTargetAtTime(root * 1.007, when, 0.2);
-    const bed = current.soundscapeId === 'hypnotic-hybrid' ? 0.028 : current.soundscapeId === 'lush-floating' ? 0.05 : 0.04;
-    choirGain.gain.setTargetAtTime(bed, when, 0.2);
   }
 
   function playChop(when: number, freqHz: number, vowel: number, pan: number) {
@@ -628,15 +547,18 @@ export function createUjjayiEngine(
     haloGain = ctx.createGain();
     haloGain.gain.value = 0.0001;
     haloGain.connect(vocalBus);
-    const fifth = ctx.createOscillator();
-    const oct = ctx.createOscillator();
-    fifth.type = 'sine';
-    oct.type = 'sine';
-    fifth.connect(haloGain);
-    oct.connect(haloGain);
-    fifth.start();
-    oct.start();
-    haloOsc = [fifth, oct];
+    haloLowerGain = ctx.createGain();
+    haloLowerGain.gain.value = 0.32;
+    haloLowerGain.connect(vocalBus);
+    const harmony = ctx.createOscillator();
+    const lower = ctx.createOscillator();
+    harmony.type = 'sine';
+    lower.type = 'triangle';
+    harmony.connect(haloGain);
+    lower.connect(haloLowerGain);
+    harmony.start();
+    lower.start();
+    haloOsc = [harmony, lower];
   }
 
   function updateHalo(when: number) {
@@ -650,15 +572,18 @@ export function createUjjayiEngine(
       current.phase === 'exhale' &&
       current.humAmplitude > 0.08;
     if (!active) {
-      haloGain?.gain.setTargetAtTime(0.0001, when, 0.12);
+      haloGain?.gain.setTargetAtTime(0.0001, when, 0.16);
+      haloLowerGain?.gain.setTargetAtTime(0.0001, when, 0.16);
       return;
     }
     ensureHalo();
     const chord = chordForBreath(current.breathIndex);
-    const root = chordRootHz(chord, 60);
-    haloOsc[0]?.frequency.setTargetAtTime(chordDegreeHz(chord, chord.fifthPc, 67), when, 0.08);
-    haloOsc[1]?.frequency.setTargetAtTime(Math.min(1200, root * 2), when, 0.08);
-    haloGain?.gain.setTargetAtTime(0.02 + current.humAmplitude * 0.05, when, 0.08);
+    const voiced = baritoneCloseHarmony(current.humHz ?? chordRootHz(chord, 45), chord);
+    haloOsc[0]?.frequency.setTargetAtTime(voiced.harmonyHz, when, 0.1);
+    haloOsc[1]?.frequency.setTargetAtTime(voiced.lowerFifthHz ?? voiced.harmonyHz, when, 0.1);
+    const bed = 0.018 + current.humAmplitude * 0.046;
+    haloGain?.gain.setTargetAtTime(bed, when, 0.1);
+    haloLowerGain?.gain.setTargetAtTime(voiced.lowerFifthHz ? bed * 0.32 : 0.0001, when, 0.12);
   }
 
   function spawnNewStars(when: number) {
@@ -675,7 +600,7 @@ export function createUjjayiEngine(
 
   function scheduleBeat(when: number) {
     const chord = chordForBreath(current.breathIndex);
-    const floating = soundscapeIsFloating(current.soundscapeId);
+    const floating = true;
     const beatInCycle = beatIndex % current.beatsPerBreath;
     const beatSec = drumBeatSec(smoothedBpm ?? 72);
     const quiet = current.paused || current.breakdown;
@@ -712,7 +637,7 @@ export function createUjjayiEngine(
     }
 
     if (!quiet && current.mixer.vocalsOn && current.stage >= 3) {
-      const steps = arpNotesPerBeat(smoothedBpm ?? 72, floating);
+      const steps = arpNotesPerBeat();
       if (arpFilter) {
         arpFilter.frequency.setTargetAtTime(
           Math.min(ARP_MAX_HZ, arpFilterHz(current.phase, current.phaseProgress)),
@@ -722,7 +647,7 @@ export function createUjjayiEngine(
       }
       for (let s = 0; s < steps; s++) {
         const note = arpNoteAt(chord, beatIndex * steps + s, current.phase);
-        playArpNote(when + (s / steps) * beatSec, note.freqHz, note.velocity, note.pan, floating);
+        playArpNote(when + (s / steps) * beatSec, note.freqHz, note.velocity, note.pan);
       }
     }
 
@@ -736,11 +661,14 @@ export function createUjjayiEngine(
       const dotted = beatSec * 0.75;
       if (delayL) delayL.delayTime.setTargetAtTime(dotted, when, 0.05);
       if (delayR) delayR.delayTime.setTargetAtTime(dotted, when, 0.05);
-      const note = arpNoteAt(chord, beatIndex, current.phase);
-      playChop(when + beatSec * 0.5, Math.max(700, Math.min(1800, note.freqHz)), beatIndex, beatInCycle % 4 === 1 ? -0.45 : 0.45);
+      playChop(
+        when + beatSec * 0.5,
+        lowVocalChopHz(chord, beatIndex),
+        beatIndex,
+        beatInCycle % 4 === 1 ? -0.45 : 0.45,
+      );
     }
 
-    updateChoir(when);
     updateHalo(when);
   }
 
@@ -780,8 +708,8 @@ export function createUjjayiEngine(
     running = false;
     if (timer) clearInterval(timer);
     timer = null;
-    stopChoir();
     if (haloGain && ctx) haloGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05);
+    if (haloLowerGain && ctx) haloLowerGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05);
     if (ctx && master) master.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.06);
   }
 

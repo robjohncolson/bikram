@@ -7,6 +7,10 @@ export {
   MAX_FRACTAL_SEGMENTS,
   MAX_HOPF_FIBERS,
   buildKumbhakaFractal,
+  euclideanMstEdges,
+  fractalBackboneRgb,
+  fractalBranchRgb,
+  fractalInversionAmount,
   evalHopfStarTwinkle,
   evalPursuitSpiralSegments,
   fnv1a32,
@@ -542,10 +546,10 @@ export function createBreathWarmthState(): BreathWarmthState {
 
 export function stepBreathWarmth(
   state: BreathWarmthState,
-  input: { active: boolean; phaseKey: string; breathSync: SparkleSync },
+  input: { active: boolean; phaseKey: string; breathSync: SparkleSync; persist?: boolean },
 ): BreathWarmthState {
   if (!input.active) {
-    return createBreathWarmthState();
+    return input.persist ? state : createBreathWarmthState();
   }
 
   let { alignedPhases, sawAligned, sawCounter } = state;
@@ -607,10 +611,10 @@ export function createPoseSolarizeState(): PoseSolarizeState {
  */
 export function stepPoseSolarize(
   state: PoseSolarizeState,
-  input: { active: boolean; phaseKey: string; breathSync: SparkleSync },
+  input: { active: boolean; phaseKey: string; breathSync: SparkleSync; persist?: boolean },
 ): PoseSolarizeState {
   if (!input.active) {
-    return createPoseSolarizeState();
+    return input.persist ? state : createPoseSolarizeState();
   }
 
   let { alignedPhases, sawAligned, sawCounter } = state;
@@ -703,6 +707,7 @@ export interface SparkleStepInput {
   warmth?: number;
   phaseKey?: string;
   paused?: boolean;
+  persistHold?: boolean;
   kumbhakaBlessed?: boolean;
   dust?: SparkleDust[];
   flights?: SparkleFlight[];
@@ -784,8 +789,9 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   const prevFlights = input.flights ?? [];
   const prevDissolves = input.dissolves ?? [];
 
-  // OG halt/pause contract: freeze every mark at its last true state
-  if (paused) {
+  // OG halt/pause contract: freeze every mark at its last true state.
+  // 26 & 2 rest / pose hand-off uses the same freeze so earned stars stay put.
+  if (paused || (input.persistHold && (!active || plannedPhase === 'rest'))) {
     return {
       particles: input.particles,
       spawnCarry: input.spawnCarry,

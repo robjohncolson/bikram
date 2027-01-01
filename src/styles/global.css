@@ -84,6 +84,13 @@
   --prana-solar-outer: #1a0e3e;
   --prana-solar-thread: #2a1a5c;
 
+  /* Kumbhaka fractal filaments: gold / iridescence, then blue at full inversion. */
+  --fractal-gold: #f5c76b;
+  --fractal-gold-hi: #fff0c2;
+  --fractal-blue-deep: #1d4ed8;
+  --fractal-blue-mid: #38bdf8;
+  --fractal-blue-hi: #e0f2fe;
+
   /* type */
   --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
   --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;

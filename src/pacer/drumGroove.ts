@@ -8,11 +8,10 @@ export const DRUM_KICK_START_HZ = 135;
 export const DRUM_KICK_END_HZ = 48;
 export const DRUM_KICK_SWEEP_SEC = 0.09;
 export const DRUM_KICK_LOWPASS_HZ = 160;
-export const DRUM_DUB_START_HZ = 160;
-export const DRUM_DUB_END_HZ = 65;
+export const DRUM_DUB_START_HZ = 155;
+export const DRUM_DUB_END_HZ = 62;
 export const DRUM_DUB_SWEEP_SEC = 0.065;
 export const DRUM_DUB_LOWPASS_HZ = 150;
-export const DRUM_DUB_OFFSET = 0.375;
 export const DRUM_DUB_VELOCITY = 0.7;
 /** Breath onsets are measured from 180 Hz upward; kick energy stays below that. */
 export const BREATH_ONSET_FLOOR_HZ = 180;
@@ -24,7 +23,7 @@ export type DrumHitKind = 'kick' | 'dub' | 'rim' | 'ghost' | 'shaker' | 'hat' | 
 export interface DrumHit {
   kind: DrumHitKind;
   velocity: number;
-  /** Fractional offset inside the beat. 0.375 is a dotted 16th after the lub. */
+  /** Fractional offset inside the beat. Lub and dub land on successive heartbeats. */
   offset: number;
 }
 
@@ -82,20 +81,32 @@ export function drumHitsForBeat(
   const hits: DrumHit[] = [];
   const lubVelocity = (floating ? 0.32 : 0.42) + gain * (floating ? 0.22 : 0.38);
 
+  const dubBeat = 1;
+  const exhaleDubBeat = exhaleStart + 1;
+
   if (beat === 0) {
     hits.push({ kind: 'kick', velocity: lubVelocity, offset: 0 });
-    if (stage >= 2) {
-      hits.push({
-        kind: 'dub',
-        velocity: lubVelocity * DRUM_DUB_VELOCITY,
-        offset: floating ? 0.5 : DRUM_DUB_OFFSET,
-      });
-    }
+  } else if (stage >= 2 && beat === dubBeat) {
+    hits.push({
+      kind: 'dub',
+      velocity: lubVelocity * DRUM_DUB_VELOCITY,
+      offset: 0,
+    });
   } else if (beat === exhaleStart) {
-    hits.push({ kind: 'ghost', velocity: 0.16 + gain * 0.16, offset: 0 });
+    if (stage >= 2) {
+      hits.push({ kind: 'kick', velocity: lubVelocity, offset: 0 });
+    } else {
+      hits.push({ kind: 'ghost', velocity: 0.16 + gain * 0.16, offset: 0 });
+    }
     if (stage >= 2) {
       hits.push({ kind: 'hat', velocity: 0.1 + gain * 0.08, offset: 0 });
     }
+  } else if (stage >= 2 && beat === exhaleDubBeat) {
+    hits.push({
+      kind: 'dub',
+      velocity: lubVelocity * DRUM_DUB_VELOCITY,
+      offset: 0,
+    });
   } else if (beat === Math.floor(exhaleStart / 2) || beat === exhaleStart + Math.floor(exhaleStart / 2)) {
     hits.push({ kind: 'rim', velocity: 0.18 + gain * 0.2, offset: 0 });
   }

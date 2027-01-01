@@ -13,6 +13,8 @@ import {
   getHitsByPoseId,
   importCardHitsJson,
   localDateKey,
+  nextUntouchedLabel,
+  nextUntouchedOrder,
   pickWildcardOrder,
   recordCardHit,
   summarizeDeck,
@@ -109,6 +111,8 @@ describe('deckStats', () => {
     expect(stats.weekTotalHits).toBe(5);
     expect(stats.weekUniqueCards).toBe(4);
     expect(stats.frontierOrder).toBe(3);
+    expect(nextUntouchedOrder(hits, now)).toBe(3);
+    expect(nextUntouchedLabel(3)).toBe('Next untouched · #3 Awkward Pose');
 
     expect(stats.recencyByPoseId['pranayama']).toBe('today');
     expect(stats.recencyByPoseId['awkward']).toBe('recent');
@@ -195,6 +199,15 @@ describe('deckStats', () => {
     expect(stats.weekTotalHits).toBe(1);
     expect(stats.frontierOrder).toBe(2);
     expect(stats.lastHitByPoseId['nadi-shodhana']).toBeUndefined();
+  });
+
+  it('resolves the first untouched pose today even when a later pose was practiced first', () => {
+    const stats = summarizeDeck(
+      [makeHit({ id: 'later', poseId: 'awkward', poseOrder: 3, dateKey: '2026-12-29' })],
+      now,
+    );
+    expect(stats.frontierOrder).toBe(1);
+    expect(nextUntouchedOrder([], now)).toBe(1);
   });
 
   it('deletes a single session via deleteCardHit while preserving all other hits', async () => {

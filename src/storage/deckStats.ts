@@ -38,7 +38,6 @@ export function summarizeDeck(hits: readonly CardHit[], now: Date = new Date()):
 
   let todayTotalHits = 0;
   let weekTotalHits = 0;
-  let highestOrderHitToday = 0;
   const sequencePoseIds = new Set(poses.map((p) => p.id));
 
   for (const hit of hits) {
@@ -51,7 +50,6 @@ export function summarizeDeck(hits: readonly CardHit[], now: Date = new Date()):
       todayCountByPoseId[hit.poseId] = (todayCountByPoseId[hit.poseId] ?? 0) + 1;
       todayTotalHits += 1;
       todayHitOrders.add(hit.poseOrder);
-      if (hit.poseOrder > highestOrderHitToday) highestOrderHitToday = hit.poseOrder;
     }
     if (weekKeys.has(hit.dateKey)) {
       weekCountByPoseId[hit.poseId] = (weekCountByPoseId[hit.poseId] ?? 0) + 1;
@@ -72,15 +70,8 @@ export function summarizeDeck(hits: readonly CardHit[], now: Date = new Date()):
     recencyByPoseId[pose.id] = recencyTierForDays(diff);
   }
 
-  let frontierOrder = 1;
-  if (todayTotalHits > 0) {
-    if (highestOrderHitToday < poses.length) {
-      frontierOrder = highestOrderHitToday + 1;
-    } else {
-      const firstUntouched = poses.find((p) => !todayHitOrders.has(p.order));
-      frontierOrder = firstUntouched ? firstUntouched.order : 1;
-    }
-  }
+  const firstUntouched = poses.find((p) => !todayHitOrders.has(p.order));
+  const frontierOrder = firstUntouched ? firstUntouched.order : 1;
 
   return {
     todayKey,
@@ -95,6 +86,16 @@ export function summarizeDeck(hits: readonly CardHit[], now: Date = new Date()):
     weekUniqueCards: Object.keys(weekCountByPoseId).length,
     frontierOrder,
   };
+}
+
+/** First 26 & 2 pose not yet practiced today, or #1 after a full day. */
+export function nextUntouchedOrder(hits: readonly CardHit[], now: Date = new Date()): number {
+  return summarizeDeck(hits, now).frontierOrder;
+}
+
+export function nextUntouchedLabel(order: number): string {
+  const pose = poses.find((p) => p.order === order) ?? poses[0];
+  return `Next untouched · #${pose.order} ${pose.englishName}`;
 }
 
 /**

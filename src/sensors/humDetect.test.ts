@@ -33,6 +33,17 @@ describe('exhale hum detection', () => {
     ).toBe(false);
   });
 
+  it('still counts a deep baritone hum as a valid exhale', () => {
+    const deep = detectExhaleHum({
+      phase: 'exhale',
+      centroidHz: 92,
+      harmonicity: 0.62,
+      snrDb: 10,
+      flatness: 0.04,
+    });
+    expect(deep.humming).toBe(true);
+  });
+
   it('does not treat speech as a Bhramari hum', () => {
     expect(
       humCompatibleWithBreath({

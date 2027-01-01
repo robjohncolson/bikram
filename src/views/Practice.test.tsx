@@ -17,7 +17,10 @@ describe('Practice serene threshold & StudioStage', () => {
   it('renders a calm threshold at / defaulting to #1 with 26-pip stamp strip, collapsed Jump to pose & Audio & pace, and no overload', () => {
     const html = renderPractice('/');
     expect(html).toContain('26 &amp; 2');
-    expect(html).toContain('Starts at #1');
+    expect(html).toContain('Next untouched · #1 Standing Deep Breathing');
+    expect(html).toContain('pr-next-untouched');
+    expect(html).not.toContain('hits across');
+    expect(html).not.toContain('Starts at #1');
     expect(html).toContain('pr-stamp-strip');
     expect((html.match(/class="pr-stamp-pip"/g) ?? []).length).toBe(26);
     expect((html.match(/<button[^>]*class="pr-stamp-pip"/g) ?? []).length).toBe(26);
@@ -56,7 +59,7 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(shortHtml).toContain('Short class · 8 postures');
   });
 
-  it('renders StudioStage with Check out, loggedCount badge, loggedToast, and no flag/confirm modal', () => {
+  it('renders StudioStage with Check out, loggedToast, and no flag/confirm modal', () => {
     const timeline = compileClassTimeline(FULL_CLASS, { beatsPerBar: 6 });
     const hm = timeline.poses[1];
     const snap = snapshotAt(timeline, hm.startSec + 0.7);
@@ -66,7 +69,6 @@ describe('Practice serene threshold & StudioStage', () => {
           snapshot={snap}
           paused={false}
           muted={false}
-          loggedCount={1}
           loggedToast="Logged #1 Pranayama"
           onTogglePause={vi.fn()}
           onToggleMute={vi.fn()}
@@ -78,7 +80,7 @@ describe('Practice serene threshold & StudioStage', () => {
     );
 
     expect(html).toContain('Card 2 · 2 of 26');
-    expect(html).toContain('1 logged');
+    expect(html).not.toContain('1 logged');
     expect(html).toContain('Logged #1 Pranayama');
     expect(html).toContain('Half Moon Pose with Hands to Feet Pose');
     expect(html).toContain('Inhale');

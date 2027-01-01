@@ -29,6 +29,8 @@ export {
 export {
   dateKeysForWindow,
   summarizeDeck,
+  nextUntouchedOrder,
+  nextUntouchedLabel,
   pickWildcardOrder,
   buildSegmentSnapshots,
   clipSegmentsToDuration,

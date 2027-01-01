@@ -3,6 +3,11 @@ import { useLocation } from 'react-router-dom';
 import type { PoseMotion as Motion } from '../data';
 import { RIG_LIVE, applyFigureFlag, figureRenderer, loadRigData, motionId, rigBridgeIds, rigDataIfLoaded } from '../data';
 import { BreathSparkles } from '../components/BreathSparkles';
+import {
+  readPracticeBreathSession,
+  touchPracticeBreathSession,
+  writePracticeBreathInversion,
+} from '../components/practiceBreathSession';
 import { HyperbolicTree } from '../components/HyperbolicTree';
 import { useStudioChrome } from '../components/StudioChromeContext';
 import {
@@ -28,7 +33,6 @@ export interface StudioStageProps {
   snapshot: ClassSnapshot;
   paused: boolean;
   muted: boolean;
-  loggedCount?: number;
   loggedToast?: string | null;
   liveBpm?: number | null;
   breathLiveState?: BreathLiveState | null;
@@ -97,7 +101,6 @@ export function StudioStage({
   snapshot,
   paused,
   muted,
-  loggedCount = 0,
   loggedToast = null,
   liveBpm = null,
   breathLiveState = null,
@@ -253,17 +256,20 @@ export function StudioStage({
 
   const warmthPhaseKey = `${snapshot.poseIdx}-${seg.index}-${seg.breathIndex}-${seg.phase}`;
   const pranaPhaseKey = isPulse ? `${snapshot.poseIdx}-${seg.index}-pulse` : warmthPhaseKey;
-  const warmthRef = useRef(createBreathWarmthState());
-  const [breathWarmth, setBreathWarmth] = useState(0);
-  const poseSolarRef = useRef(createPoseSolarizeState());
-  const [poseRadianceState, setPoseRadianceState] = useState(0);
+  const restoredBreath = readPracticeBreathSession();
+  const warmthRef = useRef(restoredBreath?.warmth ?? createBreathWarmthState());
+  const [breathWarmth, setBreathWarmth] = useState(restoredBreath?.warmth.warmth ?? 0);
+  const poseSolarRef = useRef(restoredBreath?.solar ?? createPoseSolarizeState());
+  const [poseRadianceState, setPoseRadianceState] = useState(restoredBreath?.solar.radiance ?? 0);
   useEffect(() => {
+    touchPracticeBreathSession();
     if (paused) return;
     const solarActive = !isClosing && !isRestSegment && breathLiveState !== null;
     const next = stepBreathWarmth(warmthRef.current, {
       active: solarActive,
       phaseKey: warmthPhaseKey,
       breathSync,
+      persist: true,
     });
     warmthRef.current = next;
     setBreathWarmth((prev) => (Math.abs(next.warmth - prev) > 0.001 ? next.warmth : prev));
@@ -272,12 +278,14 @@ export function StudioStage({
       active: solarActive,
       phaseKey: warmthPhaseKey,
       breathSync,
+      persist: true,
     });
     poseSolarRef.current = nextSolar;
     setPoseRadianceState((prev) => (Math.abs(nextSolar.radiance - prev) > 0.001 ? nextSolar.radiance : prev));
+    writePracticeBreathInversion(nextSolar, next);
   }, [paused, isClosing, isRestSegment, breathLiveState, warmthPhaseKey, breathSync]);
 
-  const poseRadiance = isClosing || isRestSegment ? 0 : poseRadianceState;
+  const poseRadiance = poseRadianceState;
 
   const dubSynthRef = useRef<DubSynth | null>(null);
   const starVoicesRef = useRef<readonly StarVoiceInput[]>([]);
@@ -387,6 +395,8 @@ export function StudioStage({
         liveBpm={liveBpm}
         phaseKey={pranaPhaseKey}
         paused={paused}
+        persistSession
+        persistHold
         size={Math.round(stage * 1.2)}
         onConstellationChange={handleConstellationChange}
         triggeredStarKeysRef={starTriggerMapRef}
@@ -398,9 +408,6 @@ export function StudioStage({
             {isClosing
               ? 'Closing rest'
               : `Card ${snapshot.pose.order} · ${snapshot.poseIdx + 1} of ${snapshot.poseCount}`}
-            {loggedCount > 0 && (
-              <span className="cm-logged-tag">{loggedCount} logged</span>
-            )}
           </p>
           <h2 className="cm-name">{isClosing ? 'Final savasana' : snapshot.pose.englishName}</h2>
           <p className="cm-sanskrit">

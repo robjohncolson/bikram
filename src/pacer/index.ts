@@ -179,9 +179,19 @@ export {
   SOUNDSCAPE_IDS,
   isSoundscapeId,
   isSoundscapePref,
+  migrateSoundscapeId,
+  migrateSoundscapePref,
   nextSwapSoundscape,
   resolveSessionSoundscape,
   soundscapeLabel,
   soundscapeUsesHum,
 } from './soundscape';
 export type { SoundscapeId, SoundscapePref } from './soundscape';
+export {
+  BARITONE_HARMONY_MAX_HZ,
+  BARITONE_HARMONY_MIN_HZ,
+  baritoneCloseHarmony,
+  foldHzIntoBaritone,
+  lowVocalChopHz,
+} from './harmony';
+export type { BaritoneHarmony } from './harmony';

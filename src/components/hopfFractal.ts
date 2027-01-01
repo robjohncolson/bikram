@@ -200,8 +200,8 @@ export function hopfAngularVelocity(
 // 2. Progressive holdTier Kumbhaka Fractal Engine
 // ---------------------------------------------------------------------------
 
-export const MAX_FRACTAL_ANCHORS = 24;
-export const MAX_FRACTAL_SEGMENTS = 520;
+export const MAX_FRACTAL_ANCHORS = 160;
+export const MAX_FRACTAL_SEGMENTS = 720;
 export const MAX_FRACTAL_CIRCLES = 160;
 export const MAX_FRACTAL_DUST = 420;
 export const MAX_HOPF_FIBERS = 16;
@@ -409,6 +409,124 @@ function bowyerWatson(
   return out;
 }
 
+export function euclideanMstEdges(points: readonly Point2D[]): Array<[number, number]> {
+  const n = points.length;
+  if (n < 2) return [];
+  const inTree = new Array<boolean>(n).fill(false);
+  const best = new Array<number>(n).fill(Infinity);
+  const parent = new Array<number>(n).fill(-1);
+  best[0] = 0;
+  const edges: Array<[number, number]> = [];
+  for (let added = 0; added < n; added++) {
+    let u = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!inTree[i] && best[i] < bestD) {
+        bestD = best[i];
+        u = i;
+      }
+    }
+    if (u < 0) break;
+    inTree[u] = true;
+    if (parent[u] >= 0) edges.push([parent[u], u]);
+    for (let v = 0; v < n; v++) {
+      if (inTree[v]) continue;
+      const d = Math.hypot(points[u].x - points[v].x, points[u].y - points[v].y);
+      if (d < best[v]) {
+        best[v] = d;
+        parent[v] = u;
+      }
+    }
+  }
+  return edges;
+}
+
+function segmentsCross(
+  a: Point2D,
+  b: Point2D,
+  c: Point2D,
+  d: Point2D,
+): boolean {
+  const orient = (p: Point2D, q: Point2D, r: Point2D) =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const o1 = orient(a, b, c);
+  const o2 = orient(a, b, d);
+  const o3 = orient(c, d, a);
+  const o4 = orient(c, d, b);
+  return o1 * o2 < 0 && o3 * o4 < 0;
+}
+
+export function fractalInversionAmount(solarize: number): number {
+  return clamp01((solarize - 0.1) / 0.9);
+}
+
+function lerpChannel(a: number, b: number, t: number): number {
+  return Math.round(a + (b - a) * clamp01(t));
+}
+
+export function fractalBackboneRgb(
+  inversion: number,
+  highlight = 0,
+  gold: readonly [number, number, number] = [245, 199, 107],
+  goldHi: readonly [number, number, number] = [255, 240, 194],
+  blueDeep: readonly [number, number, number] = [29, 78, 216],
+  blueHi: readonly [number, number, number] = [224, 242, 254],
+): [number, number, number] {
+  const warm: [number, number, number] = [
+    lerpChannel(gold[0], goldHi[0], highlight),
+    lerpChannel(gold[1], goldHi[1], highlight),
+    lerpChannel(gold[2], goldHi[2], highlight),
+  ];
+  const cool: [number, number, number] = [
+    lerpChannel(blueDeep[0], blueHi[0], highlight),
+    lerpChannel(blueDeep[1], blueHi[1], highlight),
+    lerpChannel(blueDeep[2], blueHi[2], highlight),
+  ];
+  return [
+    lerpChannel(warm[0], cool[0], inversion),
+    lerpChannel(warm[1], cool[1], inversion),
+    lerpChannel(warm[2], cool[2], inversion),
+  ];
+}
+
+const IRID_STOPS: ReadonlyArray<readonly [number, number, number]> = [
+  [255, 236, 196],
+  [232, 168, 142],
+  [156, 214, 196],
+  [186, 164, 222],
+];
+
+export function fractalBranchRgb(
+  inversion: number,
+  depth: number,
+  angle: number,
+  shimmer = 0,
+  blueMid: readonly [number, number, number] = [56, 189, 248],
+  blueHi: readonly [number, number, number] = [224, 242, 254],
+): [number, number, number] {
+  const key = (depth * 0.37 + angle * 0.18 + shimmer * 0.25) % 1;
+  const scaled = ((key + 1) % 1) * (IRID_STOPS.length - 1);
+  const i = Math.floor(scaled);
+  const t = scaled - i;
+  const a = IRID_STOPS[i];
+  const b = IRID_STOPS[Math.min(IRID_STOPS.length - 1, i + 1)];
+  const irid: [number, number, number] = [
+    lerpChannel(a[0], b[0], t),
+    lerpChannel(a[1], b[1], t),
+    lerpChannel(a[2], b[2], t),
+  ];
+  const cool: [number, number, number] = [
+    lerpChannel(blueMid[0], blueHi[0], 0.35 + 0.4 * shimmer),
+    lerpChannel(blueMid[1], blueHi[1], 0.35 + 0.4 * shimmer),
+    lerpChannel(blueMid[2], blueHi[2], 0.35 + 0.4 * shimmer),
+  ];
+  return [
+    lerpChannel(irid[0], cool[0], inversion),
+    lerpChannel(irid[1], cool[1], inversion),
+    lerpChannel(irid[2], cool[2], inversion),
+  ];
+}
+
 function computeWavefrontOrder(
   px: number,
   py: number,
@@ -571,8 +689,9 @@ export function buildKumbhakaFractal(
   const maxRadius = Math.hypot(cx, cy);
   const seed = opts.seed >>> 0;
 
-  const realCount = Math.min(stars.length, MAX_FRACTAL_ANCHORS);
-  const anchors: Point2D[] = stars.slice(0, realCount).map((s) => ({ x: s.x, y: s.y }));
+  const realCount = stars.length;
+  const anchors: Point2D[] = stars.map((s) => ({ x: s.x, y: s.y }));
+  const realStarCount = anchors.length;
 
   // Pad early 1–2 star constellations onto a gentle ring while preserving real star coords
   if (anchors.length < 3) {
@@ -617,6 +736,7 @@ export function buildKumbhakaFractal(
   const circles: FractalCircle[] = [];
   let dust: FractalDustPoint[] = [];
   const fibers: HopfFiberCurve[] = [];
+  let maxDepth = 0;
 
   const usedEdges = new Set<string>();
   const connectedAnchors = new Set<number>();
@@ -639,14 +759,57 @@ export function buildKumbhakaFractal(
     });
   };
 
-  for (const t of activeTris) {
-    addEdge(t.i, t.j, 0);
-    addEdge(t.j, t.k, 0);
-    addEdge(t.k, t.i, 0);
+  const realPoints = anchors.slice(0, realStarCount);
+  const mstEdges = euclideanMstEdges(realPoints);
+  for (const [i, j] of mstEdges) addEdge(i, j, 0);
+
+  if (realStarCount === 1 && anchors.length > 1) {
+    addEdge(0, 1, 0);
   }
 
-  // Guarantee every living star (up to MAX_FRACTAL_ANCHORS) is an exact depth-0 endpoint
-  for (let i = 0; i < anchors.length; i++) {
+  const delaunayEdges: Array<{ i: number; j: number; len: number }> = [];
+  const seenDelaunay = new Set<string>();
+  for (const t of rawTris) {
+    const pairs: ReadonlyArray<readonly [number, number]> = [
+      [t.i, t.j],
+      [t.j, t.k],
+      [t.k, t.i],
+    ];
+    for (const [i, j] of pairs) {
+      if (i >= realStarCount || j >= realStarCount) continue;
+      const key = i < j ? `${i}:${j}` : `${j}:${i}`;
+      if (seenDelaunay.has(key) || usedEdges.has(key)) continue;
+      seenDelaunay.add(key);
+      delaunayEdges.push({
+        i,
+        j,
+        len: Math.hypot(anchors[i].x - anchors[j].x, anchors[i].y - anchors[j].y),
+      });
+    }
+  }
+  delaunayEdges.sort((a, b) => a.len - b.len);
+  const crossCap = Math.min(8, Math.max(0, Math.floor(realStarCount / 4)));
+  let addedCross = 0;
+  for (const edge of delaunayEdges) {
+    if (addedCross >= crossCap) break;
+    const a = anchors[edge.i];
+    const b = anchors[edge.j];
+    let crosses = false;
+    for (const key of usedEdges) {
+      const [u, v] = key.split(':').map(Number);
+      if (u === edge.i || u === edge.j || v === edge.i || v === edge.j) continue;
+      if (segmentsCross(a, b, anchors[u], anchors[v])) {
+        crosses = true;
+        break;
+      }
+    }
+    if (crosses) continue;
+    addEdge(edge.i, edge.j, 0);
+    addedCross += 1;
+  }
+
+  // Guarantee every living star is an exact depth-0 endpoint
+  for (let i = 0; i < realStarCount; i++) {
     if (connectedAnchors.has(i)) continue;
     let bestJ = -1;
     let bestD = Infinity;
@@ -660,6 +823,44 @@ export function buildKumbhakaFractal(
     }
     if (bestJ >= 0) {
       addEdge(i, bestJ, 0);
+    }
+  }
+
+  const subDepth = Math.min(3, 1 + holdTier);
+  const golden = 0.6180339887;
+  const subdivCap = Math.min(MAX_FRACTAL_SEGMENTS, segments.length + 280);
+  const seedBase = seed ^ 0x51f3;
+  const backbone = segments.filter((seg) => seg.depth === 0);
+  for (let e = 0; e < backbone.length && segments.length < subdivCap; e++) {
+    const edge = backbone[e];
+    const dx = edge.x2 - edge.x1;
+    const dy = edge.y2 - edge.y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 16) continue;
+    const mx = (edge.x1 + edge.x2) * 0.5;
+    const my = (edge.y1 + edge.y2) * 0.5;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const sign = seededUnit(seedBase, e) > 0.5 ? 1 : -1;
+    const disp = len * 0.11 * golden * sign;
+    const px = mx + nx * disp;
+    const py = my + ny * disp;
+    segments.push(
+      { x1: edge.x1, y1: edge.y1, x2: px, y2: py, depth: 1, order: edge.order },
+      { x1: px, y1: py, x2: edge.x2, y2: edge.y2, depth: 1, order: edge.order },
+    );
+    maxDepth = Math.max(maxDepth, 1);
+    if (subDepth >= 2 && segments.length < subdivCap) {
+      const qx = px + nx * disp * 0.55;
+      const qy = py + ny * disp * 0.55;
+      segments.push({ x1: px, y1: py, x2: qx, y2: qy, depth: 2, order: edge.order });
+      maxDepth = Math.max(maxDepth, 2);
+      if (subDepth >= 3 && segments.length < subdivCap) {
+        const rx = (px + qx) * 0.5 + nx * disp * 0.28;
+        const ry = (py + qy) * 0.5 + ny * disp * 0.28;
+        segments.push({ x1: qx, y1: qy, x2: rx, y2: ry, depth: 3, order: edge.order });
+        maxDepth = Math.max(maxDepth, 3);
+      }
     }
   }
 
@@ -685,7 +886,7 @@ export function buildKumbhakaFractal(
     .filter((tr) => tr.area > 12)
     .sort((a, b) => b.area - a.area);
 
-  let maxDepth = 0;
+  maxDepth = segments.reduce((deepest, seg) => Math.max(deepest, seg.depth), maxDepth);
 
   // Breadth-first Sierpiński medial-triangle subdivision helper
   const runSierpinski = (maxSubDepth: number, segCap: number) => {

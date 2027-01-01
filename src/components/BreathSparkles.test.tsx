@@ -18,6 +18,10 @@ import {
   SPARKLE_PALETTE_SIZE,
   buildKumbhakaFractal,
   computeTrailStrength,
+  euclideanMstEdges,
+  fractalBackboneRgb,
+  fractalBranchRgb,
+  fractalInversionAmount,
   createBreathWarmthState,
   createKumbhakaRadianceState,
   createPhaseVerdictState,
@@ -571,6 +575,19 @@ describe('sparklesEngine', () => {
     expect(s.radiance).toBeGreaterThan(0);
     s = stepPoseSolarize(s, { active: false, phaseKey: 'r10', breathSync: 'neutral' });
     expect(s).toEqual(createPoseSolarizeState());
+
+    let held = createPoseSolarizeState();
+    for (let i = 1; i <= 16; i++) {
+      held = stepPoseSolarize(held, { active: true, phaseKey: `h${i}`, breathSync: 'aligned' });
+    }
+    const kept = stepPoseSolarize(held, {
+      active: false,
+      phaseKey: 'h16',
+      breathSync: 'neutral',
+      persist: true,
+    });
+    expect(kept.radiance).toBe(held.radiance);
+    expect(kept.alignedPhases).toBe(held.alignedPhases);
   });
 
   it('spawns multi-colored deterministic viewport stars that nurture up and dim under counter (plus legacy spray fallback)', () => {
@@ -1344,6 +1361,46 @@ describe('sparklesEngine', () => {
     expect(finish.flights.length).toBe(0);
     expect(finish.dissolves.length).toBe(0);
 
+    const seeded = stepSparkles({
+      particles: [
+        {
+          x: 120,
+          y: 180,
+          vx: 0,
+          vy: 0,
+          age: 1,
+          life: 12,
+          radius: 2,
+          twinklePhase: 0.2,
+          twinkleSpeed: 1,
+          twinkleDepth: 0.4,
+          wanderAngle: 0,
+          wanderRate: 0.2,
+          colorIdx: 1,
+          nurtured: 0.5,
+          kind: 'inhale',
+          warmth: 0.3,
+          seatX: 120,
+          seatY: 180,
+          seatKey: 'keep-star',
+        },
+      ],
+      spawnCarry: 0,
+      dt: 0.1,
+      size: 340,
+      width: 1280,
+      height: 800,
+      wanderBounds: 'viewport',
+      active: false,
+      plannedPhase: 'rest',
+      breathSync: 'neutral',
+      intensity: 0,
+      phaseKey: 'pose-2-rest',
+      persistHold: true,
+    });
+    expect(seeded.particles).toHaveLength(1);
+    expect(seeded.particles[0].seatKey).toBe('keep-star');
+
     // Final aligned phase on direct finish (active: false) also gets its flight & star before clearing
     const activeBeforeFinish = stepSparkles({
       particles: [],
@@ -1740,6 +1797,57 @@ describe('sparklesEngine', () => {
     expect(crowdedFrac.circles.length).toBeLessThanOrEqual(MAX_FRACTAL_CIRCLES);
     expect(crowdedFrac.dust.length).toBeLessThanOrEqual(MAX_FRACTAL_DUST);
     expect(crowdedFrac.fibers.length).toBeLessThanOrEqual(MAX_HOPF_FIBERS);
+
+    const assertFullStarWeb = (webStars: readonly { x: number; y: number }[], holdTier: number) => {
+      const frac = buildKumbhakaFractal(webStars, { width: 400, height: 800, seed: 77, holdTier });
+      const backbone = frac.segments.filter((s) => s.depth === 0);
+      const near = (x: number, y: number, st: { x: number; y: number }) =>
+        Math.abs(x - st.x) < 0.01 && Math.abs(y - st.y) < 0.01;
+      const parent = webStars.map((_, i) => i);
+      const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+      const idxOf = (x: number, y: number) => webStars.findIndex((st) => near(x, y, st));
+      for (const st of webStars) {
+        expect(
+          backbone.some((s) => near(s.x1, s.y1, st) || near(s.x2, s.y2, st)),
+        ).toBe(true);
+      }
+      for (const seg of backbone) {
+        const i = idxOf(seg.x1, seg.y1);
+        const j = idxOf(seg.x2, seg.y2);
+        if (i >= 0 && j >= 0) parent[find(i)] = find(j);
+      }
+      expect(new Set(webStars.map((_, i) => find(i))).size).toBe(1);
+    };
+
+    assertFullStarWeb(stars, 0);
+    assertFullStarWeb(crowded, 4);
+    const beyondOldCap = Array.from({ length: 48 }, (_, i) => ({
+      x: 36 + (i % 8) * 42,
+      y: 70 + Math.floor(i / 8) * 110,
+    }));
+    assertFullStarWeb(beyondOldCap, 2);
+    expect(euclideanMstEdges(beyondOldCap)).toHaveLength(beyondOldCap.length - 1);
+  });
+
+  it('crossfades Kumbhaka fractal filaments from gold and iridescence into luminous blue at full inversion', () => {
+    expect(fractalInversionAmount(0)).toBe(0);
+    expect(fractalInversionAmount(0.1)).toBe(0);
+    expect(fractalInversionAmount(1)).toBe(1);
+    expect(fractalInversionAmount(0.56)).toBeGreaterThan(0.4);
+
+    expect(fractalBackboneRgb(0, 0)).toEqual([245, 199, 107]);
+    expect(fractalBackboneRgb(0, 1)).toEqual([255, 240, 194]);
+    expect(fractalBackboneRgb(1, 0)).toEqual([29, 78, 216]);
+    expect(fractalBackboneRgb(1, 1)).toEqual([224, 242, 254]);
+
+    const mid = fractalBackboneRgb(0.5, 0);
+    expect(mid[0]).toBeLessThan(245);
+    expect(mid[2]).toBeGreaterThan(107);
+
+    const warmBranch = fractalBranchRgb(0, 2, 0.8, 0.2);
+    const blueBranch = fractalBranchRgb(1, 2, 0.8, 0.2);
+    expect(warmBranch).not.toEqual(blueBranch);
+    expect(blueBranch[2]).toBeGreaterThan(blueBranch[0]);
   });
 
   it('keeps hold verdict aligned under steady background noise and counter on real breath loudness', () => {

@@ -7,7 +7,6 @@ import {
 
 export const ARP_MIN_HZ = 700;
 export const ARP_MAX_HZ = 3000;
-export const ARP_FAST_BPM = 128;
 export const ARP_INHALE_FILTER_START_HZ = 500;
 export const ARP_INHALE_FILTER_END_HZ = 2400;
 export const ARP_EXHALE_FILTER_START_HZ = 2400;
@@ -20,9 +19,9 @@ export interface ArpNote {
   step: number;
 }
 
-export function arpNotesPerBeat(bpm: number, floating: boolean): 2 | 4 {
-  if (floating) return 2;
-  return bpm >= ARP_FAST_BPM ? 2 : 4;
+/** Lush foundation: slower 8th-note breath-swept arpeggiator on every preset. */
+export function arpNotesPerBeat(_bpm?: number, _floating?: boolean): 2 {
+  return 2;
 }
 
 export function arpChordTonesHz(chord: UjjayiChord): number[] {

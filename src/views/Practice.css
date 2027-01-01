@@ -212,6 +212,18 @@
   transform: scale(0.98);
 }
 
+.pr-next-untouched {
+  min-width: 220px;
+  min-height: 44px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ember) 40%, var(--border));
+  background: var(--ember-soft);
+  color: var(--ember-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
 .pr-quiet-row {
   display: inline-flex;
   flex-wrap: wrap;
@@ -377,6 +389,14 @@
 
 .pr-picker-item:hover {
   background: var(--bg-sunken);
+}
+
+.pr-picker-item[data-touched='true'] {
+  opacity: 0.62;
+}
+
+.pr-picker-item[data-touched='true'] .pr-picker-name {
+  color: var(--text-soft);
 }
 
 .pr-picker-start {
