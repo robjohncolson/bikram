@@ -1208,14 +1208,14 @@ export function Practice() {
             )}
             <ul className="pr-picker-list">
               {poses.map((pose) => {
-                const count = windowCounts[pose.id] ?? 0;
+                const todayCount = deckStats.todayCountByPoseId[pose.id] ?? 0;
                 const effectivePose = prefs.sets === 1 ? firstSetOnly(pose) : pose;
                 const approxMin = Math.max(1, Math.round(poseGridSeconds(effectivePose, prefs.pace) / 60));
                 return (
                   <li
                     key={pose.id}
                     className="pr-picker-item"
-                    data-touched={count > 0 ? 'true' : undefined}
+                    data-touched={todayCount > 0 ? 'true' : undefined}
                   >
                     <button
                       type="button"
@@ -1225,7 +1225,7 @@ export function Practice() {
                       <span className="pr-picker-order">{String(pose.order).padStart(2, '0')}</span>
                       <span className="pr-picker-name">{shortPoseName(pose)}</span>
                       <span className="pr-picker-meta">
-                        {count > 0 ? 'touched' : 'untouched'} · ~{approxMin}m
+                        {todayCount > 0 ? 'touched' : 'untouched'} · ~{approxMin}m
                       </span>
                     </button>
                     {pose.order >= 2 && (

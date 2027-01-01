@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
@@ -40,6 +41,17 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).not.toContain('Flagged');
     expect(html).not.toContain('Qigong');
     expect(html).not.toContain('pr-card-rail');
+  });
+
+  it('marks Jump to pose rows from today hits so the next untouched pose stays distinct', () => {
+    const src = readFileSync(new URL('./Practice.tsx', import.meta.url), 'utf8');
+    const pickerStart = src.indexOf('pr-picker-list');
+    const pickerEnd = src.indexOf('pr-picker-foot');
+    expect(pickerStart).toBeGreaterThan(-1);
+    expect(pickerEnd).toBeGreaterThan(pickerStart);
+    const picker = src.slice(pickerStart, pickerEnd);
+    expect(picker).toContain('deckStats.todayCountByPoseId[pose.id]');
+    expect(picker).not.toContain('windowCounts[pose.id]');
   });
 
   it('shows selection banner for ?from=N, ?card=N, ?ladder=N, and ?program=short', () => {
