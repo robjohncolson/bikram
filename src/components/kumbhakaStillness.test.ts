@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  KUMBHAKA_ENTRY_GRACE_SEC,
   KUMBHAKA_STILLNESS_RESUME_SEC,
   createKumbhakaStillnessState,
   stepKumbhakaStillness,
@@ -53,6 +54,33 @@ describe('stillness-gated Kumbhaka', () => {
     }
     expect(state.paused).toBe(false);
     expect(state.holdElapsedSec).toBeGreaterThan(pausedAt);
+  });
+
+  it('ignores trailing breath during the Kumbhaka entry grace window', () => {
+    let state = createKumbhakaStillnessState();
+    const graceSteps = Math.floor(KUMBHAKA_ENTRY_GRACE_SEC / 0.1);
+    for (let i = 0; i < graceSteps; i++) {
+      state = stepKumbhakaStillness(state, {
+        micActive: true,
+        inHold: true,
+        dt: 0.1,
+        liveState: 'exhaling',
+        snrDb: 12,
+      });
+    }
+    expect(state.paused).toBe(false);
+    expect(state.holdElapsedSec).toBeCloseTo(graceSteps * 0.1, 5);
+
+    for (let i = 0; i < 4; i++) {
+      state = stepKumbhakaStillness(state, {
+        micActive: true,
+        inHold: true,
+        dt: 0.1,
+        liveState: 'inhaling',
+        snrDb: 12,
+      });
+    }
+    expect(state.paused).toBe(true);
   });
 
   it('keeps timed progression when the mic is off', () => {

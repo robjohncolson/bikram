@@ -717,6 +717,8 @@ export interface SparkleStepInput {
   phaseKey?: string;
   paused?: boolean;
   persistHold?: boolean;
+  /** Nadi Shodhana: once a phase earns a star, keep it lit through taper, counter, and Kumbhaka. */
+  persistEarned?: boolean;
   kumbhakaBlessed?: boolean;
   dust?: SparkleDust[];
   flights?: SparkleFlight[];
@@ -838,8 +840,23 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
 
   const next: SparkleParticle[] = [];
   for (const p of input.particles) {
+    const earnedStar =
+      Boolean(input.persistEarned) &&
+      typeof p.seatKey === 'string' &&
+      p.seatKey.startsWith('flight:');
+    const keepEarned = earnedStar && active && !isRest;
+
     let life = p.life;
-    if (isAlignedBreath || isPulseAligned) {
+    if (keepEarned) {
+      if (isAlignedBreath || isPulseAligned) {
+        life = Math.min(
+          SPARKLE_MAX_LIFE,
+          p.life + (0.65 + warmth * 0.65 + clampedIntensity * 0.25) * safeDt,
+        );
+      } else if (plannedPhase === 'hold' || isHoldAligned) {
+        life = Math.min(SPARKLE_MAX_LIFE, p.life + 0.35 * safeDt);
+      }
+    } else if (isAlignedBreath || isPulseAligned) {
       life = Math.min(
         SPARKLE_MAX_LIFE,
         p.life + (0.65 + warmth * 0.65 + clampedIntensity * 0.25) * safeDt,
@@ -853,7 +870,15 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     }
 
     let age: number;
-    if (isCounter) {
+    if (keepEarned) {
+      if (p.age < SPARKLE_BLOOM_AGE) {
+        age = Math.min(SPARKLE_BLOOM_AGE, p.age + safeDt);
+      } else if (p.age > SPARKLE_BLOOM_AGE) {
+        age = Math.max(SPARKLE_BLOOM_AGE, p.age - safeDt * 1.8);
+      } else {
+        age = p.age;
+      }
+    } else if (isCounter) {
       age = p.age + safeDt * SPARKLE_COUNTER_DECAY_RATE;
     } else if (isQuietOut) {
       age = p.age + safeDt * 1.8;
@@ -891,7 +916,13 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     let greyWash = p.greyWash ?? 0;
     const morphAge = Math.min(1.2, (p.morphAge ?? 0.82) + safeDt);
 
-    if (isAlignedBreath || isHoldAligned || isPulseAligned) {
+    if (keepEarned) {
+      if (isAlignedBreath || isHoldAligned || isPulseAligned || plannedPhase === 'hold') {
+        particleWarmth += (warmth - particleWarmth) * Math.min(1, safeDt * 0.8);
+        nurtured = Math.min(1, nurtured + safeDt * (0.09 + warmth * 0.08));
+      }
+      greyWash = Math.max(0, greyWash - safeDt * 2.2);
+    } else if (isAlignedBreath || isHoldAligned || isPulseAligned) {
       particleWarmth += (warmth - particleWarmth) * Math.min(1, safeDt * 0.8);
       nurtured = Math.min(1, nurtured + safeDt * (0.09 + warmth * 0.08));
       greyWash = Math.max(0, greyWash - safeDt * 2.2);
@@ -1068,7 +1099,7 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   ) {
     lastAlignedPhaseKey = phaseKey;
     lastAlignedKind = plannedPhase;
-  } else if (isQuietOut || isCounter) {
+  } else if (isQuietOut || (isCounter && !input.persistEarned)) {
     lastAlignedPhaseKey = '';
   }
 

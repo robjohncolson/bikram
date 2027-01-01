@@ -102,9 +102,12 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     expect(d.push(5.1, -62, bright).triggered).toBeNull();
     expect(d.push(8.0, -62, bright).triggered).toBeNull();
 
-    // Silence longer than hangover (0.28s) closes the single phase
+    // A 0.35s acoustic dip stays inside the 0.45s hangover; silence past it closes the phase
     expect(d.push(8.15, -80).triggered).toBeNull();
-    const done = d.push(8.35, -80);
+    const dip = d.push(8.35, -80);
+    expect(dip.liveState).toBe('inhaling');
+    expect(dip.triggered).toBeNull();
+    const done = d.push(8.5, -80);
     expect(done.triggered?.phase).toBe('inhale');
     expect(done.triggered?.durationSec).toBe(5);
     expect(done.inhaleCount).toBe(1);
@@ -131,7 +134,7 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     const bright = { centroidHz: 1850, highLowRatioDb: 4 };
     d.push(3.0, -60, bright);
     d.push(5.0, -60, bright);
-    const inEv = d.push(5.4, -80);
+    const inEv = d.push(5.5, -80);
     expect(inEv.triggered?.phase).toBe('inhale');
     expect(inEv.breathCount).toBe(0);
 
@@ -139,7 +142,7 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     const warm = { centroidHz: 750, highLowRatioDb: -4 };
     d.push(6.0, -60, warm);
     d.push(8.0, -60, warm);
-    const exEv = d.push(8.4, -80);
+    const exEv = d.push(8.55, -80);
     expect(exEv.triggered?.phase).toBe('exhale');
     expect(exEv.inhaleCount).toBe(1);
     expect(exEv.exhaleCount).toBe(1);
@@ -154,12 +157,12 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     // Real diagnostic log Event #1: louder, slightly warm/ambiguous (30.5 dB, 1292 Hz, +1.1)
     d.push(3.0, -49.5, { centroidHz: 1292, highLowRatioDb: 1.1 });
     d.push(5.5, -49.5, { centroidHz: 1292, highLowRatioDb: 1.1 });
-    expect(d.push(5.9, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(6.05, -80).triggered?.phase).toBe('inhale');
 
     // Real diagnostic log Event #2: quieter & brighter (22 dB, 1698 Hz, +4.9)
     d.push(7.5, -58, { centroidHz: 1698, highLowRatioDb: 4.9 });
     d.push(9.6, -58, { centroidHz: 1698, highLowRatioDb: 4.9 });
-    const ev2 = d.push(10.0, -80);
+    const ev2 = d.push(10.15, -80);
     expect(ev2.triggered?.phase).toBe('inhale');
     expect(ev2.inhaleCount).toBe(1);
     expect(ev2.exhaleCount).toBe(1);
@@ -173,12 +176,12 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     // Loud nasal exhale (-2.0 dB Hi/Lo, 28.2 dB SNR)
     d.push(3.0, -51.8, { centroidHz: 1070, highLowRatioDb: -2.0 });
     d.push(5.5, -51.8, { centroidHz: 1070, highLowRatioDb: -2.0 });
-    expect(d.push(5.9, -80).triggered?.phase).toBe('exhale');
+    expect(d.push(6.05, -80).triggered?.phase).toBe('exhale');
 
     // Quieter nasal inhale with similar pitch (-2.4 dB Hi/Lo, 17.6 dB SNR)
     d.push(7.0, -62.4, { centroidHz: 1086, highLowRatioDb: -2.4 });
     d.push(9.5, -62.4, { centroidHz: 1086, highLowRatioDb: -2.4 });
-    const ev2 = d.push(9.9, -80);
+    const ev2 = d.push(10.05, -80);
     expect(ev2.triggered?.phase).toBe('inhale');
     expect(ev2.inhaleCount).toBe(1);
     expect(ev2.exhaleCount).toBe(1);
@@ -190,12 +193,12 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
 
     d.push(3.0, -60, { centroidHz: 1800, highLowRatioDb: 3 });
     d.push(4.5, -60, { centroidHz: 1800, highLowRatioDb: 3 });
-    expect(d.push(4.9, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(5.05, -80).triggered?.phase).toBe('inhale');
 
     d.flipPolarity(); // pretends last phase was exhale, so next is inhale
     d.push(5.5, -60);
     d.push(7.0, -60);
-    expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(7.55, -80).triggered?.phase).toBe('inhale');
   });
 
   it('uses personal breath profile to classify Breath #1 accurately', () => {
@@ -219,7 +222,7 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     // Warm, louder breath arrives first -> immediately labeled 'exhale' on Breath #1
     d.push(3.0, -52, { centroidHz: 1120, highLowRatioDb: -1.8 });
     d.push(5.8, -52, { centroidHz: 1120, highLowRatioDb: -1.8 });
-    expect(d.push(6.2, -80).triggered?.phase).toBe('exhale');
+    expect(d.push(6.35, -80).triggered?.phase).toBe('exhale');
   });
 
   it('builds a profile from passively labeled samples only with >=2 qualifying inhales and exhales', () => {
@@ -262,7 +265,7 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     d.push(1, -24);
     d.push(2.0, -14);
     d.push(3.0, -14);
-    const ev = d.push(3.4, -24);
+    const ev = d.push(3.55, -24);
     expect(ev.triggered?.confidence).toBe('noisy');
   });
 
@@ -294,7 +297,7 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     const soft = d.push(2.5, -55.4, { centroidHz: 1700, highLowRatioDb: 2.5, flatness: 0.4 });
     expect(soft.liveState).toBe('inhaling');
     d.push(3.2, -55.4, { centroidHz: 1700, highLowRatioDb: 2.5, flatness: 0.4 });
-    const done = d.push(3.6, -60);
+    const done = d.push(3.75, -60);
     expect(done.triggered?.phase).toBe('inhale');
   });
 
@@ -310,17 +313,17 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     // Breath #1: exhale
     d.push(2.0, -52, { centroidHz: 950, highLowRatioDb: -3.5, flatness: 0.35 });
     d.push(4.0, -52, { centroidHz: 950, highLowRatioDb: -3.5, flatness: 0.35 });
-    expect(d.push(4.4, -80).triggered?.phase).toBe('exhale');
+    expect(d.push(4.55, -80).triggered?.phase).toBe('exhale');
 
     // Breath #2: inhale
     d.push(5.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.45 });
     d.push(7.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.45 });
-    expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(7.55, -80).triggered?.phase).toBe('inhale');
 
     // Missed soft exhale -> next heard breath is unmistakably another inhale!
     d.push(8.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.45 });
     d.push(10.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.45 });
-    expect(d.push(10.4, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(10.55, -80).triggered?.phase).toBe('inhale');
   });
 
   it('respects normal inhale/exhale alternation when a single-nostril breath is slightly ambiguous', () => {
@@ -335,13 +338,13 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     // Clear inhale
     d.push(2.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.4 });
     d.push(4.0, -66, { centroidHz: 1850, highLowRatioDb: 4.5, flatness: 0.4 });
-    expect(d.push(4.4, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(4.55, -80).triggered?.phase).toBe('inhale');
 
     // Ambiguous mid-spectrum single-nostril exhale (closer to neither prototype decisively)
     // should alternate cleanly to exhale rather than getting stuck on inhale
     d.push(5.0, -62, { centroidHz: 1480, highLowRatioDb: 1.0, flatness: 0.4 });
     d.push(7.0, -62, { centroidHz: 1480, highLowRatioDb: 1.0, flatness: 0.4 });
-    expect(d.push(7.4, -80).triggered?.phase).toBe('exhale');
+    expect(d.push(7.55, -80).triggered?.phase).toBe('exhale');
   });
 
   it('subtracts steady low-frequency room noise in computeBandSpectralFeatures and rejects pure sine tones', () => {
@@ -424,12 +427,12 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
 
     d.push(2.0, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
     d.push(4.0, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
-    expect(d.push(4.4, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(4.55, -80).triggered?.phase).toBe('inhale');
 
     // Second inhale (no exhale!) has unmistakable inhale timbre -> caught as 'inhale'
     d.push(5.0, -64, { bandProfileDb: shiftedInhale, flatness: 0.4 });
     d.push(7.0, -64, { bandProfileDb: shiftedInhale, flatness: 0.4 });
-    expect(d.push(7.4, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(7.55, -80).triggered?.phase).toBe('inhale');
   });
 
   it('clears prior flipPolarity override when setProfile installs a fresh calibrated profile', () => {
@@ -449,10 +452,10 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     d.push(2.0, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
     d.push(3.0, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
     d.push(3.5, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
-    expect(d.push(3.9, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(4.05, -80).triggered?.phase).toBe('inhale');
     d.push(4.2, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
     d.push(5.5, -64, { bandProfileDb: inhaleBands, flatness: 0.4 });
-    expect(d.push(5.9, -80).triggered?.phase).toBe('inhale');
+    expect(d.push(6.05, -80).triggered?.phase).toBe('inhale');
   });
 
   it('splits continuous breathing at energy valleys (>= 0.22s dip then swell)', () => {
@@ -477,7 +480,7 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     expect(split.liveState).toBe('exhaling');
 
     d.push(5.5, -58, warm);
-    const done = d.push(5.9, -80);
+    const done = d.push(6.05, -80);
     expect(done.triggered?.phase).toBe('exhale');
     expect(done.breathCount).toBe(1);
   });
@@ -528,12 +531,12 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     d.push(4.0, -79.5, { bandProfileDb: profile.inhaleBands, flatness: 0.4 });
     d.push(6.0, -79.5, { bandProfileDb: profile.inhaleBands, flatness: 0.4 });
     d.push(7.5, -79.5, { bandProfileDb: profile.inhaleBands, flatness: 0.4 });
-    expect(d.push(7.9, -99.9).triggered?.phase).toBe('inhale');
+    expect(d.push(8.05, -99.9).triggered?.phase).toBe('inhale');
 
     d.push(8.5, -75.9, { bandProfileDb: profile.exhaleBands, flatness: 0.4 });
     d.push(10.5, -75.9, { bandProfileDb: profile.exhaleBands, flatness: 0.4 });
     d.push(11.4, -75.9, { bandProfileDb: profile.exhaleBands, flatness: 0.4 });
-    const ex = d.push(11.8, -99.9);
+    const ex = d.push(11.95, -99.9);
     expect(ex.triggered?.phase).toBe('exhale');
     expect(ex.triggered?.classifierScore).toBeLessThan(0);
     expect(ex.breathCount).toBe(1);

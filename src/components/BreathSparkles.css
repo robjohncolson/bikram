@@ -4,6 +4,7 @@
   width: 120%;
   height: 120%;
   pointer-events: none;
+  background: transparent;
   z-index: 2;
 }
 
@@ -16,5 +17,6 @@
 }
 
 .breath-sparkles--newton {
+  background: transparent;
   z-index: 1;
 }

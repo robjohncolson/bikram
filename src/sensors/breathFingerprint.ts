@@ -5,7 +5,11 @@ const BREATH_BAND_COUNT = 7;
 export const FINGERPRINT_STORAGE_KEY = 'bikram-breath-fingerprint-v1';
 export const CALIBRATION_QUIET_SEC = 2;
 export const CALIBRATION_TOTAL_SEC = 10;
-export const FINGERPRINT_COSINE_MIN = 0.8;
+/** Relaxed for single-nostril Nadi breaths, whose spectrum shifts away from open-nose calibration. */
+export const FINGERPRINT_COSINE_MIN = 0.58;
+/** SNR this far above the personal threshold accepts a spectrally shifted nostril breath. */
+export const FINGERPRINT_SNR_OVERRIDE_MULT = 1.65;
+export const FINGERPRINT_BROADBAND_BANDS = 4;
 
 export interface BreathFingerprintProfile {
   micCategory: MicCategory;
@@ -180,6 +184,18 @@ export function buildBreathFingerprintProfile(
   };
 }
 
+function broadbandBandCount(
+  energy: readonly number[],
+  quietMean: readonly number[],
+): number {
+  let bands = 0;
+  for (let i = 0; i < BREATH_BAND_COUNT; i++) {
+    const floor = Math.max(1e-12, quietMean[i] ?? 0);
+    if ((energy[i] ?? 0) > floor * 1.2) bands += 1;
+  }
+  return bands;
+}
+
 export function matchBreathFingerprint(
   energy: readonly number[],
   profile: BreathFingerprintProfile,
@@ -189,7 +205,13 @@ export function matchBreathFingerprint(
   const weighted = delta.map((v, i) => v * (profile.snrWeights[i] ?? 1));
   const unit = unitNormalize(weighted) ?? unitNormalize(delta);
   const cosineSim = unit ? cosineSimilarity7(unit, profile.fingerprint) : 0;
-  const matched = snr >= profile.threshold && cosineSim >= profile.cosineMin;
+  const cosineFloor = Math.min(profile.cosineMin, FINGERPRINT_COSINE_MIN);
+  const snrOk = snr >= profile.threshold;
+  const cosineOk = cosineSim >= cosineFloor;
+  const snrOverride =
+    snr >= profile.threshold * FINGERPRINT_SNR_OVERRIDE_MULT &&
+    broadbandBandCount(energy, profile.quietMean) >= FINGERPRINT_BROADBAND_BANDS;
+  const matched = snrOk && (cosineOk || snrOverride);
   return { cosineSim, snr, matched };
 }
 
@@ -215,7 +237,7 @@ function parseProfile(raw: unknown): BreathFingerprintProfile | null {
     fingerprint: p.fingerprint,
     snrWeights: p.snrWeights,
     threshold: p.threshold,
-    cosineMin: p.cosineMin,
+    cosineMin: Math.min(p.cosineMin, FINGERPRINT_COSINE_MIN),
     calibratedAt: p.calibratedAt,
   };
 }

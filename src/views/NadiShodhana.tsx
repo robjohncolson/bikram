@@ -8,6 +8,7 @@ import { CardTrace } from '../components/CardTrace';
 import { useStudioChrome } from '../components/StudioChromeContext';
 import { useActivitySettings } from '../components/ActivitySettingsContext';
 import {
+  KUMBHAKA_ENTRY_GRACE_SEC,
   createKumbhakaStillnessState,
   stepKumbhakaStillness,
 } from '../components/kumbhakaStillness';
@@ -920,6 +921,7 @@ export function NadiShodhana() {
           stepDurationSec,
           dt,
           liveState: breathLiveStateRef.current,
+          graceSec: KUMBHAKA_ENTRY_GRACE_SEC,
           levelDb: breathLevelDbRef.current,
           snrDb: breathSnrDbRef.current,
           recentBreathLevelDb: nextKumbhaka.recentBreathLevelDb,
@@ -1841,6 +1843,7 @@ export function NadiShodhana() {
         liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
         phaseKey={warmthPhaseKey}
         paused={isPausedMidSession}
+        persistEarned
         stillnessPaused={stillnessPaused}
         holdProgress={running && snap.phase === 'hold' ? snap.phaseProgress : 0}
         size={380}

@@ -1,8 +1,11 @@
 export const KUMBHAKA_STILLNESS_RESUME_SEC = 0.7;
 export const KUMBHAKA_BREATH_CONFIRM_SEC = 0.22;
+/** Ignore the quiet tail of the preceding inhale or exhale at hold entry. */
+export const KUMBHAKA_ENTRY_GRACE_SEC = 0.7;
 
 export interface KumbhakaStillnessState {
   holdElapsedSec: number;
+  holdAgeSec: number;
   paused: boolean;
   breathStreakSec: number;
   quietStreakSec: number;
@@ -20,6 +23,7 @@ export interface KumbhakaStillnessInput {
 export function createKumbhakaStillnessState(): KumbhakaStillnessState {
   return {
     holdElapsedSec: 0,
+    holdAgeSec: 0,
     paused: false,
     breathStreakSec: 0,
     quietStreakSec: 0,
@@ -49,16 +53,18 @@ export function stepKumbhakaStillness(
   if (!input.inHold) {
     return createKumbhakaStillnessState();
   }
+  const holdAgeSec = state.holdAgeSec + dt;
   if (!input.micActive) {
     return {
       holdElapsedSec: state.holdElapsedSec + dt,
+      holdAgeSec,
       paused: false,
       breathStreakSec: 0,
       quietStreakSec: 0,
     };
   }
 
-  const breathing = clearBreathDetected(input);
+  const breathing = holdAgeSec > KUMBHAKA_ENTRY_GRACE_SEC && clearBreathDetected(input);
   let breathStreakSec = breathing ? state.breathStreakSec + dt : 0;
   let quietStreakSec = breathing ? 0 : state.quietStreakSec + dt;
   let paused = state.paused;
@@ -71,6 +77,7 @@ export function stepKumbhakaStillness(
 
   return {
     holdElapsedSec: paused ? state.holdElapsedSec : state.holdElapsedSec + dt,
+    holdAgeSec,
     paused,
     breathStreakSec,
     quietStreakSec,

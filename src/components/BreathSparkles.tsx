@@ -46,6 +46,7 @@ export interface BreathSparklesProps {
   fullscreen?: boolean;
   persistSession?: boolean;
   persistHold?: boolean;
+  persistEarned?: boolean;
   size: number;
   onConstellationChange?: (stars: readonly StarVoiceInput[]) => void;
   triggeredStarKeysRef?: { current: Map<string, number> };
@@ -279,6 +280,7 @@ export function BreathSparkles({
   fullscreen = false,
   persistSession = false,
   persistHold = false,
+  persistEarned = false,
   size,
   onConstellationChange,
   triggeredStarKeysRef,
@@ -303,6 +305,7 @@ export function BreathSparkles({
     fullscreen,
     persistSession,
     persistHold,
+    persistEarned,
     size,
     onConstellationChange,
     triggeredStarKeysRef,
@@ -324,6 +327,7 @@ export function BreathSparkles({
     fullscreen,
     persistSession,
     persistHold,
+    persistEarned,
     size,
     onConstellationChange,
     triggeredStarKeysRef,
@@ -498,6 +502,7 @@ export function BreathSparkles({
         phaseKey: p.phaseKey,
         paused: p.paused,
         persistHold: p.persistHold,
+        persistEarned: p.persistEarned,
         kumbhakaBlessed: targetIrid > 0.15,
         dust,
         flights,

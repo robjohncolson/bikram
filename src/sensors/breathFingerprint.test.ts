@@ -71,8 +71,8 @@ describe('personal 7-band breath fingerprint', () => {
     const unit = unitNormalize(extracted!.fingerprint)!;
     expect(unit.reduce((s, v) => s + v * v, 0)).toBeCloseTo(1, 5);
     expect(cosineSimilarity7(extracted!.fingerprint, extracted!.fingerprint)).toBeCloseTo(1, 5);
-    expect(FINGERPRINT_COSINE_MIN).toBeGreaterThanOrEqual(0.78);
-    expect(FINGERPRINT_COSINE_MIN).toBeLessThanOrEqual(0.82);
+    expect(FINGERPRINT_COSINE_MIN).toBeGreaterThanOrEqual(0.55);
+    expect(FINGERPRINT_COSINE_MIN).toBeLessThanOrEqual(0.6);
   });
 
   it('matches the user breath and rejects a non-breath thump', () => {
@@ -87,6 +87,35 @@ describe('personal 7-band breath fingerprint', () => {
     expect(hit.cosineSim).toBeGreaterThanOrEqual(profile.cosineMin);
     expect(miss.matched).toBe(false);
     expect(bandSnr(breath, profile.quietMean, profile.quietVar)).toBeGreaterThan(profile.threshold);
+  });
+
+  it('accepts a spectrally shifted single-nostril breath and a strong broadband SNR override', () => {
+    const profile = buildBreathFingerprintProfile(
+      'earbud',
+      [quiet, quiet, quiet, quiet],
+      [breath, breath, breath, breath],
+    )!;
+    const nostril = [0.03, 0.04, 0.05, 0.08, 0.12, 0.22, 0.26];
+    const shifted = matchBreathFingerprint(nostril, { ...profile, cosineMin: 0.8 });
+    expect(shifted.cosineSim).toBeLessThan(0.8);
+    expect(shifted.cosineSim).toBeGreaterThanOrEqual(FINGERPRINT_COSINE_MIN);
+    expect(shifted.matched).toBe(true);
+
+    const overrideFrame = [0.18, 0.03, 0.025, 0.04, 0.03, 0.16, 0.2];
+    const overridden = matchBreathFingerprint(overrideFrame, profile);
+    expect(overridden.cosineSim).toBeLessThan(FINGERPRINT_COSINE_MIN);
+    expect(overridden.snr).toBeGreaterThan(profile.threshold * 1.65);
+    expect(overridden.matched).toBe(true);
+  });
+
+  it('relaxes a stored 0.8 cosine floor when loading an older calibration', () => {
+    const profile = buildBreathFingerprintProfile(
+      'built-in',
+      [quiet, quiet, quiet],
+      [breath, breath, breath],
+    )!;
+    saveFingerprintProfile({ ...profile, cosineMin: 0.8 });
+    expect(loadFingerprintMap()['built-in']?.cosineMin).toBe(FINGERPRINT_COSINE_MIN);
   });
 
   it('stores and clears profiles per mic category', () => {
