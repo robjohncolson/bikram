@@ -665,8 +665,8 @@ describe('sparklesEngine', () => {
     }
     expect(s.verdict).toBe('aligned');
 
-    // Completing a soft 1.2s breath (>= minBreathSec = 1.08s on 6s phase) persists aligned through quiet tail
-    for (let i = 0; i < 8; i++) {
+    // A sustained breath earns the phase, then live verdict settles as soon as airflow stops
+    for (let i = 0; i < 16; i++) {
       s = stepPhaseVerdict(s, {
         active: true,
         phaseKey: '1-0',
@@ -686,7 +686,8 @@ describe('sparklesEngine', () => {
       dt: 0.1,
       liveState: 'quiet',
     });
-    expect(s.verdict).toBe('aligned');
+    expect(s.verdict).toBe('neutral');
+    expect(s.alignedSec).toBeGreaterThanOrEqual(1.2);
 
     // Staying silent past onsetWindow (3.2s on 6s phase) diminishes stars (counter), then breathing recovers
     let missed = createPhaseVerdictState();
@@ -727,7 +728,7 @@ describe('sparklesEngine', () => {
     }
     expect(missed.verdict).toBe('aligned');
 
-    // Ultra-short 0.6s breath (< minBreathSec = 1.08s) stays non-counter before shortCheckSec (4.32s) and flips past it
+    // Ultra-short 0.6s breath (< earn threshold 1.92s on a 6s phase) stays non-counter before shortCheckSec and flips past it
     let tooShort = createPhaseVerdictState();
     for (let i = 0; i < 6; i++) {
       tooShort = stepPhaseVerdict(tooShort, {
@@ -1963,7 +1964,8 @@ describe('BreathSparkles', () => {
       <BreathSparkles active plannedPhase="inhale" breathSync="aligned" size={320} />,
     );
     expect(html).toContain('breath-sparkles');
-    expect(html).toContain('breath-sparkles--newton');
+    expect(html).not.toContain('breath-sparkles--newton');
+    expect(html).not.toContain('webgl');
     expect(html).toContain('aria-hidden="true"');
     expect(html).not.toContain('breath-sparkles--fullscreen');
 

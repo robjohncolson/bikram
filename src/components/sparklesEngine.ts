@@ -154,7 +154,7 @@ export function stepPhaseVerdict(
   // Inhale / exhale phases: trust direction, check presence & timing
   const duration = Math.max(2, input.stepDurationSec ?? 6);
   const onsetWindow = Math.min(3.2, duration * 0.55);
-  const minBreathSec = Math.max(0.5, duration * 0.18);
+  const minBreathSec = Math.max(1.2, duration * 0.32);
   const shortCheckSec = duration * 0.72;
 
   if (isBreathing) {
@@ -166,8 +166,9 @@ export function stepPhaseVerdict(
   let verdict: SparkleSync;
   if (isBreathing && alignedSec >= VERDICT_MIN_EVIDENCE_SEC) {
     verdict = 'aligned';
-  } else if (alignedSec >= minBreathSec) {
-    verdict = 'aligned';
+  } else if (!isBreathing && alignedSec >= minBreathSec) {
+    // Breath earned the phase, but live visuals wait as soon as airflow stops.
+    verdict = 'neutral';
   } else if (!isBreathing && input.stepElapsedSec >= onsetWindow && alignedSec < 0.35) {
     verdict = 'counter';
   } else if (!isBreathing && input.stepElapsedSec >= shortCheckSec && alignedSec < minBreathSec) {
@@ -197,6 +198,7 @@ export interface KumbhakaRadianceState {
   recentBreathSnrDb: number | null;
   stillHoldsCompleted: number;
   radiance: number;
+  breathEvidence: boolean;
 }
 
 export interface KumbhakaRadianceInput {
@@ -212,6 +214,11 @@ export interface KumbhakaRadianceInput {
   graceSec?: number;
   /** True when DSP/timbre/neural filter classified frame sound as non-breath (speech/music/clink). */
   nonBreathAudio?: boolean;
+  /** Nadi: a still hold advances inversion only after a real inhale or exhale. */
+  requireBreathEvidence?: boolean;
+  breathEvidence?: boolean;
+  /** Nadi: a silent active phase eases inversion back without wiping the sit. */
+  missedBreathPhase?: boolean;
 }
 
 export function createKumbhakaRadianceState(): KumbhakaRadianceState {
@@ -228,6 +235,7 @@ export function createKumbhakaRadianceState(): KumbhakaRadianceState {
     recentBreathSnrDb: null,
     stillHoldsCompleted: 0,
     radiance: 0,
+    breathEvidence: false,
   };
 }
 
@@ -256,8 +264,11 @@ export function stepKumbhakaRadiance(
     holdNoiseStreakSec,
     recentBreathLevelDb,
     recentBreathSnrDb,
+    breathEvidence,
   } = state;
   const isNewPhase = input.phaseKey !== state.phaseKey;
+  if (input.breathEvidence) breathEvidence = true;
+  if (input.missedBreathPhase) breathEvidence = false;
 
   if (isNewPhase && inHold) {
     const exitDur = Math.max(1.0, state.holdDurationSec || 4);
@@ -266,8 +277,10 @@ export function stepKumbhakaRadiance(
     const minElapsed = Math.min(0.8, exitDur * 0.6);
     const minQuietToCount = Math.min(0.6, exitWindow * 0.45);
     const minNoiseToPenalize = Math.min(1.1, exitWindow * 0.65);
+    const breathOk = !input.requireBreathEvidence || state.breathEvidence;
 
     if (
+      breathOk &&
       holdElapsedSec >= minElapsed &&
       holdQuietSec >= minQuietToCount &&
       holdQuietSec >= holdNoiseSec
@@ -363,14 +376,20 @@ export function stepKumbhakaRadiance(
     holdNoiseStreakSec = 0;
   }
 
+  const breathOk = !input.requireBreathEvidence || breathEvidence;
   const baseRadiance = Math.min(1, stillHoldsCompleted / 4);
   const activeWindow = Math.max(0.6, (holdDurationSec || holdDur) - grace);
   const rampSec = Math.max(0.8, Math.min(1.8, activeWindow * 0.7));
   const liveBonus =
-    inHold && !hadBreathNoise && holdQuietSec > 0
+    breathOk && inHold && !hadBreathNoise && holdQuietSec > 0
       ? Math.min(1, holdQuietSec / rampSec) * 0.1
       : 0;
-  const radiance = Math.min(1, baseRadiance + liveBonus);
+  let radiance = Math.min(1, baseRadiance + liveBonus);
+  if (input.missedBreathPhase) {
+    radiance = Math.max(0, radiance - 0.08);
+    stillHoldsCompleted = Math.max(0, stillHoldsCompleted - (stillHoldsCompleted > 0 ? 1 : 0));
+    radiance = Math.min(radiance, Math.min(1, stillHoldsCompleted / 4) + liveBonus);
+  }
 
   return {
     phaseKey: input.phaseKey,
@@ -385,6 +404,7 @@ export function stepKumbhakaRadiance(
     recentBreathSnrDb,
     stillHoldsCompleted,
     radiance,
+    breathEvidence,
   };
 }
 
@@ -719,6 +739,10 @@ export interface SparkleStepInput {
   persistHold?: boolean;
   /** Nadi Shodhana: once a phase earns a star, keep it lit through taper, counter, and Kumbhaka. */
   persistEarned?: boolean;
+  phaseDurationSec?: number;
+  phaseBreathSec?: number;
+  trackedPhaseKey?: string;
+  trackedPhaseDurationSec?: number;
   kumbhakaBlessed?: boolean;
   dust?: SparkleDust[];
   flights?: SparkleFlight[];
@@ -740,6 +764,9 @@ export interface SparkleStepOutput {
   dustSeq: number;
   lastAlignedPhaseKey: string;
   lastAlignedKind: SparkleKind;
+  phaseBreathSec: number;
+  trackedPhaseKey: string;
+  trackedPhaseDurationSec: number;
   motionFactor: number;
 }
 
@@ -796,6 +823,9 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
   let dustSeq = input.dustSeq ?? 0;
   let lastAlignedPhaseKey = input.lastAlignedPhaseKey ?? '';
   let lastAlignedKind: SparkleKind = input.lastAlignedKind ?? 'inhale';
+  let phaseBreathSec = input.phaseBreathSec ?? 0;
+  let trackedPhaseKey = input.trackedPhaseKey ?? '';
+  let trackedPhaseDurationSec = input.trackedPhaseDurationSec ?? 6;
   const prevDust = input.dust ?? [];
   const prevFlights = input.flights ?? [];
   const prevDissolves = input.dissolves ?? [];
@@ -813,6 +843,9 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
       dustSeq,
       lastAlignedPhaseKey,
       lastAlignedKind,
+      phaseBreathSec,
+      trackedPhaseKey,
+      trackedPhaseDurationSec,
       motionFactor: 0,
     };
   }
@@ -1020,11 +1053,31 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
 
   const phaseKey = input.phaseKey ?? '';
 
+  const currentDurationSec = Math.max(2, input.phaseDurationSec ?? 6);
+  const breathPhase = plannedPhase === 'inhale' || plannedPhase === 'exhale';
+  const leftTrackedPhase =
+    trackedPhaseKey !== '' && (isQuietOut || (phaseKey !== '' && phaseKey !== trackedPhaseKey));
+  const earnBreathSec = Math.max(1.2, Math.max(2, trackedPhaseDurationSec) * 0.32);
+  const missedEarnedPhase =
+    Boolean(input.persistEarned) &&
+    leftTrackedPhase &&
+    (lastAlignedKind === 'inhale' || lastAlignedKind === 'exhale') &&
+    phaseBreathSec < earnBreathSec;
+  if (leftTrackedPhase) {
+    phaseBreathSec = input.persistEarned ? phaseBreathSec : 0;
+  }
+  if (input.persistEarned && breathPhase && !leftTrackedPhase && (isAlignedBreath || clampedIntensity >= 0.12)) {
+    phaseBreathSec += safeDt;
+  }
+
   // Seat the just-finished aligned phase BEFORE rest/finish clears lastAlignedPhaseKey
-  // so the final inhale/hold/exhale/pulse still earns its flight and mark.
+  // so the final inhale/exhale/pulse still earns its flight and mark.
+  // Nadi holds stay silent on purpose and do not mint a free star.
   if (
     lastAlignedPhaseKey !== '' &&
-    (isQuietOut || (phaseKey !== '' && phaseKey !== lastAlignedPhaseKey))
+    (isQuietOut || (phaseKey !== '' && phaseKey !== lastAlignedPhaseKey)) &&
+    !(input.persistEarned && lastAlignedKind === 'hold') &&
+    !(input.persistEarned && (lastAlignedKind === 'inhale' || lastAlignedKind === 'exhale') && phaseBreathSec < Math.max(1.2, Math.max(2, trackedPhaseDurationSec) * 0.32))
   ) {
     const finishedKind = lastAlignedKind;
     const pool =
@@ -1090,17 +1143,39 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     }
     seatSeq += 1;
     lastAlignedPhaseKey = '';
+  } else if (missedEarnedPhase) {
+    for (let i = 0; i < next.length; i++) {
+      const star = next[i];
+      if (typeof star.seatKey === 'string' && star.seatKey.startsWith('flight:')) {
+        next[i] = { ...star, greyWash: Math.min(1, (star.greyWash ?? 0) + 0.22) };
+      }
+    }
+    lastAlignedPhaseKey = '';
   }
+
+  if (leftTrackedPhase || isQuietOut) phaseBreathSec = 0;
+  trackedPhaseKey = isQuietOut ? '' : phaseKey;
+  trackedPhaseDurationSec = currentDurationSec;
 
   if (
     !isQuietOut &&
     phaseKey !== '' &&
     (isAlignedBreath || isHoldAligned || isPulseAligned)
   ) {
-    lastAlignedPhaseKey = phaseKey;
-    lastAlignedKind = plannedPhase;
+    if (input.persistEarned && plannedPhase === 'hold') {
+      lastAlignedPhaseKey = '';
+      lastAlignedKind = 'hold';
+    } else if (input.persistEarned && breathPhase && phaseBreathSec < earnBreathSec) {
+      lastAlignedPhaseKey = '';
+      lastAlignedKind = plannedPhase;
+    } else {
+      lastAlignedPhaseKey = phaseKey;
+      lastAlignedKind = plannedPhase;
+    }
   } else if (isQuietOut || (isCounter && !input.persistEarned)) {
     lastAlignedPhaseKey = '';
+  } else if (input.persistEarned && breathPhase) {
+    lastAlignedKind = plannedPhase;
   }
 
   // Strictly one job per mark: when phaseKey is present, ONLY phase-completion flights seat new stars
@@ -1206,7 +1281,11 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
 
   // Step deterministic 1×1 breath-halo dust (live mic hearing breath inside the center ring)
   const dustTarget =
-    active && !isRest && (breathSync === 'aligned' || plannedPhase === 'pulse') && plannedPhase !== 'hold'
+    active &&
+    !isRest &&
+    (breathSync === 'aligned' || plannedPhase === 'pulse') &&
+    plannedPhase !== 'hold' &&
+    clampedIntensity >= 0.08
       ? Math.round(10 + clampedIntensity * 26)
       : 0;
   const nextDust: SparkleDust[] = [];
@@ -1254,6 +1333,9 @@ export function stepSparkles(input: SparkleStepInput): SparkleStepOutput {
     dustSeq,
     lastAlignedPhaseKey,
     lastAlignedKind,
+    phaseBreathSec,
+    trackedPhaseKey,
+    trackedPhaseDurationSec,
     motionFactor,
   };
 }

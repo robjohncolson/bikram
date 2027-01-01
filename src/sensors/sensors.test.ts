@@ -102,12 +102,12 @@ describe('createBreathDetector (phase segmentation + inhale/exhale)', () => {
     expect(d.push(5.1, -62, bright).triggered).toBeNull();
     expect(d.push(8.0, -62, bright).triggered).toBeNull();
 
-    // A 0.35s acoustic dip stays inside the 0.45s hangover; silence past it closes the phase
-    expect(d.push(8.15, -80).triggered).toBeNull();
-    const dip = d.push(8.35, -80);
+    // A 0.16s acoustic dip stays inside the 0.28s hangover; silence past it closes the phase
+    expect(d.push(8.10, -80).triggered).toBeNull();
+    const dip = d.push(8.16, -80);
     expect(dip.liveState).toBe('inhaling');
     expect(dip.triggered).toBeNull();
-    const done = d.push(8.5, -80);
+    const done = d.push(8.40, -80);
     expect(done.triggered?.phase).toBe('inhale');
     expect(done.triggered?.durationSec).toBe(5);
     expect(done.inhaleCount).toBe(1);

@@ -2,23 +2,27 @@ import { useEffect, useRef } from 'react';
 import type { StarVoiceInput } from '../pacer';
 import {
   SPARKLE_DUST_FADE_IN_SEC,
+  buildKumbhakaFractal,
   computeTrailStrength,
   evalHopfStarTwinkle,
   fnv1a32,
+  fractalBackboneRgb,
+  fractalBranchRgb,
   fractalInversionAmount,
   hopfAngularVelocity,
+  projectKumbhakaFractal,
+  projectLiftedStars,
   seededUnit,
   stepHoldCharge,
   stepSparkles,
 } from './sparklesEngine';
-import { canvasDpr } from './newtonFractal';
-import { createNewtonFractalRenderer } from './newtonFractalRenderer';
-import type { NewtonFractalRenderer } from './newtonFractalRenderer';
 import {
   readPracticeBreathSession,
   writePracticeBreathStars,
 } from './practiceBreathSession';
 import type {
+  FractalSegment,
+  KumbhakaFractal,
   SparkleDissolve,
   SparkleDust,
   SparkleFlight,
@@ -47,6 +51,7 @@ export interface BreathSparklesProps {
   persistSession?: boolean;
   persistHold?: boolean;
   persistEarned?: boolean;
+  phaseDurationSec?: number;
   size: number;
   onConstellationChange?: (stars: readonly StarVoiceInput[]) => void;
   triggeredStarKeysRef?: { current: Map<string, number> };
@@ -281,13 +286,12 @@ export function BreathSparkles({
   persistSession = false,
   persistHold = false,
   persistEarned = false,
+  phaseDurationSec = 6,
   size,
   onConstellationChange,
   triggeredStarKeysRef,
 }: BreathSparklesProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const newtonCanvasRef = useRef<HTMLCanvasElement>(null);
-  const newtonRendererRef = useRef<NewtonFractalRenderer | null>(null);
   const propsRef = useRef({
     active,
     plannedPhase,
@@ -306,6 +310,7 @@ export function BreathSparkles({
     persistSession,
     persistHold,
     persistEarned,
+    phaseDurationSec,
     size,
     onConstellationChange,
     triggeredStarKeysRef,
@@ -328,6 +333,7 @@ export function BreathSparkles({
     persistSession,
     persistHold,
     persistEarned,
+    phaseDurationSec,
     size,
     onConstellationChange,
     triggeredStarKeysRef,
@@ -338,10 +344,6 @@ export function BreathSparkles({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const newtonCanvas = newtonCanvasRef.current;
-    if (newtonCanvas) {
-      newtonRendererRef.current = createNewtonFractalRenderer(newtonCanvas);
-    }
 
     const prefersReduced =
       typeof window !== 'undefined' &&
@@ -374,6 +376,9 @@ export function BreathSparkles({
     let dustSeq = restored?.dustSeq ?? 0;
     let lastAlignedPhaseKey = restored?.lastAlignedPhaseKey ?? '';
     let lastAlignedKind: SparkleKind = restored?.lastAlignedKind ?? 'inhale';
+    let phaseBreathSec = 0;
+    let trackedPhaseKey = '';
+    let trackedPhaseDurationSec = 6;
     let animTimeSec = 0;
     let hopfPsi = 0;
     let iridBlend = 0;
@@ -382,9 +387,10 @@ export function BreathSparkles({
     const trailMap = new Map<string, Array<{ x: number; y: number }>>();
     let trailSampleAccum = 0;
     let lastConstellationSig = '';
-    let newtonW = 0;
-    let newtonH = 0;
-    let newtonScale = 0;
+    let activeFractal: KumbhakaFractal | null = null;
+    let fractalPhaseKey = '';
+    let fractalHoldTier = -1;
+    let fractalStarCount = -1;
     let raf = 0;
     let lastTime = performance.now();
 
@@ -433,25 +439,6 @@ export function BreathSparkles({
       );
 
       if (prefersReduced) {
-        const newton = newtonRendererRef.current;
-        if (newton) {
-          const ndpr = canvasDpr(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
-          newton.resize(dimW, dimH, ndpr);
-          newton.draw({
-            stars: particles.map((m) => ({ x: m.x, y: m.y })),
-            width: dimW,
-            height: dimH,
-            holdProgress: p.plannedPhase === 'hold' ? Math.max(clamp01(p.holdProgress ?? 0), holdCharge) : 0,
-            inversion: fractalInversionAmount(p.solarize ?? 0),
-            stillnessPaused: Boolean(p.stillnessPaused),
-            timeSec: animTimeSec,
-            gold: theme.fractalGoldRgb,
-            goldHi: theme.fractalGoldHiRgb,
-            blueDeep: theme.fractalBlueDeepRgb,
-            blueMid: theme.fractalBlueMidRgb,
-            blueHi: theme.fractalBlueHiRgb,
-          });
-        }
         if (
           p.active &&
           p.breathSync === 'aligned' &&
@@ -503,6 +490,10 @@ export function BreathSparkles({
         paused: p.paused,
         persistHold: p.persistHold,
         persistEarned: p.persistEarned,
+        phaseDurationSec: p.phaseDurationSec,
+        phaseBreathSec,
+        trackedPhaseKey,
+        trackedPhaseDurationSec,
         kumbhakaBlessed: targetIrid > 0.15,
         dust,
         flights,
@@ -521,6 +512,9 @@ export function BreathSparkles({
       dustSeq = stepped.dustSeq;
       lastAlignedPhaseKey = stepped.lastAlignedPhaseKey;
       lastAlignedKind = stepped.lastAlignedKind;
+      phaseBreathSec = stepped.phaseBreathSec;
+      trackedPhaseKey = stepped.trackedPhaseKey;
+      trackedPhaseDurationSec = stepped.trackedPhaseDurationSec;
       animTimeSec += dt * stepped.motionFactor;
       const activeHoldTier = p.holdTier ?? 0;
       if (!p.paused) {
@@ -536,42 +530,51 @@ export function BreathSparkles({
         dt,
       });
       const holdUnit = clamp01(holdCharge);
-      const holdT =
-        p.plannedPhase === 'hold' || holdCharge > 0.005
-          ? Math.max(clamp01(p.holdProgress ?? 0), holdUnit)
-          : 0;
+      const stillnessSoft = p.stillnessPaused ? 0.55 : 1;
 
-      const newton = newtonRendererRef.current;
-      if (newton) {
-        const ndpr = canvasDpr(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
-        if (newtonW !== dimW || newtonH !== dimH || newtonScale !== ndpr) {
-          newton.resize(dimW, dimH, ndpr);
-          newtonW = dimW;
-          newtonH = dimH;
-          newtonScale = ndpr;
+      // Compute the real-time fractal anchored directly on the living stars at Kumbhaka onset
+      const holdKey = p.phaseKey ?? 'hold';
+      if ((p.active || p.persistHold) && (p.plannedPhase === 'hold' || holdCharge > 0.005) && particles.length >= 2) {
+        if (
+          activeFractal === null ||
+          fractalPhaseKey !== holdKey ||
+          fractalHoldTier !== activeHoldTier ||
+          fractalStarCount !== particles.length
+        ) {
+          activeFractal = buildKumbhakaFractal(particles, {
+            width: dimW,
+            height: dimH,
+            seed: fnv1a32(`fractal:${holdKey}:${activeHoldTier}:${particles.length}`),
+            holdTier: activeHoldTier,
+          });
+          fractalPhaseKey = holdKey;
+          fractalHoldTier = activeHoldTier;
+          fractalStarCount = particles.length;
         }
-        newton.draw({
-          stars: particles.map((m) => ({ x: m.x, y: m.y })),
-          width: dimW,
-          height: dimH,
-          holdProgress: holdT,
-          inversion: fractalInversionAmount(p.solarize ?? 0),
-          stillnessPaused: Boolean(p.stillnessPaused),
-          timeSec: animTimeSec,
-          gold: theme.fractalGoldRgb,
-          goldHi: theme.fractalGoldHiRgb,
-          blueDeep: theme.fractalBlueDeepRgb,
-          blueMid: theme.fractalBlueMidRgb,
-          blueHi: theme.fractalBlueHiRgb,
-        });
+      } else if (holdCharge <= 0.005) {
+        activeFractal = null;
+        fractalPhaseKey = '';
+        fractalStarCount = -1;
       }
 
-      // Keep each star on its exact random spawn point so Newton roots stay literal.
-      const renderedStars = particles.map((m) => ({
+      const orbitAngle = prefersReduced
+        ? 0
+        : holdCharge * Math.sin(animTimeSec * 0.22) * 0.26 * stillnessSoft;
+      const drawnFractal =
+        activeFractal && holdCharge > 0.01
+          ? projectKumbhakaFractal(activeFractal, orbitAngle)
+          : null;
+      const projectedStars =
+        activeFractal && holdCharge > 0.01 && activeFractal.lifted.length === particles.length
+          ? projectLiftedStars(activeFractal, orbitAngle)
+          : null;
+
+      // Spawn seats stay fixed while breathing; the hold orbit eases back to those seats.
+      const renderedStars = particles.map((m, idx) => ({
         m,
         key: m.seatKey ?? `legacy:${m.colorIdx}:${m.twinklePhase.toFixed(4)}`,
-        drawX: m.x,
-        drawY: m.y,
+        drawX: projectedStars?.[idx]?.x ?? m.x,
+        drawY: projectedStars?.[idx]?.y ?? m.y,
         seed: starSeedOf(m),
       }));
 
@@ -680,6 +683,86 @@ export function BreathSparkles({
               }
             }
           }
+        }
+      }
+
+      // Layer 1.5: 3D whirlpool mesh projected from the lifted star cluster
+      if (drawnFractal && holdCharge > 0.01) {
+        const inversionT = fractalInversionAmount(p.solarize ?? 0);
+        const shimmer = 0.5 + 0.5 * Math.sin(animTimeSec * 2.4);
+        const invBoost = darkCoreT > 0.45 ? 1.22 : 1.0;
+        const visibleNest = Math.max(1, Math.round(1 + holdCharge * stillnessSoft * Math.max(0, drawnFractal.maxDepth - 1)));
+
+        const segBuckets = new Map<number, FractalSegment[]>();
+        for (const seg of drawnFractal.segments) {
+          if (seg.depth > visibleNest) continue;
+          const list = segBuckets.get(seg.depth);
+          if (list) list.push(seg);
+          else segBuckets.set(seg.depth, [seg]);
+        }
+        for (const [depth, list] of segBuckets) {
+          const depthFade = depth === 0 ? 1 : Math.max(0.28, 1 - depth * 0.055);
+          const segAlpha = Math.min(
+            0.52,
+            (depth === 0 ? 0.28 : 0.16) * depthFade * invBoost * (0.55 + holdCharge * 0.7) * stillnessSoft,
+          );
+          const sample = list[0];
+          const angle = Math.atan2(sample.y2 - sample.y1, sample.x2 - sample.x1);
+          const fRgb =
+            depth === 0
+              ? fractalBackboneRgb(
+                  inversionT,
+                  0.35 + 0.45 * shimmer,
+                  theme.fractalGoldRgb,
+                  theme.fractalGoldHiRgb,
+                  theme.fractalBlueDeepRgb,
+                  theme.fractalBlueHiRgb,
+                )
+              : fractalBranchRgb(
+                  inversionT,
+                  depth,
+                  angle,
+                  shimmer,
+                  theme.fractalBlueMidRgb,
+                  theme.fractalBlueHiRgb,
+                );
+          ctx.strokeStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${segAlpha.toFixed(3)})`;
+          ctx.lineWidth = depth === 0 ? 1.15 + holdCharge * 0.45 : 1;
+          ctx.beginPath();
+          for (const seg of list) {
+            ctx.moveTo(seg.x1, seg.y1);
+            ctx.lineTo(seg.x2, seg.y2);
+          }
+          ctx.stroke();
+        }
+
+        for (const v of drawnFractal.vertices) {
+          if (v.depth > visibleNest) continue;
+          const vAlpha = Math.min(0.5, 0.22 * invBoost * holdCharge * stillnessSoft);
+          const fRgb = fractalBranchRgb(
+            inversionT,
+            v.depth,
+            v.x * 0.01,
+            shimmer,
+            theme.fractalBlueMidRgb,
+            theme.fractalBlueHiRgb,
+          );
+          ctx.fillStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${vAlpha.toFixed(3)})`;
+          ctx.fillRect(Math.round(v.x), Math.round(v.y), 1, 1);
+        }
+
+        const dustAlpha = Math.min(0.42, (0.08 + holdCharge * 0.28) * stillnessSoft);
+        for (const pt of drawnFractal.dust) {
+          const fRgb = fractalBranchRgb(
+            inversionT,
+            pt.depth,
+            pt.x * 0.02,
+            shimmer,
+            theme.fractalBlueMidRgb,
+            theme.fractalBlueHiRgb,
+          );
+          ctx.fillStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${dustAlpha.toFixed(3)})`;
+          ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 1, 1);
         }
       }
 
@@ -808,7 +891,11 @@ export function BreathSparkles({
         const twinkle = clamp01(
           (1 - hopf.depth) * 0.78 + hopf.depth * (0.28 + 0.72 * hopf.wave) + 0.36 * hopf.glint,
         );
-        const alpha = Math.min(1, fadeIn * fadeOut * twinkle * (1 + holdUnit * 0.12));
+        const liveBreath =
+          p.plannedPhase === 'inhale' || p.plannedPhase === 'exhale'
+            ? 0.62 + 0.38 * clamp01(p.intensity ?? 0)
+            : 1;
+        const alpha = Math.min(1, fadeIn * fadeOut * twinkle * (1 + holdUnit * 0.12) * liveBreath);
         if (alpha <= 0.02) continue;
 
         const nurtured = m.nurtured ?? 0;
@@ -1029,8 +1116,6 @@ export function BreathSparkles({
         });
       }
       propsRef.current.onConstellationChange?.([]);
-      newtonRendererRef.current?.dispose();
-      newtonRendererRef.current = null;
       if (colorSchemeQuery) {
         if (typeof colorSchemeQuery.removeEventListener === 'function') {
           colorSchemeQuery.removeEventListener('change', onSchemeChange);
@@ -1043,17 +1128,10 @@ export function BreathSparkles({
 
   const sparkleClass = fullscreen ? 'breath-sparkles breath-sparkles--fullscreen' : 'breath-sparkles';
   return (
-    <>
-      <canvas
-        ref={newtonCanvasRef}
-        className={`${sparkleClass} breath-sparkles--newton`}
-        aria-hidden="true"
-      />
-      <canvas
-        ref={canvasRef}
-        className={sparkleClass}
-        aria-hidden="true"
-      />
-    </>
+    <canvas
+      ref={canvasRef}
+      className={sparkleClass}
+      aria-hidden="true"
+    />
   );
 }

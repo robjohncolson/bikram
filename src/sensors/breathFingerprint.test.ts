@@ -71,8 +71,8 @@ describe('personal 7-band breath fingerprint', () => {
     const unit = unitNormalize(extracted!.fingerprint)!;
     expect(unit.reduce((s, v) => s + v * v, 0)).toBeCloseTo(1, 5);
     expect(cosineSimilarity7(extracted!.fingerprint, extracted!.fingerprint)).toBeCloseTo(1, 5);
-    expect(FINGERPRINT_COSINE_MIN).toBeGreaterThanOrEqual(0.55);
-    expect(FINGERPRINT_COSINE_MIN).toBeLessThanOrEqual(0.6);
+    expect(FINGERPRINT_COSINE_MIN).toBeGreaterThanOrEqual(0.62);
+    expect(FINGERPRINT_COSINE_MIN).toBeLessThanOrEqual(0.68);
   });
 
   it('matches the user breath and rejects a non-breath thump', () => {
@@ -101,11 +101,18 @@ describe('personal 7-band breath fingerprint', () => {
     expect(shifted.cosineSim).toBeGreaterThanOrEqual(FINGERPRINT_COSINE_MIN);
     expect(shifted.matched).toBe(true);
 
-    const overrideFrame = [0.18, 0.03, 0.025, 0.04, 0.03, 0.16, 0.2];
-    const overridden = matchBreathFingerprint(overrideFrame, profile);
+    const overrideFrame = [0.35, 0.3, 0.28, 0.04, 0.03, 0.04, 0.05];
+    const overridden = matchBreathFingerprint(overrideFrame, profile, { flatness: 0.42, crestFactor: 2.1 });
     expect(overridden.cosineSim).toBeLessThan(FINGERPRINT_COSINE_MIN);
-    expect(overridden.snr).toBeGreaterThan(profile.threshold * 1.65);
+    expect(overridden.snr).toBeGreaterThan(profile.threshold * 2.4);
     expect(overridden.matched).toBe(true);
+    expect(
+      matchBreathFingerprint(overrideFrame, profile, { flatness: 0.04, crestFactor: 2.1 }).matched,
+    ).toBe(false);
+
+    const room = [0.028, 0.027, 0.036, 0.034, 0.026, 0.025, 0.016];
+    expect(matchBreathFingerprint(room, profile, { flatness: 0.4, crestFactor: 2 }).matched).toBe(false);
+    expect(matchBreathFingerprint(quiet, profile).matched).toBe(false);
   });
 
   it('relaxes a stored 0.8 cosine floor when loading an older calibration', () => {

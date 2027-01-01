@@ -5,11 +5,14 @@ const BREATH_BAND_COUNT = 7;
 export const FINGERPRINT_STORAGE_KEY = 'bikram-breath-fingerprint-v1';
 export const CALIBRATION_QUIET_SEC = 2;
 export const CALIBRATION_TOTAL_SEC = 10;
-/** Relaxed for single-nostril Nadi breaths, whose spectrum shifts away from open-nose calibration. */
-export const FINGERPRINT_COSINE_MIN = 0.58;
-/** SNR this far above the personal threshold accepts a spectrally shifted nostril breath. */
-export const FINGERPRINT_SNR_OVERRIDE_MULT = 1.65;
-export const FINGERPRINT_BROADBAND_BANDS = 4;
+/** Single-nostril Nadi breaths shift away from open-nose calibration, but room noise must not pass. */
+export const FINGERPRINT_COSINE_MIN = 0.65;
+/** SNR override only when breath energy is unmistakably stronger than the personal threshold. */
+export const FINGERPRINT_SNR_OVERRIDE_MULT = 2.4;
+export const FINGERPRINT_BROADBAND_BANDS = 5;
+export const FINGERPRINT_BROADBAND_FLOOR_MULT = 1.45;
+const OVERRIDE_FLATNESS_MIN = 0.12;
+const OVERRIDE_CREST_MAX = 4.8;
 
 export interface BreathFingerprintProfile {
   micCategory: MicCategory;
@@ -191,7 +194,7 @@ function broadbandBandCount(
   let bands = 0;
   for (let i = 0; i < BREATH_BAND_COUNT; i++) {
     const floor = Math.max(1e-12, quietMean[i] ?? 0);
-    if ((energy[i] ?? 0) > floor * 1.2) bands += 1;
+    if ((energy[i] ?? 0) > floor * FINGERPRINT_BROADBAND_FLOOR_MULT) bands += 1;
   }
   return bands;
 }
@@ -199,18 +202,25 @@ function broadbandBandCount(
 export function matchBreathFingerprint(
   energy: readonly number[],
   profile: BreathFingerprintProfile,
+  spectral?: { flatness?: number; crestFactor?: number },
 ): FingerprintMatch {
   const snr = bandSnr(energy, profile.quietMean, profile.quietVar);
   const delta = deltaEnergy(energy, profile.quietMean);
   const weighted = delta.map((v, i) => v * (profile.snrWeights[i] ?? 1));
   const unit = unitNormalize(weighted) ?? unitNormalize(delta);
   const cosineSim = unit ? cosineSimilarity7(unit, profile.fingerprint) : 0;
-  const cosineFloor = Math.min(profile.cosineMin, FINGERPRINT_COSINE_MIN);
+  const cosineFloor = FINGERPRINT_COSINE_MIN;
   const snrOk = snr >= profile.threshold;
   const cosineOk = cosineSim >= cosineFloor;
+  const flatEnough =
+    spectral?.flatness === undefined || spectral.flatness >= OVERRIDE_FLATNESS_MIN;
+  const notImpulse =
+    spectral?.crestFactor === undefined || spectral.crestFactor < OVERRIDE_CREST_MAX;
   const snrOverride =
     snr >= profile.threshold * FINGERPRINT_SNR_OVERRIDE_MULT &&
-    broadbandBandCount(energy, profile.quietMean) >= FINGERPRINT_BROADBAND_BANDS;
+    broadbandBandCount(energy, profile.quietMean) >= FINGERPRINT_BROADBAND_BANDS &&
+    flatEnough &&
+    notImpulse;
   const matched = snrOk && (cosineOk || snrOverride);
   return { cosineSim, snr, matched };
 }
@@ -237,7 +247,7 @@ function parseProfile(raw: unknown): BreathFingerprintProfile | null {
     fingerprint: p.fingerprint,
     snrWeights: p.snrWeights,
     threshold: p.threshold,
-    cosineMin: Math.min(p.cosineMin, FINGERPRINT_COSINE_MIN),
+    cosineMin: FINGERPRINT_COSINE_MIN,
     calibratedAt: p.calibratedAt,
   };
 }

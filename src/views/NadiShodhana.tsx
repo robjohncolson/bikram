@@ -383,6 +383,9 @@ export function NadiShodhana() {
   const verdictRef = useRef(createPhaseVerdictState());
   const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
   const kumbhakaRef = useRef(createKumbhakaRadianceState());
+  const phaseBreathSecRef = useRef(0);
+  const phaseBreathPhaseRef = useRef<'inhale' | 'exhale' | 'hold' | 'rest' | null>(null);
+  const phaseBreathDurationRef = useRef(6);
   const [kumbhakaRadiance, setKumbhakaRadiance] = useState(0);
   const [kumbhakaCount, setKumbhakaCount] = useState(0);
   const usedLiveHeartPaceRef = useRef(false);
@@ -893,6 +896,26 @@ export function NadiShodhana() {
       const curStep = list[stepIndex];
       const stepKey = `${round}-${stepIndex}`;
       if (curStep) {
+        let missedBreathPhase = false;
+        if (phaseBreathPhaseRef.current && stepKey !== lastStepKeyRef.current) {
+          const prevPhase = phaseBreathPhaseRef.current;
+          const prevEarn = Math.max(1.2, phaseBreathDurationRef.current * 0.32);
+          if (
+            (prevPhase === 'inhale' || prevPhase === 'exhale') &&
+            phaseBreathSecRef.current < prevEarn
+          ) {
+            missedBreathPhase = true;
+          }
+          phaseBreathSecRef.current = 0;
+        }
+        phaseBreathPhaseRef.current = curStep.phase;
+        phaseBreathDurationRef.current = stepDurationSec;
+        const breathingNow =
+          breathLiveStateRef.current === 'inhaling' || breathLiveStateRef.current === 'exhaling';
+        if ((curStep.phase === 'inhale' || curStep.phase === 'exhale') && breathingNow) {
+          phaseBreathSecRef.current += dt;
+        }
+        const earnBreathSec = Math.max(1.2, stepDurationSec * 0.32);
         const nextKumbhaka = stepKumbhakaRadiance(kumbhakaRef.current, {
           active: micActiveRef.current,
           phaseKey: stepKey,
@@ -904,6 +927,11 @@ export function NadiShodhana() {
           levelDb: breathLevelDbRef.current,
           snrDb: breathSnrDbRef.current,
           nonBreathAudio: breathNonBreathRef.current,
+          requireBreathEvidence: true,
+          breathEvidence:
+            (curStep.phase === 'inhale' || curStep.phase === 'exhale') &&
+            phaseBreathSecRef.current >= earnBreathSec,
+          missedBreathPhase,
         });
         kumbhakaRef.current = nextKumbhaka;
         setKumbhakaRadiance((prev) =>
@@ -1060,6 +1088,8 @@ export function NadiShodhana() {
     verdictRef.current = createPhaseVerdictState();
     setPhaseVerdict('neutral');
     kumbhakaRef.current = createKumbhakaRadianceState();
+    phaseBreathSecRef.current = 0;
+    phaseBreathPhaseRef.current = null;
     stillnessRef.current = createKumbhakaStillnessState();
     setStillnessPaused(false);
     setKumbhakaRadiance(0);
@@ -1357,6 +1387,8 @@ export function NadiShodhana() {
         setNadiCalibSaved(false);
         setCompletedSummary(null);
         kumbhakaRef.current = createKumbhakaRadianceState();
+        phaseBreathSecRef.current = 0;
+        phaseBreathPhaseRef.current = null;
         setKumbhakaRadiance(0);
         usedLiveHeartPaceRef.current = false;
         const first = stepsRef.current[0];
@@ -1844,6 +1876,7 @@ export function NadiShodhana() {
         phaseKey={warmthPhaseKey}
         paused={isPausedMidSession}
         persistEarned
+        phaseDurationSec={snap.durationSec}
         stillnessPaused={stillnessPaused}
         holdProgress={running && snap.phase === 'hold' ? snap.phaseProgress : 0}
         size={380}
