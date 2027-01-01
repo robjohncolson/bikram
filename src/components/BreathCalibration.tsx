@@ -1,202 +1,144 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { buildPersonalBreathProfile, useSensors } from '../sensors';
-import type { CalibrationSample } from '../sensors';
+import { useSensors } from '../sensors';
 import {
-  createCalibrationStepAccum,
-  finalizeCalibrationStep,
-  pushCalibrationFrame,
-} from './breathCalibrationHelper';
-import type { CalibrationStepAccum } from './breathCalibrationHelper';
+  CALIBRATION_QUIET_SEC,
+  CALIBRATION_TOTAL_SEC,
+  buildBreathFingerprintProfile,
+  fingerprintStatusLabel,
+} from '../sensors/breathFingerprint';
 import './BreathCalibration.css';
-
-const STEPS: ReadonlyArray<'inhale' | 'exhale'> = ['inhale', 'exhale', 'inhale', 'exhale'];
 
 export interface BreathCalibrationProps {
   tone?: 'surface' | 'stage';
 }
 
+function frameEnergy(frame: {
+  bandEnergy?: number[];
+  bandProfileDb?: number[];
+}): number[] | null {
+  if (Array.isArray(frame.bandEnergy) && frame.bandEnergy.length === 7) {
+    return frame.bandEnergy;
+  }
+  if (Array.isArray(frame.bandProfileDb) && frame.bandProfileDb.length === 7) {
+    return frame.bandProfileDb.map((v) => Math.max(0, v + 8));
+  }
+  return null;
+}
+
 export function BreathCalibration({ tone = 'surface' }: BreathCalibrationProps) {
   const sensors = useSensors();
-  const { startMic, recalibrateMic, subscribeBreathFrames, saveBreathProfile } = sensors;
-
-  const [phase, setPhase] = useState<'idle' | 'calibrating' | 'listening' | 'done'>('idle');
-  const [stepIdx, setStepIdx] = useState(0);
-  const [hearingBreath, setHearingBreath] = useState(false);
-  const samplesRef = useRef<CalibrationSample[]>([]);
-  const accumRef = useRef<CalibrationStepAccum | null>(null);
+  const { startMic, subscribeBreathFrames, saveBreathFingerprint, clearBreathFingerprint } = sensors;
+  const [phase, setPhase] = useState<'idle' | 'quiet' | 'breath' | 'done'>('idle');
+  const [elapsed, setElapsed] = useState(0);
+  const quietRef = useRef<number[][]>([]);
+  const breathRef = useRef<number[][]>([]);
+  const startedAtRef = useRef(0);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
-  const stepIdxRef = useRef(stepIdx);
-  stepIdxRef.current = stepIdx;
+
+  const micCategory = sensors.micSource === 'earbud' ? 'earbud' : 'built-in';
+  const profile = sensors.breathFingerprint;
 
   useEffect(() => {
-    if (phase !== 'calibrating' && phase !== 'listening') return;
-
+    if (phase !== 'quiet' && phase !== 'breath') return;
     const unsub = subscribeBreathFrames((frame) => {
-      const now = performance.now();
-      if (phaseRef.current === 'calibrating') {
-        if (!frame.calibrating) {
-          accumRef.current = createCalibrationStepAccum(STEPS[0], now);
-          setHearingBreath(false);
-          setPhase('listening');
-        }
+      const energy = frameEnergy(frame);
+      if (!energy) return;
+      const t = (performance.now() - startedAtRef.current) / 1000;
+      setElapsed(t);
+      if (t < CALIBRATION_QUIET_SEC) {
+        quietRef.current.push(energy);
+        if (phaseRef.current !== 'quiet') setPhase('quiet');
         return;
       }
-
-      if (phaseRef.current === 'listening') {
-        if (!accumRef.current) {
-          accumRef.current = createCalibrationStepAccum(STEPS[stepIdxRef.current], now);
-        }
-        if (pushCalibrationFrame(accumRef.current, frame, now)) {
-          setHearingBreath(true);
-        }
+      if (phaseRef.current !== 'breath') setPhase('breath');
+      breathRef.current.push(energy);
+      if (t >= CALIBRATION_TOTAL_SEC) {
+        const built = buildBreathFingerprintProfile(
+          micCategory,
+          quietRef.current,
+          breathRef.current,
+        );
+        if (built) saveBreathFingerprint(built);
+        setPhase(built ? 'done' : 'idle');
       }
     });
-
+    const timer = window.setInterval(() => {
+      const t = (performance.now() - startedAtRef.current) / 1000;
+      setElapsed(t);
+      if (t >= CALIBRATION_QUIET_SEC && phaseRef.current === 'quiet') setPhase('breath');
+      if (t >= CALIBRATION_TOTAL_SEC && (phaseRef.current === 'quiet' || phaseRef.current === 'breath')) {
+        const built = buildBreathFingerprintProfile(
+          micCategory,
+          quietRef.current,
+          breathRef.current,
+        );
+        if (built) saveBreathFingerprint(built);
+        setPhase(built ? 'done' : 'idle');
+      }
+    }, 120);
     return () => {
       unsub();
+      window.clearInterval(timer);
     };
-  }, [phase, subscribeBreathFrames]);
-
-  const advanceStep = useCallback(() => {
-    const now = performance.now();
-    const idx = stepIdxRef.current;
-    const acc = accumRef.current ?? createCalibrationStepAccum(STEPS[idx], now);
-    samplesRef.current.push(finalizeCalibrationStep(acc, now));
-
-    if (idx + 1 >= STEPS.length) {
-      const profile = buildPersonalBreathProfile(samplesRef.current);
-      if (profile) {
-        saveBreathProfile(profile);
-      }
-      accumRef.current = null;
-      setHearingBreath(false);
-      setPhase('done');
-    } else {
-      const nextIdx = idx + 1;
-      accumRef.current = createCalibrationStepAccum(STEPS[nextIdx], now);
-      setHearingBreath(false);
-      setStepIdx(nextIdx);
-    }
-  }, [saveBreathProfile]);
+  }, [phase, subscribeBreathFrames, saveBreathFingerprint, micCategory]);
 
   const begin = useCallback(async () => {
-    samplesRef.current = [];
-    accumRef.current = null;
-    setHearingBreath(false);
-    setStepIdx(0);
-    setPhase('calibrating');
+    quietRef.current = [];
+    breathRef.current = [];
+    startedAtRef.current = performance.now();
+    setElapsed(0);
+    setPhase('quiet');
     if (!sensors.micActive) {
       await startMic({ mode: 'standard' });
-    } else {
-      recalibrateMic();
     }
-  }, [sensors.micActive, startMic, recalibrateMic]);
+  }, [sensors.micActive, startMic]);
 
   const cancel = useCallback(() => {
-    samplesRef.current = [];
-    accumRef.current = null;
-    setHearingBreath(false);
-    setStepIdx(0);
+    quietRef.current = [];
+    breathRef.current = [];
+    setElapsed(0);
     setPhase('idle');
   }, []);
 
-  if (phase === 'calibrating' || phase === 'listening') {
-    const currentStep = STEPS[stepIdx];
-    const isLast = stepIdx + 1 >= STEPS.length;
+  if (phase === 'quiet' || phase === 'breath') {
     const prompt =
-      phase === 'calibrating'
-        ? 'Stay quiet for 2 seconds…'
-        : `${stepIdx + 1} of ${STEPS.length} · ${
-            currentStep === 'inhale'
-              ? 'Inhale naturally, then tap below'
-              : 'Exhale naturally, then tap below'
-          }`;
-    const doneLabel =
-      currentStep === 'inhale'
-        ? 'Done inhaling'
-        : isLast
-          ? 'Done exhaling · Save'
-          : 'Done exhaling';
-
+      phase === 'quiet'
+        ? 'Stay quiet — measuring room noise'
+        : 'Take 2–3 natural breaths';
     return (
       <div className="bc-wrap" data-tone={tone}>
         <p className="bc-prompt" role="status" aria-live="polite">
           {prompt}
         </p>
-        {phase === 'listening' && (
-          <button
-            type="button"
-            className="bc-btn bc-advance-btn"
-            onClick={advanceStep}
-          >
-            {doneLabel}
-          </button>
-        )}
-        <div className="bc-row">
-          <div className="bc-dots" aria-hidden="true">
-            {STEPS.map((s, i) => (
-              <span
-                key={`${s}-${i}`}
-                className="bc-dot"
-                data-done={phase === 'listening' && i < stepIdx ? 'true' : undefined}
-                data-now={phase === 'listening' && i === stepIdx ? 'true' : undefined}
-              />
-            ))}
-          </div>
-          {phase === 'listening' && (
-            <span className="bc-signal" data-heard={hearingBreath ? 'true' : undefined}>
-              {hearingBreath ? 'Hearing breath' : 'Listening…'}
-            </span>
-          )}
-          <button type="button" className="bc-link-btn" onClick={cancel}>
-            Cancel
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (sensors.breathProfile) {
-    const { inhaleDurationSec, exhaleDurationSec, bandSeparationDb } = sensors.breathProfile;
-    const timbreNote =
-      bandSeparationDb === undefined
-        ? ''
-        : bandSeparationDb >= 4
-          ? ' · distinct timbre'
-          : bandSeparationDb >= 2.2
-            ? ' · clear timbre'
-            : ' · subtle timbre';
-    return (
-      <div className="bc-wrap" data-tone={tone}>
-        <p className="bc-status">
-          {phase === 'done' ? 'Saved · ' : 'Learned · '}
-          ~{inhaleDurationSec}s in · ~{exhaleDurationSec}s out{timbreNote}
-        </p>
-        <div className="bc-row">
-          <button type="button" className="bc-btn" onClick={() => void begin()}>
-            Recalibrate
-          </button>
-          <button
-            type="button"
-            className="bc-link-btn"
-            onClick={() => {
-              sensors.clearBreathProfile();
-              setPhase('idle');
-            }}
-          >
-            Clear
-          </button>
-        </div>
+        <p className="bc-status">{Math.min(10, Math.max(0, elapsed)).toFixed(1)}s / 10s</p>
+        <button type="button" className="bc-link-btn" onClick={cancel}>
+          Cancel
+        </button>
       </div>
     );
   }
 
   return (
     <div className="bc-wrap" data-tone={tone}>
-      <button type="button" className="bc-btn" onClick={() => void begin()}>
-        Learn my breath (~15s)
-      </button>
+      <p className="bc-status">{fingerprintStatusLabel(profile, micCategory)}</p>
+      <div className="bc-row">
+        <button type="button" className="bc-btn" onClick={() => void begin()}>
+          {profile ? 'Recalibrate' : 'Calibrate My Breath (10s)'}
+        </button>
+        {profile && (
+          <button
+            type="button"
+            className="bc-link-btn"
+            onClick={() => {
+              clearBreathFingerprint();
+              setPhase('idle');
+            }}
+          >
+            Reset
+          </button>
+        )}
+      </div>
     </div>
   );
 }

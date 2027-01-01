@@ -16,6 +16,8 @@ vi.mock('./StudioChromeContext', () => ({
     setAnalysisStyle: () => {},
     cueGateMic: false,
     setCueGateMic: () => {},
+    cueGateMode: 'auto',
+    setCueGateMode: () => {},
   }),
 }));
 

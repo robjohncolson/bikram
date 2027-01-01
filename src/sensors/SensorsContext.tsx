@@ -43,6 +43,14 @@ import type {
 } from './neuralBreathClassifier';
 import { createPhysicalEntropySource } from './entropy';
 import type { EntropySourceKind, PhysicalEntropySource } from './entropy';
+import {
+  clearFingerprintProfile,
+  loadFingerprintMap,
+  saveFingerprintProfile,
+} from './breathFingerprint';
+import type { BreathFingerprintProfile } from './breathFingerprint';
+import { applySaneDefaultsMigration, micCategoryFromLabel } from '../prefs/saneDefaults';
+import type { MicCategory } from '../prefs/saneDefaults';
 
 const STORAGE_KEY = 'bikram-sensors-v1';
 const PROFILE_STORAGE_KEY = 'bikram-breath-profile-v1';
@@ -95,6 +103,9 @@ export interface SensorsContextValue {
   breathProfile: PersonalBreathProfile | null;
   saveBreathProfile(profile: PersonalBreathProfile): void;
   clearBreathProfile(): void;
+  breathFingerprint: BreathFingerprintProfile | null;
+  saveBreathFingerprint(profile: BreathFingerprintProfile): void;
+  clearBreathFingerprint(): void;
 
   neuralEnabled: boolean;
   neuralStatus: NeuralClassifierStatus;
@@ -145,6 +156,9 @@ const DEFAULT_VALUE: SensorsContextValue = {
   breathProfile: null,
   saveBreathProfile: () => {},
   clearBreathProfile: () => {},
+  breathFingerprint: null,
+  saveBreathFingerprint: () => {},
+  clearBreathFingerprint: () => {},
   neuralEnabled: false,
   neuralStatus: 'off',
   neuralError: '',
@@ -172,6 +186,7 @@ interface PersistedSensorPrefs {
 }
 
 function loadSensorPrefs(): PersistedSensorPrefs {
+  applySaneDefaultsMigration();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { preferredMicId: '', lastHrDeviceId: '', lastHrDeviceName: '', neuralEnabled: false };
@@ -310,6 +325,15 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
     const map = profilesMapRef.current!;
     return map[activeMicProfileKeyRef.current] ?? map.default ?? null;
   });
+  const fingerprintMapRef = useRef<Partial<Record<MicCategory, BreathFingerprintProfile>> | null>(null);
+  if (!fingerprintMapRef.current) {
+    fingerprintMapRef.current = loadFingerprintMap();
+  }
+  const [breathFingerprint, setBreathFingerprint] = useState<BreathFingerprintProfile | null>(
+    () => fingerprintMapRef.current?.['built-in'] ?? fingerprintMapRef.current?.earbud ?? null,
+  );
+  const breathFingerprintRef = useRef(breathFingerprint);
+  breathFingerprintRef.current = breathFingerprint;
   const breathProfileRef = useRef(breathProfile);
   breathProfileRef.current = breathProfile;
   const lastHrDeviceIdRef = useRef(lastHrDeviceId);
@@ -453,8 +477,10 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       setNeuralEnabledState(on);
       neuralEnabledRef.current = on;
       if (on) {
+        micProbeRef.current?.setFingerprint(null);
         await ensureNeuralStarted();
       } else {
+        micProbeRef.current?.setFingerprint(breathFingerprintRef.current);
         micProbeRef.current?.setNeuralClassifier(null);
         neuralClassifierRef.current?.dispose();
         neuralClassifierRef.current = null;
@@ -528,10 +554,18 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       try {
         const inputs = await refreshMics();
         const preferred = opts?.deviceId ?? preferredMicRef.current;
-        const candidate =
-          (preferred ? inputs.find((d) => d.deviceId === preferred) : undefined) ??
-          inputs.find((d) => isLikelyBluetoothMic(d.label) && d.deviceId !== 'communications') ??
-          inputs.find((d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default');
+        const headset = inputs.find(
+          (d) => isLikelyBluetoothMic(d.label) && d.deviceId !== 'communications',
+        );
+        const builtIn = inputs.find(
+          (d) => !d.likelyBluetooth && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications',
+        );
+        const preferredDevice = preferred ? inputs.find((d) => d.deviceId === preferred) : undefined;
+        const candidate = opts?.deviceId
+          ? (preferredDevice ?? headset ?? builtIn)
+          : preferredDevice
+            ? preferredDevice
+            : (headset ?? builtIn);
 
         const map = profilesMapRef.current ?? {};
         const preKey = micProfileKey(candidate?.deviceId ?? '', candidate?.label ?? '');
@@ -565,13 +599,15 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
 
         if (opts?.deviceId !== undefined) {
           setPreferredMicId(opts.deviceId);
-        } else if (!preferredMicRef.current && matched?.deviceId) {
-          setPreferredMicId(matched.deviceId);
         }
 
         setActiveTrack(info);
         setMicLabel(info.label);
-        setMicSource(isLikelyBluetoothMic(info.label) ? 'earbud' : 'built-in');
+        const category = micCategoryFromLabel(info.label, isLikelyBluetoothMic(info.label));
+        setMicSource(category);
+        const nextFingerprint = fingerprintMapRef.current?.[category] ?? null;
+        setBreathFingerprint(nextFingerprint);
+        probe.setFingerprint(neuralEnabledRef.current ? null : nextFingerprint);
         setMicActive(true);
       } catch {
         setMicActive(false);
@@ -651,6 +687,25 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
     persistBreathProfiles(nextMap);
   }, []);
 
+  const saveBreathFingerprint = useCallback((profile: BreathFingerprintProfile) => {
+    saveFingerprintProfile(profile);
+    fingerprintMapRef.current = { ...(fingerprintMapRef.current ?? {}), [profile.micCategory]: profile };
+    setBreathFingerprint(profile);
+    if (!neuralEnabledRef.current) {
+      micProbeRef.current?.setFingerprint(profile);
+    }
+  }, []);
+
+  const clearBreathFingerprint = useCallback(() => {
+    const category: MicCategory = micSource === 'earbud' ? 'earbud' : 'built-in';
+    clearFingerprintProfile(category);
+    const nextMap = { ...(fingerprintMapRef.current ?? {}) };
+    delete nextMap[category];
+    fingerprintMapRef.current = nextMap;
+    setBreathFingerprint(null);
+    micProbeRef.current?.setFingerprint(null);
+  }, [micSource]);
+
   const subscribeHrPackets = useCallback((listener: (pkt: ParsedHeartRatePacket) => void) => {
     hrListenersRef.current.add(listener);
     return () => {
@@ -704,6 +759,9 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       breathProfile,
       saveBreathProfile,
       clearBreathProfile,
+      breathFingerprint,
+      saveBreathFingerprint,
+      clearBreathFingerprint,
       neuralEnabled,
       neuralStatus,
       neuralError,
@@ -747,6 +805,9 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       breathProfile,
       saveBreathProfile,
       clearBreathProfile,
+      breathFingerprint,
+      saveBreathFingerprint,
+      clearBreathFingerprint,
       neuralEnabled,
       neuralStatus,
       neuralError,

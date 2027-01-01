@@ -14,3 +14,7 @@
   height: 100%;
   z-index: 2;
 }
+
+.breath-sparkles--newton {
+  z-index: 1;
+}

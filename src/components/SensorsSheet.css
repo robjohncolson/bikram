@@ -53,6 +53,12 @@
   line-height: 1.45;
 }
 
+.sh-range {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+
 .sh-footer {
   padding-top: 10px;
   border-top: 1px solid var(--border);

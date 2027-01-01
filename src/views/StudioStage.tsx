@@ -441,7 +441,7 @@ export function StudioStage({
             className="cm-tool-btn"
             onClick={() => chrome.openSheet('sensors')}
           >
-            Sensors
+            Settings
           </button>
           <button
             type="button"

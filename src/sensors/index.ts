@@ -53,6 +53,19 @@ export {
   createMicBreathProbe,
 } from './breathProbe';
 
+export type { BreathFingerprintProfile } from './breathFingerprint';
+export {
+  CALIBRATION_QUIET_SEC,
+  CALIBRATION_TOTAL_SEC,
+  FINGERPRINT_COSINE_MIN,
+  buildBreathFingerprintProfile,
+  matchBreathFingerprint,
+  loadFingerprintMap,
+  saveFingerprintProfile,
+  clearFingerprintProfile,
+  fingerprintStatusLabel,
+} from './breathFingerprint';
+
 export type {
   NeuralClassifierStatus,
   NeuralAudioCategory,

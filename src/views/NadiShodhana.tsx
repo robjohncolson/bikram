@@ -5,8 +5,13 @@ import { HyperbolicTree } from '../components/HyperbolicTree';
 import { WalkPocket } from '../components/WalkPocket';
 import { WalkRouteMap } from '../components/WalkRouteMap';
 import { CardTrace } from '../components/CardTrace';
-import { DrawerSheet } from '../components/DrawerSheet';
 import { useStudioChrome } from '../components/StudioChromeContext';
+import { useActivitySettings } from '../components/ActivitySettingsContext';
+import {
+  createKumbhakaStillnessState,
+  stepKumbhakaStillness,
+} from '../components/kumbhakaStillness';
+import { applySaneDefaultsMigration, resolveAutoPace } from '../prefs/saneDefaults';
 import {
   createBreathWarmthState,
   createKumbhakaRadianceState,
@@ -102,7 +107,6 @@ type NadiTargetMode = 'auto' | 'manual' | 'open';
 
 const STORAGE_KEY = 'bikram-nadi-v1';
 const IMMERSE_DELAY_MS = 3200;
-const MANUAL_ROUND_PRESETS = [5, 8, 10, 12] as const;
 const HOLD_SEC_OPTIONS = [0, 2, 4, 6, 7, 8] as const;
 type NadiHoldSec = (typeof HOLD_SEC_OPTIONS)[number];
 const WALK_DURATIONS = [20, 30, 40, 45] as const;
@@ -155,10 +159,10 @@ interface CompletedSummary {
 const DEFAULT_PREFS: NadiPrefs = {
   pranayama: 'nadi',
   countSec: 6,
-  holdSec: 0,
+  holdSec: 6,
   audioMode: 'chimes',
   haptics: true,
-  paceMode: 'fixed',
+  paceMode: 'heart',
   targetMode: 'auto',
   manualRounds: NADI_DEFAULT_TARGET_ROUNDS,
   progression: createNadiProgressionState(NADI_DEFAULT_TARGET_ROUNDS),
@@ -200,6 +204,7 @@ function restoreProgression(raw: unknown): NadiProgressionState {
 }
 
 function restorePrefs(): NadiPrefs {
+  applySaneDefaultsMigration();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS, progression: createNadiProgressionState() };
@@ -209,12 +214,21 @@ function restorePrefs(): NadiPrefs {
       pranayama,
       countSec: p.countSec === 4 || p.countSec === 8 ? p.countSec : 6,
       holdSec:
-        p.holdSec === 2 || p.holdSec === 4 || p.holdSec === 6 || p.holdSec === 7 || p.holdSec === 8
-          ? p.holdSec
-          : 0,
-      audioMode: p.audioMode === 'swell' || p.audioMode === 'silent' ? p.audioMode : 'chimes',
+        pranayama === 'ujjayi'
+          ? p.holdSec === 2 || p.holdSec === 4 || p.holdSec === 6 || p.holdSec === 7 || p.holdSec === 8
+            ? p.holdSec
+            : 0
+          : p.holdSec === 0 ||
+              p.holdSec === 2 ||
+              p.holdSec === 4 ||
+              p.holdSec === 6 ||
+              p.holdSec === 7 ||
+              p.holdSec === 8
+            ? p.holdSec
+            : 6,
+      audioMode: 'chimes',
       haptics: p.haptics !== false,
-      paceMode: p.paceMode === 'heart' ? 'heart' : 'fixed',
+      paceMode: 'heart',
       targetMode: p.targetMode === 'manual' || p.targetMode === 'open' ? p.targetMode : 'auto',
       manualRounds: clampManualRounds(p.manualRounds),
       progression: restoreProgression(p.progression),
@@ -274,7 +288,8 @@ export function NadiShodhana() {
     dubSynthEnabled,
     dubSynthVolume,
   } = useStudioChrome();
-  const settingsOpen = activeSheet === 'nadi-settings';
+  const settingsOpen = activeSheet === 'sensors';
+  const { setNadi, setScreen } = useActivitySettings();
   const {
     subscribeHrPackets,
     subscribeBreathFrames,
@@ -350,6 +365,10 @@ export function NadiShodhana() {
   micSourceRef.current = sensors.micSource;
   const micActiveRef = useRef(sensors.micActive);
   micActiveRef.current = sensors.micActive;
+  const hrConnectedRef = useRef(sensors.hrStatus === 'connected');
+  hrConnectedRef.current = sensors.hrStatus === 'connected';
+  const stillnessRef = useRef(createKumbhakaStillnessState());
+  const [stillnessPaused, setStillnessPaused] = useState(false);
   const breathLiveStateRef = useRef(sensors.breathLiveState);
   breathLiveStateRef.current = sensors.breathLiveState;
   const breathLevelDbRef = useRef<number | undefined>(undefined);
@@ -411,7 +430,7 @@ export function NadiShodhana() {
         }
         return paced.phaseSec;
       }
-      if (p.paceMode !== 'heart') {
+      if (resolveAutoPace(hrConnectedRef.current) !== 'heart') {
         setHeartPaceNote(null);
         return step.durationSec;
       }
@@ -823,7 +842,19 @@ export function NadiShodhana() {
       let sr = stepRunRef.current;
       let round = sr.round;
       let stepIndex = sr.stepIndex;
-      let stepElapsedSec = sr.stepElapsedSec + dt;
+      const holdNow = list[stepIndex]?.phase === 'hold';
+      const nextStillness = stepKumbhakaStillness(stillnessRef.current, {
+        micActive: micActiveRef.current,
+        inHold: holdNow,
+        dt,
+        liveState: breathLiveStateRef.current,
+        snrDb: breathSnrDbRef.current,
+        nonBreathAudio: breathNonBreathRef.current,
+      });
+      stillnessRef.current = nextStillness;
+      setStillnessPaused((prev) => (prev === nextStillness.paused ? prev : nextStillness.paused));
+      let stepElapsedSec =
+        holdNow && nextStillness.paused ? sr.stepElapsedSec : sr.stepElapsedSec + dt;
       let stepDurationSec = sr.stepDurationSec;
       const totalElapsedSec = sr.totalElapsedSec + dt;
 
@@ -1027,6 +1058,8 @@ export function NadiShodhana() {
     verdictRef.current = createPhaseVerdictState();
     setPhaseVerdict('neutral');
     kumbhakaRef.current = createKumbhakaRadianceState();
+    stillnessRef.current = createKumbhakaStillnessState();
+    setStillnessPaused(false);
     setKumbhakaRadiance(0);
     setKumbhakaCount(0);
     usedLiveHeartPaceRef.current = false;
@@ -1411,9 +1444,6 @@ export function NadiShodhana() {
     phaseProgress,
   };
 
-  const liveHeartPreview =
-    prefs.paceMode === 'heart' ? getHeartPhaseSec(prefs.countSec, prefs.countSec) : null;
-
   const breathSync: SparkleSync = running && sensors.micActive ? phaseVerdict : 'neutral';
   const isActivelyBreathing =
     sensors.breathLiveState === 'inhaling' || sensors.breathLiveState === 'exhaling';
@@ -1687,6 +1717,75 @@ export function NadiShodhana() {
     [resetSession],
   );
 
+  useEffect(() => {
+    setScreen(prefs.pranayama === 'ujjayi' ? 'ujjayi' : 'nadi');
+    setNadi({
+      pranayama: prefs.pranayama === 'ujjayi' ? 'ujjayi' : 'nadi',
+      outdoorWalk: prefs.outdoorWalk,
+      countSec: prefs.countSec,
+      holdSec: prefs.holdSec,
+      haptics: prefs.haptics,
+      targetMode: prefs.targetMode,
+      manualRounds: prefs.manualRounds,
+      autoTargetRounds: prefs.progression.targetRounds,
+      walkDurationMin: prefs.walkDurationMin,
+      turnaroundRatio: prefs.turnaroundRatio,
+      walkBeatsPerBreath: prefs.walkBeatsPerBreath,
+      walkBeatOptions: WALK_BEATS_PER_BREATH,
+      walkBeatLabel: (beats) =>
+        isWalkBeatsPerBreath(beats) ? walkBeatRatioLabel(beats) : `${beats / 2}:${beats / 2}`,
+      drumOn: prefs.drumOn,
+      orchestraOn: prefs.orchestraOn,
+      breathToneOn: prefs.breathToneOn,
+      drumVolume: prefs.drumVolume,
+      orchestraVolume: prefs.orchestraVolume,
+      breathToneVolume: prefs.breathToneVolume,
+      hrConnected: sensors.hrStatus === 'connected',
+      selectPranayama: (kind) => selectPranayama(kind),
+      setOutdoorWalk: (on) => resetSession({ ...prefsRef.current, outdoorWalk: on, pranayama: 'ujjayi' }),
+      setCountSec: (n) => resetSession({ ...prefsRef.current, countSec: n }),
+      setHoldSec: (n) => resetSession({ ...prefsRef.current, holdSec: n }),
+      setHaptics: (on) => setPrefs((p) => ({ ...p, haptics: on })),
+      setTargetMode: (mode, rounds) => {
+        setPrefs((p) => ({
+          ...p,
+          targetMode: mode,
+          ...(typeof rounds === 'number' ? { manualRounds: rounds } : {}),
+        }));
+        if (!runningRef.current && stepRunRef.current.totalElapsedSec === 0) {
+          const nextTarget =
+            mode === 'open' ? null : mode === 'manual' ? (rounds ?? prefsRef.current.manualRounds) : prefsRef.current.progression.targetRounds;
+          sessionTargetRef.current = nextTarget;
+          setSessionTargetRounds(nextTarget);
+        }
+      },
+      setWalkDurationMin: (min) => setPrefs((p) => ({ ...p, walkDurationMin: min })),
+      setTurnaroundRatio: (ratio) => setPrefs((p) => ({ ...p, turnaroundRatio: ratio })),
+      setWalkBeatsPerBreath: (beats) => {
+        if (isWalkBeatsPerBreath(beats)) {
+          setPrefs((p) => ({ ...p, walkBeatsPerBreath: beats }));
+        }
+      },
+      setDrumOn: (on) => setPrefs((p) => ({ ...p, drumOn: on })),
+      setOrchestraOn: (on) => setPrefs((p) => ({ ...p, orchestraOn: on })),
+      setBreathToneOn: (on) => setPrefs((p) => ({ ...p, breathToneOn: on })),
+      setDrumVolume: (v) => setPrefs((p) => ({ ...p, drumVolume: v })),
+      setOrchestraVolume: (v) => setPrefs((p) => ({ ...p, orchestraVolume: v })),
+      setBreathToneVolume: (v) => setPrefs((p) => ({ ...p, breathToneVolume: v })),
+    });
+    return () => {
+      setNadi(null);
+      setScreen('other');
+    };
+  }, [
+    prefs,
+    resetSession,
+    selectPranayama,
+    sensors.hrStatus,
+    setNadi,
+    setScreen,
+  ]);
+
   // Option A symmetric hyperbolic tree walk for hands-free practices (inhale -> left, exhale -> right, hold -> center)
   const treeNostril: NadiNostril =
     prefs.pranayama === 'nadi'
@@ -1742,6 +1841,8 @@ export function NadiShodhana() {
         liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
         phaseKey={warmthPhaseKey}
         paused={isPausedMidSession}
+        stillnessPaused={stillnessPaused}
+        holdProgress={running && snap.phase === 'hold' ? snap.phaseProgress : 0}
         size={380}
         onConstellationChange={handleConstellationChange}
         triggeredStarKeysRef={starTriggerMapRef}
@@ -1757,17 +1858,17 @@ export function NadiShodhana() {
             {ratioLabel && (
               <span className="ns-pace-pill">
                 {ratioLabel}
-                {walkingNow || prefs.paceMode === 'heart' ? ' ♥' : 's'}
+                {walkingNow || sensors.hrStatus === 'connected' ? ' ♥' : 's'}
               </span>
             )}
-            {prefs.paceMode === 'heart' && heartPaceNote && running && (
+            {sensors.hrStatus === 'connected' && heartPaceNote && running && (
               <span className="ns-pace-pill">{heartPaceNote}</span>
             )}
             <button
               type="button"
               className="ns-toggle"
               aria-expanded={settingsOpen}
-              onClick={() => (settingsOpen ? closeSheet() : openSheet('nadi-settings'))}
+              onClick={() => (settingsOpen ? closeSheet() : openSheet('sensors'))}
             >
               Settings
             </button>
@@ -1842,329 +1943,6 @@ export function NadiShodhana() {
           </div>
         )}
 
-        <DrawerSheet
-          open={settingsOpen}
-          title={`${styleMeta.name} · pace & cues`}
-          subtitle="Card 0 · Esc to close"
-          tone="stage"
-          onClose={closeSheet}
-        >
-          <div className="ns-panel-inline">
-
-            <div className="ns-field">
-              <span className="ns-field-label">Pranayama practice</span>
-              <div className="ns-pills" role="group" aria-label="Pranayama practice">
-                {PRANAYAMA_STYLES.map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    aria-pressed={prefs.pranayama === st.id}
-                    onClick={() => selectPranayama(st.id)}
-                  >
-                    {st.shortLabel}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {!(prefs.pranayama === 'ujjayi' && prefs.outdoorWalk) && (
-            <div className="ns-field">
-              <span className="ns-field-label">Session length (rounds)</span>
-              <div className="ns-pills" role="group" aria-label="Session length">
-                <button
-                  type="button"
-                  aria-pressed={prefs.targetMode === 'auto'}
-                  onClick={() => {
-                    const nextTarget = prefsRef.current.progression.targetRounds;
-                    setPrefs((p) => ({ ...p, targetMode: 'auto' }));
-                    if (!runningRef.current && stepRunRef.current.totalElapsedSec === 0) {
-                      sessionTargetRef.current = nextTarget;
-                      setSessionTargetRounds(nextTarget);
-                    }
-                  }}
-                >
-                  Auto ({prefs.progression.targetRounds})
-                </button>
-                {MANUAL_ROUND_PRESETS.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    aria-pressed={prefs.targetMode === 'manual' && prefs.manualRounds === r}
-                    onClick={() => {
-                      setPrefs((p) => ({ ...p, targetMode: 'manual', manualRounds: r }));
-                      if (!runningRef.current && stepRunRef.current.totalElapsedSec === 0) {
-                        sessionTargetRef.current = r;
-                        setSessionTargetRounds(r);
-                      }
-                    }}
-                  >
-                    {r}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  aria-pressed={prefs.targetMode === 'open'}
-                  onClick={() => {
-                    setPrefs((p) => ({ ...p, targetMode: 'open' }));
-                    if (!runningRef.current && stepRunRef.current.totalElapsedSec === 0) {
-                      sessionTargetRef.current = null;
-                      setSessionTargetRounds(null);
-                    }
-                  }}
-                >
-                  Open
-                </button>
-              </div>
-              {prefs.targetMode === 'auto' && (
-                <p className="ns-note">
-                  Starts at 8 rounds · early check out sets next session to completed + 1 · grows gently up to 12.
-                </p>
-              )}
-            </div>
-            )}
-
-            {prefs.pranayama === 'ujjayi' && (
-              <div className="ns-field ns-field-divider">
-                <span className="ns-field-label">Outdoor Walk (GPS + Turnaround)</span>
-                <div className="ns-pills" role="group" aria-label="Outdoor walk">
-                  <button
-                    type="button"
-                    aria-pressed={!prefs.outdoorWalk}
-                    onClick={() => resetSession({ ...prefsRef.current, outdoorWalk: false })}
-                  >
-                    Seated
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={prefs.outdoorWalk}
-                    onClick={() => resetSession({ ...prefsRef.current, outdoorWalk: true, pranayama: 'ujjayi' })}
-                  >
-                    Outdoor Walk
-                  </button>
-                </div>
-                {prefs.outdoorWalk && (
-                  <>
-                    <div className="ns-pills" role="group" aria-label="Walk duration">
-                      {WALK_DURATIONS.map((min) => (
-                        <button
-                          key={min}
-                          type="button"
-                          aria-pressed={prefs.walkDurationMin === min}
-                          onClick={() => setPrefs((p) => ({ ...p, walkDurationMin: min }))}
-                        >
-                          {min} min
-                        </button>
-                      ))}
-                    </div>
-                    <div className="ns-pills" role="group" aria-label="Turnaround split">
-                      <button
-                        type="button"
-                        aria-pressed={prefs.turnaroundRatio === 0.5}
-                        onClick={() => setPrefs((p) => ({ ...p, turnaroundRatio: 0.5 }))}
-                      >
-                        Turn at 50%
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={prefs.turnaroundRatio === 0.48}
-                        onClick={() => setPrefs((p) => ({ ...p, turnaroundRatio: 0.48 }))}
-                      >
-                        Turn at 48%
-                      </button>
-                    </div>
-                    <div className="ns-pills" role="group" aria-label="Heartbeats per breath">
-                      {WALK_BEATS_PER_BREATH.map((beats) => (
-                        <button
-                          key={beats}
-                          type="button"
-                          aria-pressed={prefs.walkBeatsPerBreath === beats}
-                          onClick={() => setPrefs((p) => ({ ...p, walkBeatsPerBreath: beats }))}
-                        >
-                          {walkBeatRatioLabel(beats)}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="ns-note">
-                      Walking pace follows the live heartbeat. Heart rate is shown as it is, with no target band.
-                    </p>
-                  </>
-                )}
-              </div>
-            )}
-
-            {prefs.pranayama === 'ujjayi' && (
-              <div className="ns-field">
-                <span className="ns-field-label">Ujjayi mix</span>
-                <div className="ns-pills" role="group" aria-label="Ujjayi mix">
-                  <button
-                    type="button"
-                    aria-pressed={prefs.drumOn}
-                    onClick={() => setPrefs((p) => ({ ...p, drumOn: !p.drumOn }))}
-                  >
-                    Drum Beat {prefs.drumOn ? 'On' : 'Off'}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={prefs.orchestraOn}
-                    onClick={() => setPrefs((p) => ({ ...p, orchestraOn: !p.orchestraOn }))}
-                  >
-                    Star Orchestra {prefs.orchestraOn ? 'On' : 'Off'}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={prefs.breathToneOn}
-                    onClick={() => setPrefs((p) => ({ ...p, breathToneOn: !p.breathToneOn }))}
-                  >
-                    Breath Tones {prefs.breathToneOn ? 'On' : 'Off'}
-                  </button>
-                </div>
-                <label className="ns-note">
-                  Drum Beat
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={prefs.drumVolume}
-                    onChange={(event) =>
-                      setPrefs((p) => ({ ...p, drumVolume: Number(event.target.value) }))
-                    }
-                  />
-                </label>
-                <label className="ns-note">
-                  Star Orchestra
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={prefs.orchestraVolume}
-                    onChange={(event) =>
-                      setPrefs((p) => ({ ...p, orchestraVolume: Number(event.target.value) }))
-                    }
-                  />
-                </label>
-                <label className="ns-note">
-                  Breath Tones
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={prefs.breathToneVolume}
-                    onChange={(event) =>
-                      setPrefs((p) => ({ ...p, breathToneVolume: Number(event.target.value) }))
-                    }
-                  />
-                </label>
-              </div>
-            )}
-
-            {!(prefs.pranayama === 'ujjayi' && prefs.outdoorWalk) && (
-            <>
-            <div className="ns-field ns-field-divider">
-              <span className="ns-field-label">Pace mode</span>
-              <div className="ns-pills" role="group" aria-label="Pace mode">
-                <button
-                  type="button"
-                  aria-pressed={prefs.paceMode === 'fixed'}
-                  onClick={() => resetSession({ ...prefsRef.current, paceMode: 'fixed' })}
-                >
-                  Fixed (seconds)
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.paceMode === 'heart'}
-                  onClick={() => resetSession({ ...prefsRef.current, paceMode: 'heart' })}
-                >
-                  Heart-paced (beats)
-                </button>
-              </div>
-              {prefs.paceMode === 'heart' && liveHeartPreview && (
-                <p className="ns-note">
-                  {liveHeartPreview.live
-                    ? `~${liveHeartPreview.phaseSec.toFixed(1)}s per phase at ${liveHeartPreview.avgBpm} bpm (last ${liveHeartPreview.beatCount} beats)`
-                    : `Connect HR · falls back to ${prefs.countSec}s per phase`}
-                </p>
-              )}
-            </div>
-
-            <div className="ns-field">
-              <span className="ns-field-label">
-                {prefs.paceMode === 'heart' ? 'Beats per phase' : 'Breath count'}
-              </span>
-              <div className="ns-pills" role="group" aria-label="Breath count">
-                {([4, 6, 8] as const).map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    aria-pressed={prefs.countSec === n}
-                    onClick={() => resetSession({ ...prefsRef.current, countSec: n })}
-                  >
-                    {prefs.paceMode === 'heart' ? `${n} ♥` : `${n}s · ${n}s`}
-                  </button>
-                ))}
-              </div>
-            </div>
-            </>
-            )}
-
-            <div className="ns-field">
-              <span className="ns-field-label">Top hold (Kumbhaka)</span>
-              <div className="ns-pills" role="group" aria-label="Retention hold">
-                {HOLD_SEC_OPTIONS.map((h) => (
-                  <button
-                    key={h}
-                    type="button"
-                    aria-pressed={prefs.holdSec === h}
-                    onClick={() => resetSession({ ...prefsRef.current, holdSec: h })}
-                  >
-                    {h === 0 ? 'Off' : prefs.paceMode === 'heart' ? `${h} ♥` : `${h}s`}
-                  </button>
-                ))}
-              </div>
-              {prefs.holdSec > 0 && (
-                <p className="ns-note">
-                  Ratio {prefs.countSec} : {prefs.holdSec} : {prefs.countSec} · inhale · hold · exhale
-                </p>
-              )}
-            </div>
-
-            <div className="ns-field">
-              <span className="ns-field-label">Stereo audio cue</span>
-              <div className="ns-pills" role="group" aria-label="Audio mode">
-                <button
-                  type="button"
-                  aria-pressed={prefs.audioMode === 'chimes'}
-                  onClick={() => setPrefs((p) => ({ ...p, audioMode: 'chimes' }))}
-                >
-                  Stereo chimes
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.audioMode === 'swell'}
-                  onClick={() => setPrefs((p) => ({ ...p, audioMode: 'swell' }))}
-                >
-                  Chimes + swell
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.audioMode === 'silent'}
-                  onClick={() => setPrefs((p) => ({ ...p, audioMode: 'silent' }))}
-                >
-                  Silent
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.haptics}
-                  onClick={() => setPrefs((p) => ({ ...p, haptics: !p.haptics }))}
-                >
-                  Haptic cues {prefs.haptics ? 'On' : 'Off'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </DrawerSheet>
 
         <main className="ns-stage">
           <div className="ns-flame-box">
@@ -2197,6 +1975,9 @@ export function NadiShodhana() {
                     ? styleMeta.closingLabel
                     : 'Rest your gaze on the center vertex'}
               </p>
+              {stillnessPaused && running && snap.phase === 'hold' && (
+                <p className="ns-note">Stillness paused</p>
+              )}
             </div>
 
             {prefs.pranayama === 'ujjayi' && (running || (elapsedSec > 0 && !completedSummary)) && (

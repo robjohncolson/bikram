@@ -1,6 +1,8 @@
 import { NEURAL_NONBREATH_CONFIDENCE } from './neuralBreathClassifier';
 import type { NeuralAudioVerdict, NeuralBreathClassifier } from './neuralBreathClassifier';
 import { detectExhaleHum, isYamnetSpeechLabel } from './humDetect';
+import { matchBreathFingerprint } from './breathFingerprint';
+import type { BreathFingerprintProfile } from './breathFingerprint';
 
 export type BreathProbeMode = 'standard' | 'pulse';
 export type BreathProbeConfidence = 'clear' | 'faint' | 'noisy';
@@ -23,6 +25,10 @@ export interface BreathSpectralFeatures {
   flatness?: number;
   /** Mean-subtracted 7-band relative excess-SNR timbre vector (60–6500 Hz, gain/distance-invariant). */
   bandProfileDb?: number[];
+  /** Raw 7-band power used by personal breath fingerprint matching. */
+  bandEnergy?: number[];
+  /** True when a personal fingerprint rejected this frame as non-breath. */
+  fingerprintRejected?: boolean;
   /** Normalized autocorrelation peak in 85–420 Hz (speech/music > 0.52, breath turbulence < 0.35). */
   harmonicity?: number;
   /** Time-domain peak / RMS crest factor (cup clinks / bangs >= 7.5). */
@@ -76,6 +82,7 @@ export interface BreathDetectorFrame {
   centroidHz?: number;
   highLowRatioDb?: number;
   bandProfileDb?: number[];
+  bandEnergy?: number[];
   /** Fisher classifier score when calibrated (positive = inhale side, negative = exhale side). */
   classifierScore?: number;
   harmonicity?: number;
@@ -133,6 +140,7 @@ export interface MicBreathProbe {
   }): Promise<ActiveTrackInfo>;
   setMode(mode: BreathProbeMode): void;
   setProfile(profile: PersonalBreathProfile | null): void;
+  setFingerprint(profile: BreathFingerprintProfile | null): void;
   setNeuralClassifier(classifier: NeuralBreathClassifier | null): void;
   setAcceptExhaleHum(on: boolean): void;
   recalibrate(): void;
@@ -140,7 +148,8 @@ export interface MicBreathProbe {
   stop(): void;
 }
 
-const BLUETOOTH_MIC_RE = /bluetooth|hands-free|headset|beats|powerbeats|airpods|hfp|sco|earbud/i;
+const BLUETOOTH_MIC_RE =
+  /bluetooth|hands-free|headset|headphones|beats|powerbeats|airpods|hfp|sco|earbud|buds/i;
 
 export function isLikelyBluetoothMic(label: string): boolean {
   return BLUETOOTH_MIC_RE.test(label);
@@ -754,6 +763,7 @@ export function createBreathDetector(
           centroidHz: spectral?.centroidHz,
           highLowRatioDb: spectral?.highLowRatioDb,
           bandProfileDb: spectral?.bandProfileDb,
+          bandEnergy: spectral?.bandEnergy,
           calibrating,
           liveState: 'calibrating',
           confidence: confidenceFor(0, floorDb),
@@ -805,7 +815,11 @@ export function createBreathDetector(
         spectral?.highLowRatioDb !== undefined &&
         spectral.highLowRatioDb < RUMBLE_MAX_HIGHLOW_DB;
       const isRejectedNonBreath =
-        ((isTonal || isVoiced) && !humBreath) || isImpulse || isNeuralNonBreath || isRoadRumble;
+        ((isTonal || isVoiced) && !humBreath) ||
+        isImpulse ||
+        isNeuralNonBreath ||
+        isRoadRumble ||
+        spectral?.fingerprintRejected === true;
       const adaptFloor = () => {
         const rate = levelDb < floorDb ? 0.04 : 0.004;
         floorDb += rate * (levelDb - floorDb);
@@ -952,6 +966,7 @@ export function createBreathDetector(
         centroidHz: spectral?.centroidHz,
         highLowRatioDb: spectral?.highLowRatioDb,
         bandProfileDb: spectral?.bandProfileDb,
+        bandEnergy: spectral?.bandEnergy,
         classifierScore: lastClassifierScore,
         harmonicity: spectral?.harmonicity,
         crestFactor: spectral?.crestFactor,
@@ -1193,6 +1208,7 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
   let detector = createBreathDetector();
   let acceptExhaleHum = false;
   let activeProfile: PersonalBreathProfile | null = null;
+  let activeFingerprint: BreathFingerprintProfile | null = null;
   let neuralClassifier: NeuralBreathClassifier | null = null;
   let lastTickMs = 0;
   let smoothLevelDb: number | null = null;
@@ -1328,6 +1344,17 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
             analyser.fftSize,
             floorBandPower,
           );
+          const spectral = {
+            ...analysis.spectral,
+            bandEnergy: [...analysis.rawBandPower],
+            harmonicity,
+            crestFactor,
+            neuralVerdict,
+            fingerprintRejected:
+              activeFingerprint && !neuralClassifier
+                ? !matchBreathFingerprint(analysis.rawBandPower, activeFingerprint).matched
+                : false,
+          };
           const rawLevelDb = analysis.bandLevelDb ?? timeLevelDb;
           if (smoothLevelDb === null) {
             smoothLevelDb = rawLevelDb;
@@ -1336,12 +1363,7 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
             smoothLevelDb += alpha * (rawLevelDb - smoothLevelDb);
           }
           const tSec = (nowMs - startedAtMs) / 1000;
-          const frame = detector.push(tSec, smoothLevelDb, {
-            ...analysis.spectral,
-            harmonicity,
-            crestFactor,
-            neuralVerdict,
-          });
+          const frame = detector.push(tSec, smoothLevelDb, spectral);
 
           if (frame.calibrating) {
             for (let b = 0; b < BREATH_BAND_COUNT; b++) {
@@ -1393,6 +1415,10 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
     setProfile(profile: PersonalBreathProfile | null) {
       activeProfile = profile;
       detector.setProfile(profile);
+    },
+
+    setFingerprint(profile: BreathFingerprintProfile | null) {
+      activeFingerprint = profile;
     },
 
     setNeuralClassifier(classifier: NeuralBreathClassifier | null) {

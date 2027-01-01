@@ -87,14 +87,17 @@ describe('signature drum pocket', () => {
   it('logs the unified signature sound and ignores retired preset controls', () => {
     expect(SIGNATURE_SOUNDSCAPE_ID).toBe('lush-procedural');
     const nadi = readFileSync(new URL('../views/NadiShodhana.tsx', import.meta.url), 'utf8');
+    const settings = readFileSync(new URL('../components/SensorsSheet.tsx', import.meta.url), 'utf8');
     expect(nadi).toContain('SIGNATURE_SOUNDSCAPE_ID');
-    expect(nadi).toContain('Drum Beat');
-    expect(nadi).toContain('Star Orchestra');
-    expect(nadi).toContain('Breath Tones');
+    expect(settings).toContain('Drum Beat');
+    expect(settings).toContain('Star Orchestra');
+    expect(settings).toContain('Breath Tones');
     expect(nadi).not.toContain('Auto-Rotate');
     expect(nadi).not.toContain('Baritone Hum');
     expect(nadi).not.toContain('Vocals / Arp');
     expect(nadi).not.toContain('soundscapePref');
     expect(nadi).not.toContain('>Swap<');
+    expect(settings).not.toContain('Swap in/out');
+    expect(settings).not.toContain('Reconnect Powerbeats');
   });
 });

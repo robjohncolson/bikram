@@ -15,7 +15,7 @@ function renderPractice(path = '/') {
 }
 
 describe('Practice serene threshold & StudioStage', () => {
-  it('renders a calm threshold at / defaulting to #1 with 26-pip stamp strip, Next untouched, and Audio & pace', () => {
+  it('renders a calm threshold at / defaulting to #1 with 26-pip stamp strip, Next untouched, and Settings', () => {
     const html = renderPractice('/');
     expect(html).toContain('26 &amp; 2');
     expect(html).toContain('Next untouched · #1 Standing Deep Breathing');
@@ -27,7 +27,8 @@ describe('Practice serene threshold & StudioStage', () => {
     expect((html.match(/<button[^>]*class="pr-stamp-pip"/g) ?? []).length).toBe(26);
     expect((html.match(/data-recency="untouched"/g) ?? []).length).toBe(26);
     expect(html).toContain('Begin');
-    expect(html).toContain('Audio &amp; pace');
+    expect(html).toContain('Settings');
+    expect(html).not.toContain('Audio &amp; pace');
     expect(html).not.toContain('Jump to pose');
     expect(html).not.toContain('>Cards<');
 
@@ -101,7 +102,7 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).toContain('Previous posture');
     expect(html).toContain('Next posture');
     expect(html).toContain('Check out');
-    expect(html).toContain('Sensors');
+    expect(html).toContain('Settings');
     expect(html).toContain('Log');
     expect(html).toContain('cm-master-clock');
     expect(html).toContain('cm-tree-backdrop');

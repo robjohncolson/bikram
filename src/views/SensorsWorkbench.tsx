@@ -502,9 +502,6 @@ export function SensorsWorkbench() {
               </button>
             ) : (
               <>
-                <button type="button" className="sw-btn" onClick={sensors.flipBreathPolarity}>
-                  Swap In/Out
-                </button>
                 <button type="button" className="sw-btn" onClick={recalibrateMic}>
                   Recalibrate floor
                 </button>

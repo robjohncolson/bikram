@@ -27,7 +27,7 @@ vi.mock('react-router-dom', async (original) => ({
   },
 }));
 
-it('renders unified Option A header (Sensors + Stats), mounts Nadi at /, Practice at /practice, and keeps Sequence out of top nav', () => {
+it('renders unified Option A header (Settings + Log), mounts Nadi at /, Practice at /practice, and keeps Sequence out of top nav', () => {
   routePaths.length = 0;
   homeElements.length = 0;
   practiceElements.length = 0;
@@ -40,8 +40,10 @@ it('renders unified Option A header (Sensors + Stats), mounts Nadi at /, Practic
   expect(routePaths).not.toContain('/train');
   expect(practiceElements.at(-1)).toBe(Practice);
   expect(html).toContain('26 &amp; 2');
-  expect(html).toContain('Sensors');
+  expect(html).toContain('Settings');
   expect(html).toContain('Log');
+  expect(html).not.toContain('Reconnect Powerbeats');
+  expect(html).not.toContain('Swap in/out');
   expect(html).not.toContain('>Sequence<');
 });
 

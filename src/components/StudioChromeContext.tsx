@@ -2,6 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from 'react';
 import { getAllCardHits, scheduleLiveLogSync } from '../storage';
 import type { CardHit } from '../storage';
+import { useSensors } from '../sensors';
+import {
+  applySaneDefaultsMigration,
+  loadCueGateMode,
+  resolveCueGate,
+  saveCueGateMode,
+} from '../prefs/saneDefaults';
+import type { CueGateMode } from '../prefs/saneDefaults';
 
 export type StudioSheetKind =
   | 'none'
@@ -29,19 +37,20 @@ interface DubSynthPrefs {
 }
 
 function loadDubSynthPrefs(): DubSynthPrefs {
+  applySaneDefaultsMigration();
   try {
     const raw = localStorage.getItem(DUB_SYNTH_KEY);
-    if (!raw) return { enabled: false, volume: 0.45 };
+    if (!raw) return { enabled: true, volume: 0.45 };
     const parsed = JSON.parse(raw) as Partial<DubSynthPrefs>;
     return {
-      enabled: Boolean(parsed.enabled),
+      enabled: parsed.enabled !== false,
       volume:
         typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
           ? Math.max(0.1, Math.min(1, parsed.volume))
           : 0.45,
     };
   } catch {
-    return { enabled: false, volume: 0.45 };
+    return { enabled: true, volume: 0.45 };
   }
 }
 
@@ -57,6 +66,8 @@ export interface StudioChromeContextValue {
   setAnalysisStyle: (style: AnalysisStyle) => void;
   cueGateMic: boolean;
   setCueGateMic: (v: boolean) => void;
+  cueGateMode: CueGateMode;
+  setCueGateMode: (mode: CueGateMode) => void;
   dubSynthEnabled: boolean;
   setDubSynthEnabled: (v: boolean) => void;
   dubSynthVolume: number;
@@ -75,7 +86,9 @@ const DEFAULT_VALUE: StudioChromeContextValue = {
   setAnalysisStyle: () => {},
   cueGateMic: false,
   setCueGateMic: () => {},
-  dubSynthEnabled: false,
+  cueGateMode: 'auto',
+  setCueGateMode: () => {},
+  dubSynthEnabled: true,
   setDubSynthEnabled: () => {},
   dubSynthVolume: 0.45,
   setDubSynthVolume: () => {},
@@ -84,9 +97,25 @@ const DEFAULT_VALUE: StudioChromeContextValue = {
 const StudioChromeContext = createContext<StudioChromeContextValue>(DEFAULT_VALUE);
 
 export function StudioChromeProvider({ children }: { children: ReactNode }) {
+  const sensors = useSensors();
   const [activeSheet, setActiveSheet] = useState<StudioSheetKind>('none');
   const [allHits, setAllHits] = useState<CardHit[]>([]);
-  const [cueGateMic, setCueGateMic] = useState(false);
+  const [cueGateMode, setCueGateModeState] = useState<CueGateMode>(() => {
+    applySaneDefaultsMigration();
+    return loadCueGateMode();
+  });
+  const setCueGateMode = useCallback((mode: CueGateMode) => {
+    setCueGateModeState(mode);
+    saveCueGateMode(mode);
+  }, []);
+  const setCueGateMic = useCallback((v: boolean) => {
+    setCueGateMode(v ? 'on' : 'off');
+  }, [setCueGateMode]);
+  const cueGateMic = resolveCueGate(
+    cueGateMode,
+    sensors.micSource === 'earbud' ? 'earbud' : sensors.micSource === 'built-in' ? 'built-in' : 'unknown',
+    sensors.micActive,
+  );
   const [analysisStyle, setAnalysisStyleState] = useState<AnalysisStyle>(loadAnalysisStyle);
   const setAnalysisStyle = useCallback((style: AnalysisStyle) => {
     setAnalysisStyleState(style);
@@ -170,6 +199,8 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
       setAnalysisStyle,
       cueGateMic,
       setCueGateMic,
+      cueGateMode,
+      setCueGateMode,
       dubSynthEnabled,
       setDubSynthEnabled,
       dubSynthVolume,
@@ -186,6 +217,9 @@ export function StudioChromeProvider({ children }: { children: ReactNode }) {
       analysisStyle,
       setAnalysisStyle,
       cueGateMic,
+      cueGateMode,
+      setCueGateMic,
+      setCueGateMode,
       dubSynthEnabled,
       dubSynthVolume,
       setDubSynthVolume,

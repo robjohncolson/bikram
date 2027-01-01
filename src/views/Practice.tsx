@@ -25,8 +25,9 @@ import type {
 } from '../pacer';
 import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
-import { DrawerSheet } from '../components/DrawerSheet';
 import { useStudioChrome } from '../components/StudioChromeContext';
+import { useActivitySettings } from '../components/ActivitySettingsContext';
+import { applySaneDefaultsMigration, resolveAutoPace } from '../prefs/saneDefaults';
 import { PoseFigure } from '../components/PoseFigure';
 import { PoseMotion } from '../components/PoseMotion';
 import { preloadRig } from '../components/rigPreload';
@@ -84,10 +85,10 @@ interface PracticePrefs {
 }
 
 const DEFAULT_PREFS: PracticePrefs = {
-  sets: 2,
-  coverageWindow: 'today',
+  sets: 1,
+  coverageWindow: '7d',
   pace: 6,
-  paceMode: '6',
+  paceMode: 'heart',
   heartBeatsPerPhase: 6,
   breathAudio: DEFAULT_AUDIO_PREFS.breathAudio,
   voiceEnabled: DEFAULT_AUDIO_PREFS.voiceEnabled,
@@ -97,6 +98,7 @@ const DEFAULT_PREFS: PracticePrefs = {
 };
 
 function restorePrefs(): PracticePrefs {
+  applySaneDefaultsMigration();
   try {
     const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS };
@@ -105,14 +107,12 @@ function restorePrefs(): PracticePrefs {
     const paceMode: PaceMode =
       p.paceMode === '6' || p.paceMode === '4' || p.paceMode === 'heart'
         ? p.paceMode
-        : pace === 4
-          ? '4'
-          : '6';
+        : 'heart';
     const heartBeatsPerPhase: HeartBeatsPerPhase =
       p.heartBeatsPerPhase === 4 || p.heartBeatsPerPhase === 8 ? p.heartBeatsPerPhase : 6;
     return {
-      sets: p.sets === 1 ? 1 : 2,
-      coverageWindow: p.coverageWindow === '7d' ? '7d' : 'today',
+      sets: p.sets === 2 ? 2 : 1,
+      coverageWindow: p.coverageWindow === 'today' ? 'today' : '7d',
       pace,
       paceMode,
       heartBeatsPerPhase,
@@ -225,7 +225,10 @@ export function Practice() {
   const dataRouter = useContext(UNSAFE_DataRouterContext);
   const sensors = useSensors();
   const { activeSheet, openSheet, closeSheet, upsertHit, cueGateMic } = useStudioChrome();
-  const settingsOpen = activeSheet === 'practice-settings';
+  const settingsOpen = activeSheet === 'sensors';
+  const { setPractice, setScreen } = useActivitySettings();
+  const hrConnected = sensors.hrStatus === 'connected';
+  const autoHeartPace = resolveAutoPace(hrConnected) === 'heart';
   const {
     subscribeHrPackets,
     subscribeBreathFrames,
@@ -547,7 +550,7 @@ export function Practice() {
           if (latchKey !== lastBreathLatchKeyRef.current) {
             lastBreathLatchKeyRef.current = latchKey;
             const p = prefsRef.current;
-            if (p.paceMode === 'heart' && snapNow.segment.barSec > 1) {
+            if (resolveAutoPace(hrConnected) === 'heart' && snapNow.segment.barSec > 1) {
               const est = getHeartPhaseSec(p.heartBeatsPerPhase, snapNow.segment.barSec);
               engine.setTempoRate(snapNow.segment.barSec / est.phaseSec);
               setHeartPaceLabel(
@@ -557,7 +560,7 @@ export function Practice() {
               );
             } else {
               engine.setTempoRate(1);
-              if (p.paceMode !== 'heart') setHeartPaceLabel(null);
+              setHeartPaceLabel(null);
             }
           }
         }
@@ -589,7 +592,7 @@ export function Practice() {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [state, logCompletedPosesAt, setMicMode, getHeartPhaseSec]);
+  }, [state, logCompletedPosesAt, setMicMode, getHeartPhaseSec, hrConnected]);
 
   const launchProgram = useCallback(
     (
@@ -634,7 +637,7 @@ export function Practice() {
       });
       engine.start(tl, 0);
       const firstSeg = tl.poses[0]?.segments[0];
-      if (p.paceMode === 'heart' && firstSeg && firstSeg.barSec > 1) {
+      if (resolveAutoPace(hrConnected) === 'heart' && firstSeg && firstSeg.barSec > 1) {
         const est = getHeartPhaseSec(p.heartBeatsPerPhase, firstSeg.barSec);
         engine.setTempoRate(firstSeg.barSec / est.phaseSec);
         setHeartPaceLabel(
@@ -648,7 +651,7 @@ export function Practice() {
       }
       setState('active');
     },
-    [rotation, clearToastTimer, getHeartPhaseSec, closeSheet],
+    [rotation, clearToastTimer, getHeartPhaseSec, closeSheet, hrConnected],
   );
 
   const startFromCard = useCallback(
@@ -907,8 +910,39 @@ export function Practice() {
 
   const stampSummary = `${windowUniqueCards} of ${poses.length} cards touched ${prefs.coverageWindow === '7d' ? 'in 7 days' : 'today'}, ${windowTotalHits} total hits`;
 
-  const liveHeartPreview =
-    prefs.paceMode === 'heart' ? getHeartPhaseSec(prefs.heartBeatsPerPhase, 6) : null;
+  useEffect(() => {
+    setScreen('practice');
+    setPractice({
+      sets: prefs.sets,
+      coverageWindow: prefs.coverageWindow,
+      breathAudio: prefs.breathAudio,
+      voiceEnabled: prefs.voiceEnabled,
+      volume: prefs.volume,
+      muted: prefs.muted,
+      hrConnected,
+      setSets: (sets) => setPrefs((p) => ({ ...p, sets })),
+      setCoverageWindow: (coverageWindow) => setPrefs((p) => ({ ...p, coverageWindow })),
+      setBreathAudio: (breathAudio) => setPrefs((p) => ({ ...p, breathAudio })),
+      setVoiceEnabled: (voiceEnabled) => setPrefs((p) => ({ ...p, voiceEnabled })),
+      setVolume: (volume) => setPrefs((p) => ({ ...p, volume, muted: false })),
+      toggleMute,
+      exportJson: () => void handleExport(),
+      openImport: () => fileInputRef.current?.click(),
+      transferMsg,
+    });
+    return () => {
+      setPractice(null);
+      setScreen('other');
+    };
+  }, [
+    prefs,
+    hrConnected,
+    toggleMute,
+    handleExport,
+    transferMsg,
+    setPractice,
+    setScreen,
+  ]);
 
   return (
     <div className="page pr-page">
@@ -1012,256 +1046,22 @@ export function Practice() {
               aria-expanded={settingsOpen}
               onClick={() => {
                 if (settingsOpen) closeSheet();
-                else openSheet('practice-settings');
+                else openSheet('sensors');
               }}
             >
-              Audio &amp; pace
+              Settings
             </button>
           </div>
         </div>
 
-        <DrawerSheet
-          open={settingsOpen}
-          title="26 & 2 · Audio & pace"
-          subtitle="Esc to close"
-          onClose={closeSheet}
-        >
-          <div className="pr-sheet-stack">
-            <div className="pr-field">
-              <div className="pr-field-head">
-                <span>Sets per card</span>
-                <span className="pr-field-val">{prefs.sets === 2 ? 'Classic 2 sets' : 'Single set'}</span>
-              </div>
-              <div className="pr-pills" role="group" aria-label="Sets per card">
-                <button
-                  type="button"
-                  aria-pressed={prefs.sets === 2}
-                  onClick={() => setPrefs((p) => ({ ...p, sets: 2 }))}
-                >
-                  2 sets
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.sets === 1}
-                  onClick={() => setPrefs((p) => ({ ...p, sets: 1 }))}
-                >
-                  1 set
-                </button>
-              </div>
-            </div>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="pr-sr-file"
+          onChange={(e) => void handleImportFile(e.target.files?.[0])}
+        />
 
-            <div className="pr-field">
-              <div className="pr-field-head">
-                <span>History range</span>
-                <span className="pr-field-val">
-                  {prefs.coverageWindow === '7d' ? 'Last 7 days · dots & log' : 'Today · dots & log'}
-                </span>
-              </div>
-              <div className="pr-pills" role="group" aria-label="History range">
-                <button
-                  type="button"
-                  aria-pressed={prefs.coverageWindow === 'today'}
-                  onClick={() => setPrefs((p) => ({ ...p, coverageWindow: 'today' }))}
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.coverageWindow === '7d'}
-                  onClick={() => setPrefs((p) => ({ ...p, coverageWindow: '7d' }))}
-                >
-                  Last 7 days
-                </button>
-              </div>
-            </div>
-
-            <div className="pr-field">
-              <div className="pr-field-head">
-                <span>Breath pace</span>
-                <span className="pr-field-val">
-                  {prefs.paceMode === 'heart'
-                    ? `${prefs.heartBeatsPerPhase} ♥ / phase`
-                    : `${prefs.pace} in · ${prefs.pace} out`}
-                </span>
-              </div>
-              <div className="pr-pills" role="group" aria-label="Breath pace">
-                <button
-                  type="button"
-                  aria-pressed={prefs.paceMode === '6'}
-                  onClick={() => setPrefs((p) => ({ ...p, paceMode: '6', pace: 6 }))}
-                >
-                  6 · 6 Classic
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.paceMode === '4'}
-                  onClick={() => setPrefs((p) => ({ ...p, paceMode: '4', pace: 4 }))}
-                >
-                  4 · 4 Gentle
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.paceMode === 'heart'}
-                  onClick={() => setPrefs((p) => ({ ...p, paceMode: 'heart', pace: 6 }))}
-                >
-                  Heart-paced
-                </button>
-              </div>
-              {prefs.paceMode === 'heart' && (
-                <>
-                  <div className="pr-pills" role="group" aria-label="Beats per phase">
-                    {([4, 6, 8] as const).map((b) => (
-                      <button
-                        key={b}
-                        type="button"
-                        aria-pressed={prefs.heartBeatsPerPhase === b}
-                        onClick={() => setPrefs((p) => ({ ...p, heartBeatsPerPhase: b }))}
-                      >
-                        {b} ♥
-                      </button>
-                    ))}
-                  </div>
-                  {liveHeartPreview && (
-                    <p className="pr-transfer-msg">
-                      {liveHeartPreview.live
-                        ? `~${liveHeartPreview.phaseSec.toFixed(1)}s per phase at ${liveHeartPreview.avgBpm} bpm (last ${liveHeartPreview.beatCount} beats)`
-                        : 'Connect HR · falls back to 6·6 pace'}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div className="pr-field">
-              <div className="pr-field-head">
-                <span>Breath sound</span>
-                <span className="pr-field-val">
-                  {prefs.breathAudio === 'swell'
-                    ? 'Soft swell'
-                    : prefs.breathAudio === 'ticks'
-                      ? 'Ticks'
-                      : 'Silent'}
-                </span>
-              </div>
-              <div className="pr-pills" role="group" aria-label="Breath sound">
-                <button
-                  type="button"
-                  aria-pressed={prefs.breathAudio === 'swell'}
-                  onClick={() => setPrefs((p) => ({ ...p, breathAudio: 'swell' }))}
-                >
-                  Swell
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.breathAudio === 'ticks'}
-                  onClick={() => setPrefs((p) => ({ ...p, breathAudio: 'ticks' }))}
-                >
-                  Ticks
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={prefs.breathAudio === 'off'}
-                  onClick={() => setPrefs((p) => ({ ...p, breathAudio: 'off' }))}
-                >
-                  Silent
-                </button>
-              </div>
-            </div>
-
-            <div className="pr-field">
-              <div className="pr-field-head">
-                <span>Narration</span>
-                <span className="pr-field-val">
-                  {prefs.voiceEnabled ? 'Studio voice' : 'Chimes only'}
-                </span>
-              </div>
-              <div className="pr-pills" role="group" aria-label="Voice narration">
-                <button
-                  type="button"
-                  aria-pressed={prefs.voiceEnabled}
-                  onClick={() => setPrefs((p) => ({ ...p, voiceEnabled: true }))}
-                >
-                  Voice On
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={!prefs.voiceEnabled}
-                  onClick={() => setPrefs((p) => ({ ...p, voiceEnabled: false }))}
-                >
-                  Voice Off
-                </button>
-              </div>
-            </div>
-
-            <div className="pr-field">
-              <div className="pr-field-head">
-                <label htmlFor="pr-vol">Volume</label>
-                <span className="pr-field-val">
-                  {prefs.muted ? 'Muted' : `${Math.round(prefs.volume * 100)}%`}
-                </span>
-              </div>
-              <div className="pr-vol-row">
-                <button
-                  type="button"
-                  className="pr-mute-btn"
-                  aria-pressed={prefs.muted}
-                  onClick={toggleMute}
-                >
-                  {prefs.muted ? 'Unmute' : 'Mute'}
-                </button>
-                <input
-                  id="pr-vol"
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={Math.round(prefs.volume * 100)}
-                  aria-label="Volume"
-                  onChange={(e) =>
-                    setPrefs((p) => ({ ...p, volume: Number(e.target.value) / 100, muted: false }))
-                  }
-                />
-              </div>
-            </div>
-
-            <div className="pr-field pr-field-divider">
-              <div className="pr-field-head">
-                <span>Observatory &amp; sensors</span>
-                <span className="pr-field-val">Shared across app</span>
-              </div>
-              <div className="pr-pills">
-                <button
-                  type="button"
-                  onClick={() => openSheet('sensors')}
-                >
-                  Open Sensors &amp; calibration
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openSheet('stats')}
-                >
-                  Open Observatory &amp; log
-                </button>
-              </div>
-              <div className="pr-pills">
-                <button type="button" onClick={() => void handleExport()}>
-                  Export JSON
-                </button>
-                <button type="button" onClick={() => fileInputRef.current?.click()}>
-                  Import JSON
-                </button>
-              </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/json,.json"
-                className="pr-sr-file"
-                onChange={(e) => void handleImportFile(e.target.files?.[0])}
-              />
-              {transferMsg && <p className="pr-transfer-msg">{transferMsg}</p>}
-            </div>
-          </div>
-        </DrawerSheet>
       </div>
       </div>
 
@@ -1275,7 +1075,7 @@ export function Practice() {
             liveBpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}
             breathLiveState={sensors.micActive ? sensors.breathLiveState : null}
             breathDraft={sensors.micActive ? sensors.breathDraft : 0}
-            heartPaceLabel={prefs.paceMode === 'heart' ? heartPaceLabel : null}
+            heartPaceLabel={autoHeartPace ? heartPaceLabel : null}
             entropy={sensors.entropy}
             onTogglePause={togglePause}
             onToggleMute={toggleMute}

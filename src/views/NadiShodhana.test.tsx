@@ -142,7 +142,10 @@ describe('NadiShodhana view', () => {
     expect(html).not.toContain('Breath heard');
     expect(html).toContain('Begin');
     expect(html).toContain('Settings');
+    expect(html).toContain('6:6:6');
     expect(html).toContain('26 &amp; 2 deck');
+    expect(html).not.toContain('Reconnect Powerbeats');
+    expect(html).not.toContain('Swap in/out');
     expect(html).not.toContain('>Cards<');
     expect(html).not.toContain('Jump to pose');
     expect(html).not.toContain('Auto-Rotate');

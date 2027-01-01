@@ -1963,6 +1963,7 @@ describe('BreathSparkles', () => {
       <BreathSparkles active plannedPhase="inhale" breathSync="aligned" size={320} />,
     );
     expect(html).toContain('breath-sparkles');
+    expect(html).toContain('breath-sparkles--newton');
     expect(html).toContain('aria-hidden="true"');
     expect(html).not.toContain('breath-sparkles--fullscreen');
 

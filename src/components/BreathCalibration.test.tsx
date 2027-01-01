@@ -9,9 +9,10 @@ import {
 } from './breathCalibrationHelper';
 
 describe('BreathCalibration', () => {
-  it('renders Learn my breath trigger cleanly when uncalibrated', () => {
+  it('renders Calibrate My Breath (10s) cleanly when uncalibrated', () => {
     const html = renderToStaticMarkup(<BreathCalibration />);
-    expect(html).toContain('Learn my breath (~15s)');
+    expect(html).toContain('Calibrate My Breath (10s)');
+    expect(html).toContain('Using default detector');
   });
 });
 

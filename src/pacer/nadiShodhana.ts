@@ -24,7 +24,7 @@ const PRANAYAMA_CATALOG: readonly PranayamaStyleMeta[] = [
     handsFree: false,
     breathsPerRound: 2,
     defaultCountSec: 6,
-    defaultHoldSec: 0,
+    defaultHoldSec: 6,
     closingLabel: 'Closing exhale · Left nostril',
   },
   {

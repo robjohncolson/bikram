@@ -6,6 +6,7 @@ import { PoseDetail } from './views/PoseDetail';
 import { NotFound } from './views/NotFound';
 import { SensorsSheet } from './components/SensorsSheet';
 import { StatsSheet } from './components/StatsSheet';
+import { ActivitySettingsProvider } from './components/ActivitySettingsContext';
 import { StudioChromeProvider, useStudioChrome } from './components/StudioChromeContext';
 import { SensorsProvider, useSensors } from './sensors';
 import { practiceQuery } from './navigation';
@@ -48,7 +49,7 @@ function StudioHeader() {
   const anyLive = sensors.micActive || hrConnected;
 
   const sensorLabel =
-    hrConnected && sensors.liveBpm !== null ? `${sensors.liveBpm} bpm` : 'Sensors';
+    hrConnected && sensors.liveBpm !== null ? `${sensors.liveBpm} bpm` : 'Settings';
 
   return (
     <header className="app-nav">
@@ -89,6 +90,7 @@ export default function App() {
   return (
     <SensorsProvider>
       <StudioChromeProvider>
+        <ActivitySettingsProvider>
         <ScrollToTop />
         <StudioHeader />
         <main>
@@ -120,6 +122,7 @@ export default function App() {
         </main>
         <SensorsSheet />
         <StatsSheet />
+        </ActivitySettingsProvider>
       </StudioChromeProvider>
     </SensorsProvider>
   );
