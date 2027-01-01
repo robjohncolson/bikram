@@ -2,10 +2,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BreathSparkles } from './BreathSparkles';
 import {
-  MAX_FRACTAL_CIRCLES,
   MAX_FRACTAL_DUST,
   MAX_FRACTAL_SEGMENTS,
-  MAX_HOPF_FIBERS,
+  WHIRLPOOL_TWIST,
   SPARKLE_BLOOM_AGE,
   SPARKLE_BROWNIAN_LEASH_PX,
   SPARKLE_COUNTER_DECAY_RATE,
@@ -28,12 +27,14 @@ import {
   createPoseSolarizeState,
   deterministicPranaSeat,
   evalHopfStarTwinkle,
-  evalPursuitSpiralSegments,
   fnv1a32,
+  liftStarDepth,
+  projectKumbhakaFractal,
+  projectLiftedStars,
+  whirlpoolNextTriangle,
   hopfAngularVelocity,
   hopfFiberPoint,
   hopfProjectToS2,
-  projectHopfFiberRing,
   screenToHopfBase,
   stepBreathWarmth,
   stepHoldCharge,
@@ -1713,103 +1714,58 @@ describe('sparklesEngine', () => {
     expect(computeTrailStrength(1)).toBeCloseTo(0.12, 5);
   });
 
-  it('builds a progressive holdTier Kumbhaka fractal ladder anchored on every living star within mobile caps', () => {
+  it('builds a 3D whirlpool hold mesh that covers every star and stays inside mobile caps', () => {
     expect(buildKumbhakaFractal([], { width: 400, height: 800, seed: 42 }).segments).toEqual([]);
 
-    // Works cleanly with 1–2 early stars and still anchors them at depth 0
     const solo = [{ x: 100, y: 180 }];
     const soloFrac = buildKumbhakaFractal(solo, { width: 400, height: 800, seed: 7, holdTier: 0 });
-    expect(soloFrac.mode).toBe('sierpinski');
-    expect(soloFrac.maxDepth).toBeGreaterThanOrEqual(2);
+    expect(soloFrac.mode).toBe('whirlpool');
     const soloD0 = soloFrac.segments.filter((s) => s.depth === 0);
     expect(
       soloD0.some(
         (s) =>
-          (Math.abs(s.x1 - solo[0].x) < 0.01 && Math.abs(s.y1 - solo[0].y) < 0.01) ||
-          (Math.abs(s.x2 - solo[0].x) < 0.01 && Math.abs(s.y2 - solo[0].y) < 0.01),
+          (Math.abs(s.x1 - solo[0].x) < 0.05 && Math.abs(s.y1 - solo[0].y) < 0.05) ||
+          (Math.abs(s.x2 - solo[0].x) < 0.05 && Math.abs(s.y2 - solo[0].y) < 0.05),
       ),
     ).toBe(true);
+
+    const pair = [
+      { x: 120, y: 220 },
+      { x: 260, y: 480 },
+    ];
+    const pairFrac = buildKumbhakaFractal(pair, { width: 400, height: 800, seed: 11, holdTier: 1 });
+    expect(pairFrac.segments.some((s) => s.depth === 0)).toBe(true);
 
     const stars = Array.from({ length: 12 }, (_, i) => {
       const a = (i / 12) * Math.PI * 2;
       return { x: 200 + Math.cos(a) * 140, y: 400 + Math.sin(a) * 260 };
     });
 
-    // Tier 0: Sierpiński medial-triangle subdivision
-    const f0 = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 0 });
-    expect(f0.mode).toBe('sierpinski');
-    const d0 = f0.segments.filter((s) => s.depth === 0);
-    for (const st of stars) {
-      const connected = d0.some(
-        (s) =>
-          (Math.abs(s.x1 - st.x) < 0.01 && Math.abs(s.y1 - st.y) < 0.01) ||
-          (Math.abs(s.x2 - st.x) < 0.01 && Math.abs(s.y2 - st.y) < 0.01),
-      );
-      expect(connected).toBe(true);
-    }
-    expect(f0.maxDepth).toBeGreaterThanOrEqual(2);
-    expect(f0.segments.length).toBeLessThanOrEqual(MAX_FRACTAL_SEGMENTS);
-    expect(f0.vertices.length).toBeGreaterThan(0);
-
-    // Tier 1: Whirling pursuit spirals (live breathing helper responds to ratio)
-    const f1 = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 1 });
-    expect(f1.mode).toBe('pursuit');
-    expect(f1.triangles.length).toBeGreaterThan(0);
-    const pLow = evalPursuitSpiralSegments(f1.triangles, 0.1, 6, 460);
-    const pHigh = evalPursuitSpiralSegments(f1.triangles, 0.22, 6, 460);
-    expect(pLow.length).toBeGreaterThan(0);
-    expect(pHigh.length).toBeGreaterThan(0);
-    expect(pLow[0].x1).not.toBeCloseTo(pHigh[0].x1, 2);
-
-    // Tier 2: Apollonian tangent circle packing + IFS chaos-game pixel dust
-    const f2 = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 2 });
-    expect(f2.mode).toBe('apollonian');
-    expect(f2.circles.length).toBeGreaterThan(0);
-    expect(f2.circles.length).toBeLessThanOrEqual(MAX_FRACTAL_CIRCLES);
-    for (const c of f2.circles) {
-      expect(c.r).toBeGreaterThan(0);
-      expect(Number.isFinite(c.cx) && Number.isFinite(c.cy)).toBe(true);
-    }
-    expect(f2.dust.length).toBeGreaterThan(0);
-    expect(f2.dust.length).toBeLessThanOrEqual(MAX_FRACTAL_DUST);
-
-    // Tier 3+: Projected S¹ Hopf Villarceau fiber rings + dust + finite ring projection
-    const f3 = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 3 });
-    expect(f3.mode).toBe('hopf');
-    expect(f3.fibers.length).toBeGreaterThan(0);
-    expect(f3.fibers.length).toBeLessThanOrEqual(MAX_HOPF_FIBERS);
-    expect(f3.dust.length).toBeGreaterThan(0);
-    const ring = projectHopfFiberRing(f3.fibers[0], 1.23, { width: 400, height: 800 });
-    expect(ring.points).toHaveLength(36);
-    for (const pt of ring.points) {
-      expect(Number.isFinite(pt.x) && Number.isFinite(pt.y)).toBe(true);
-    }
-    expect(Number.isFinite(ring.bead.x) && Number.isFinite(ring.bead.y)).toBe(true);
-
-    // Heavy star field (30 stars) stays strictly inside every mobile cap
-    const crowded = Array.from({ length: 30 }, (_, i) => ({
-      x: 40 + (i % 6) * 60,
-      y: 80 + Math.floor(i / 6) * 140,
-    }));
-    const crowdedFrac = buildKumbhakaFractal(crowded, { width: 400, height: 800, seed: 123, holdTier: 4 });
-    expect(crowdedFrac.mode).toBe('hopf');
-    expect(crowdedFrac.segments.length).toBeLessThanOrEqual(MAX_FRACTAL_SEGMENTS);
-    expect(crowdedFrac.circles.length).toBeLessThanOrEqual(MAX_FRACTAL_CIRCLES);
-    expect(crowdedFrac.dust.length).toBeLessThanOrEqual(MAX_FRACTAL_DUST);
-    expect(crowdedFrac.fibers.length).toBeLessThanOrEqual(MAX_HOPF_FIBERS);
+    const shallow = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 0 });
+    const deep = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 99, holdTier: 3 });
+    expect(shallow.mode).toBe('whirlpool');
+    expect(deep.mode).toBe('whirlpool');
+    expect(shallow.maxDepth).toBeGreaterThanOrEqual(9);
+    expect(deep.maxDepth).toBeGreaterThanOrEqual(shallow.maxDepth);
+    expect(deep.maxDepth).toBeLessThanOrEqual(12);
+    expect(deep.triangles.length).toBeGreaterThan(0);
+    expect(deep.segments.some((s) => s.depth >= 1)).toBe(true);
+    expect(deep.segments.length).toBeLessThanOrEqual(MAX_FRACTAL_SEGMENTS);
+    expect(deep.dust.length).toBeGreaterThanOrEqual(300);
+    expect(deep.dust.length).toBeLessThanOrEqual(MAX_FRACTAL_DUST);
+    expect(deep.circles).toEqual([]);
+    expect(deep.fibers).toEqual([]);
 
     const assertFullStarWeb = (webStars: readonly { x: number; y: number }[], holdTier: number) => {
       const frac = buildKumbhakaFractal(webStars, { width: 400, height: 800, seed: 77, holdTier });
       const backbone = frac.segments.filter((s) => s.depth === 0);
       const near = (x: number, y: number, st: { x: number; y: number }) =>
-        Math.abs(x - st.x) < 0.01 && Math.abs(y - st.y) < 0.01;
+        Math.abs(x - st.x) < 0.05 && Math.abs(y - st.y) < 0.05;
       const parent = webStars.map((_, i) => i);
       const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
       const idxOf = (x: number, y: number) => webStars.findIndex((st) => near(x, y, st));
       for (const st of webStars) {
-        expect(
-          backbone.some((s) => near(s.x1, s.y1, st) || near(s.x2, s.y2, st)),
-        ).toBe(true);
+        expect(backbone.some((s) => near(s.x1, s.y1, st) || near(s.x2, s.y2, st))).toBe(true);
       }
       for (const seg of backbone) {
         const i = idxOf(seg.x1, seg.y1);
@@ -1817,16 +1773,52 @@ describe('sparklesEngine', () => {
         if (i >= 0 && j >= 0) parent[find(i)] = find(j);
       }
       expect(new Set(webStars.map((_, i) => find(i))).size).toBe(1);
+      expect(frac.lifted).toHaveLength(webStars.length);
     };
 
+    for (const count of [3, 8, 16, 24, 40]) {
+      const cloud = Array.from({ length: count }, (_, i) => ({
+        x: 36 + ((i * 47) % 320) + (i % 5) * 3,
+        y: 70 + ((i * 73) % 640) + (i % 7) * 2,
+      }));
+      assertFullStarWeb(cloud, count % 4);
+    }
     assertFullStarWeb(stars, 0);
-    assertFullStarWeb(crowded, 4);
-    const beyondOldCap = Array.from({ length: 48 }, (_, i) => ({
-      x: 36 + (i % 8) * 42,
-      y: 70 + Math.floor(i / 8) * 110,
-    }));
-    assertFullStarWeb(beyondOldCap, 2);
-    expect(euclideanMstEdges(beyondOldCap)).toHaveLength(beyondOldCap.length - 1);
+    expect(euclideanMstEdges(stars)).toHaveLength(stars.length - 1);
+  });
+
+  it('nests whirlpool triangles by the golden-ratio twist and restores spawn points at orbit 0', () => {
+    const a = { x: 0, y: 0, z: 10 };
+    const b = { x: 100, y: 0, z: 20 };
+    const c = { x: 0, y: 80, z: 30 };
+    const next = whirlpoolNextTriangle(a, b, c, WHIRLPOOL_TWIST);
+    expect(WHIRLPOOL_TWIST).toBeGreaterThanOrEqual(0.15);
+    expect(WHIRLPOOL_TWIST).toBeLessThanOrEqual(0.19);
+    expect(next.a.x).toBeCloseTo(a.x + (b.x - a.x) * WHIRLPOOL_TWIST, 8);
+    expect(next.a.y).toBeCloseTo(a.y + (b.y - a.y) * WHIRLPOOL_TWIST, 8);
+    expect(next.b.x).toBeCloseTo(b.x + (c.x - b.x) * WHIRLPOOL_TWIST, 8);
+    expect(next.c.y).toBeCloseTo(c.y + (a.y - c.y) * WHIRLPOOL_TWIST, 8);
+    expect(next.a.z).toBeCloseTo(a.z + (b.z - a.z) * WHIRLPOOL_TWIST, 8);
+
+    const stars = [
+      { x: 80, y: 140 },
+      { x: 240, y: 180 },
+      { x: 160, y: 420 },
+      { x: 300, y: 560 },
+    ];
+    const frac = buildKumbhakaFractal(stars, { width: 400, height: 800, seed: 5, holdTier: 2 });
+    const restored = projectLiftedStars(frac, 0);
+    for (let i = 0; i < stars.length; i++) {
+      expect(restored[i].x).toBeCloseTo(stars[i].x, 5);
+      expect(restored[i].y).toBeCloseTo(stars[i].y, 5);
+      const lifted = liftStarDepth(stars[i].x, stars[i].y, 400, 800, 5 + i);
+      expect(lifted.sx).toBe(stars[i].x);
+      expect(lifted.sy).toBe(stars[i].y);
+    }
+    const orbited = projectKumbhakaFractal(frac, 0.2);
+    expect(orbited.segments.length).toBe(frac.segments.length);
+    const moved = projectLiftedStars(frac, 0.2);
+    expect(moved.some((pt, i) => Math.hypot(pt.x - stars[i].x, pt.y - stars[i].y) > 0.5)).toBe(true);
   });
 
   it('crossfades Kumbhaka fractal filaments from gold and iridescence into luminous blue at full inversion', () => {

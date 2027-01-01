@@ -1,11 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CHORD_HOLD_BREATHS,
-  UJJAYI_PROGRESSION,
-  chordForBreath,
   isChordToneHz,
   quantizeHzToChord,
 } from './harmony';
+import { chordForBreath, resetChordWalkForTests } from './chordEngine';
 import {
   MAX_MELODIC_VOICES,
   STAR_PLUCK_MAX_HZ,
@@ -29,12 +28,16 @@ function star(i: number): StarVoiceInput {
   };
 }
 
+beforeEach(() => {
+  resetChordWalkForTests();
+});
+
 describe('Ujjayi harmony', () => {
-  it('advances the shared progression every two breath cycles', () => {
+  it('holds each procedural chord for two breath cycles', () => {
     expect(chordForBreath(0).name).toBe('Cmaj9');
     expect(chordForBreath(CHORD_HOLD_BREATHS - 1).name).toBe('Cmaj9');
-    expect(chordForBreath(CHORD_HOLD_BREATHS).name).toBe('Am9');
-    expect(chordForBreath(CHORD_HOLD_BREATHS * 4).name).toBe(UJJAYI_PROGRESSION[0]);
+    expect(chordForBreath(CHORD_HOLD_BREATHS).name).not.toBe('Cmaj9');
+    expect(chordForBreath(CHORD_HOLD_BREATHS).name).toBe(chordForBreath(CHORD_HOLD_BREATHS + 1).name);
   });
 
   it('quantizes every candidate onto a chord tone of the active chord', () => {

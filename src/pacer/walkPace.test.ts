@@ -51,7 +51,8 @@ describe('drum scheduler tempo smoothing', () => {
       expect(exhale.some((hit) => hit.kind === 'ghost')).toBe(true);
       expect(drumHitsForBeat(1, beats, 1).some((hit) => hit.kind === 'kick')).toBe(false);
       expect(drumHitsForBeat(1, beats, 1, { stage: 2 }).some((hit) => hit.kind === 'dub')).toBe(true);
-      expect(drumHitsForBeat(1, beats, 1).some((hit) => hit.kind === 'shaker')).toBe(true);
+      expect(drumHitsForBeat(1, beats, 1).some((hit) => hit.kind === 'shaker')).toBe(false);
+      expect(drumHitsForBeat(1, beats, 1, { stage: 2 }).some((hit) => hit.kind === 'shaker')).toBe(true);
     }
   });
 

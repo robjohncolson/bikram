@@ -17,6 +17,8 @@ export const DRUM_DUB_VELOCITY = 0.7;
 export const BREATH_ONSET_FLOOR_HZ = 180;
 /** Covers kick, rim, and shaker transients so earbud bleed does not trip the breath detector. */
 export const DRUM_MIC_GATE_MS = 90;
+/** Off-beat hats, shaker, and ghost-rim swing. Kick and dub stay on the grid. */
+export const HAT_SWING = 0.57;
 
 export type DrumHitKind = 'kick' | 'dub' | 'rim' | 'ghost' | 'shaker' | 'hat' | 'tom';
 
@@ -113,32 +115,38 @@ export function drumHitsForBeat(
 
   if (stage >= 2 && beat !== 0 && beat % 2 === 1) {
     const human = 0.92 + ((beatIndex * 17) % 7) * 0.01;
-    hits.push({ kind: 'ghost', velocity: (0.08 + gain * 0.08) * human, offset: 0.5 });
+    hits.push({ kind: 'ghost', velocity: (0.08 + gain * 0.08) * human, offset: HAT_SWING });
   }
 
   if (stage >= 4 && breathCycle % 2 === 1) {
     const [fillA, fillB] = turnaroundFillBeats(cycle);
     if (beat === fillA) {
       hits.push({ kind: 'tom', velocity: 0.16 + gain * 0.1, offset: 0 });
-      hits.push({ kind: 'rim', velocity: 0.12 + gain * 0.08, offset: 0.5 });
+      hits.push({ kind: 'rim', velocity: 0.12 + gain * 0.08, offset: HAT_SWING });
     } else if (beat === fillB) {
       hits.push({ kind: 'tom', velocity: 0.14 + gain * 0.1, offset: 0.25 });
-      hits.push({ kind: 'ghost', velocity: 0.1 + gain * 0.08, offset: 0.5 });
+      hits.push({ kind: 'ghost', velocity: 0.1 + gain * 0.08, offset: HAT_SWING });
     }
   }
 
-  const swing = beat % 2 === 1 ? 0.54 : 0.5;
-  const shakerScale = floating ? 0.7 : 1;
-  hits.push({
-    kind: 'shaker',
-    velocity: (beat % 2 === 0 ? 0.12 : 0.08) * (0.45 + gain * 0.55) * shakerScale,
-    offset: 0,
-  });
-  hits.push({
-    kind: 'shaker',
-    velocity: (beat % 2 === 0 ? 0.07 : 0.1) * (0.4 + gain * 0.6) * shakerScale,
-    offset: swing,
-  });
+  if (stage >= 2) {
+    const shakerScale = floating ? 0.7 : 1;
+    hits.push({
+      kind: 'shaker',
+      velocity: (beat % 2 === 0 ? 0.12 : 0.08) * (0.45 + gain * 0.55) * shakerScale,
+      offset: 0,
+    });
+    hits.push({
+      kind: 'hat',
+      velocity: (beat % 2 === 0 ? 0.07 : 0.1) * (0.4 + gain * 0.6) * shakerScale,
+      offset: HAT_SWING,
+    });
+    hits.push({
+      kind: 'shaker',
+      velocity: (beat % 2 === 0 ? 0.06 : 0.09) * (0.4 + gain * 0.6) * shakerScale,
+      offset: HAT_SWING,
+    });
+  }
   return hits;
 }
 

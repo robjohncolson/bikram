@@ -15,7 +15,7 @@ function renderPractice(path = '/') {
 }
 
 describe('Practice serene threshold & StudioStage', () => {
-  it('renders a calm threshold at / defaulting to #1 with 26-pip stamp strip, collapsed Jump to pose & Audio & pace, and no overload', () => {
+  it('renders a calm threshold at / defaulting to #1 with 26-pip stamp strip, Next untouched, and Audio & pace', () => {
     const html = renderPractice('/');
     expect(html).toContain('26 &amp; 2');
     expect(html).toContain('Next untouched · #1 Standing Deep Breathing');
@@ -27,8 +27,9 @@ describe('Practice serene threshold & StudioStage', () => {
     expect((html.match(/<button[^>]*class="pr-stamp-pip"/g) ?? []).length).toBe(26);
     expect((html.match(/data-recency="untouched"/g) ?? []).length).toBe(26);
     expect(html).toContain('Begin');
-    expect(html).toContain('Jump to pose');
     expect(html).toContain('Audio &amp; pace');
+    expect(html).not.toContain('Jump to pose');
+    expect(html).not.toContain('>Cards<');
 
     // No clutter or retired controls on initial load
     expect(html).not.toContain('href="/editor"');
@@ -43,15 +44,15 @@ describe('Practice serene threshold & StudioStage', () => {
     expect(html).not.toContain('pr-card-rail');
   });
 
-  it('marks Jump to pose rows from today hits so the next untouched pose stays distinct', () => {
+  it('starts a pose from its pip and keeps Next untouched on today hits', () => {
     const src = readFileSync(new URL('./Practice.tsx', import.meta.url), 'utf8');
-    const pickerStart = src.indexOf('pr-picker-list');
-    const pickerEnd = src.indexOf('pr-picker-foot');
-    expect(pickerStart).toBeGreaterThan(-1);
-    expect(pickerEnd).toBeGreaterThan(pickerStart);
-    const picker = src.slice(pickerStart, pickerEnd);
-    expect(picker).toContain('deckStats.todayCountByPoseId[pose.id]');
-    expect(picker).not.toContain('windowCounts[pose.id]');
+    expect(src).toContain('onClick={() => startFromCard(pose.order)}');
+    expect(src).toContain('onClick={() => startFromCard(frontierPose.order)}');
+    expect(src).toContain('summarizeDeck(cardHitsRef.current).frontierOrder');
+    expect(src).not.toContain('Jump to pose');
+    expect(src).not.toContain('pr-picker-list');
+    expect(src).not.toContain('pr-card-rail');
+    expect(src).not.toContain('>Cards<');
   });
 
   it('shows selection banner for ?from=N, ?card=N, ?ladder=N, and ?program=short', () => {

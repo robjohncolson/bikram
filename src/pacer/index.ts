@@ -167,31 +167,27 @@ export {
   walkPhaseSec,
 } from './walkPace';
 export type { WalkBeatsPerBreath } from './walkPace';
-export { createUjjayiEngine } from './ujjayiEngine';
+export { createUjjayiEngine, SIGNATURE_SOUNDSCAPE_ID } from './ujjayiEngine';
 export type { UjjayiEngine, UjjayiEngineState, UjjayiMixer } from './ujjayiEngine';
+export {
+  KEY_TRAVEL_MAX_BREATHS,
+  KEY_TRAVEL_MIN_BREATHS,
+  PAD_VOICE_MAX_HZ,
+  PAD_VOICE_MIN_HZ,
+  chordForBreath,
+  chordWalkSnapshot,
+  keyTravelBreathsForSlot,
+  makeLushChord,
+  padVoicesForBreath,
+  resetChordWalkForTests,
+  voiceLeadDistance,
+  voiceLeadPad,
+} from './chordEngine';
+export type { LushQuality } from './chordEngine';
 export {
   applySongArcEvent,
   createSongArcState,
   songStageLabel,
 } from './songArc';
 export type { SongArcState, SongStage } from './songArc';
-export {
-  SOUNDSCAPE_IDS,
-  isSoundscapeId,
-  isSoundscapePref,
-  migrateSoundscapeId,
-  migrateSoundscapePref,
-  nextSwapSoundscape,
-  resolveSessionSoundscape,
-  soundscapeLabel,
-  soundscapeUsesHum,
-} from './soundscape';
-export type { SoundscapeId, SoundscapePref } from './soundscape';
-export {
-  BARITONE_HARMONY_MAX_HZ,
-  BARITONE_HARMONY_MIN_HZ,
-  baritoneCloseHarmony,
-  foldHzIntoBaritone,
-  lowVocalChopHz,
-} from './harmony';
-export type { BaritoneHarmony } from './harmony';
+export { lowVocalChopHz } from './harmony';

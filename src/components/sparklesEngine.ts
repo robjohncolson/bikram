@@ -6,6 +6,8 @@ export {
   MAX_FRACTAL_DUST,
   MAX_FRACTAL_SEGMENTS,
   MAX_HOPF_FIBERS,
+  WHIRLPOOL_TWIST,
+  bowyerWatson,
   buildKumbhakaFractal,
   euclideanMstEdges,
   fractalBackboneRgb,
@@ -17,7 +19,12 @@ export {
   hopfAngularVelocity,
   hopfFiberPoint,
   hopfProjectToS2,
+  liftStarDepth,
   projectHopfFiberRing,
+  projectKumbhakaFractal,
+  projectLiftedStars,
+  projectOrbitPoint,
+  whirlpoolNextTriangle,
   screenToHopfBase,
   seededUnit,
 } from './hopfFractal';
@@ -34,6 +41,8 @@ export type {
   HopfTwinkleResult,
   KumbhakaFractal,
   KumbhakaFractalMode,
+  LiftedStar,
+  Point3D,
 } from './hopfFractal';
 
 export type SparklePhase = 'inhale' | 'exhale' | 'hold' | 'pulse' | 'rest';

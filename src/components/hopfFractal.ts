@@ -1,5 +1,5 @@
 /**
- * Hopf fibration (S¹ ↪ S³ → S²) twinkle and progressive holdTier Kumbhaka
+ * Hopf fibration (S¹ ↪ S³ → S²) twinkle and 3D whirlpool Kumbhaka
  * fractal engine. Pure, deterministic, zero-DOM math helpers shared by
  * sparklesEngine.ts and BreathSparkles.tsx.
  */
@@ -197,16 +197,18 @@ export function hopfAngularVelocity(
 }
 
 // ---------------------------------------------------------------------------
-// 2. Progressive holdTier Kumbhaka Fractal Engine
+// 2. 3D whirlpool Kumbhaka fractal
 // ---------------------------------------------------------------------------
 
 export const MAX_FRACTAL_ANCHORS = 160;
-export const MAX_FRACTAL_SEGMENTS = 720;
+export const MAX_FRACTAL_SEGMENTS = 2400;
 export const MAX_FRACTAL_CIRCLES = 160;
-export const MAX_FRACTAL_DUST = 420;
+export const MAX_FRACTAL_DUST = 600;
 export const MAX_HOPF_FIBERS = 16;
+export const WHIRLPOOL_TWIST = 0.17;
+export const ORBIT_FOCAL = 520;
 
-export type KumbhakaFractalMode = 'sierpinski' | 'pursuit' | 'apollonian' | 'hopf';
+export type KumbhakaFractalMode = 'whirlpool';
 
 export interface FractalSegment {
   x1: number;
@@ -257,6 +259,35 @@ export interface HopfFiberCurve {
   order: number;
 }
 
+export interface Point3D {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface LiftedStar {
+  sx: number;
+  sy: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface FractalSegment3 {
+  a: Point3D;
+  b: Point3D;
+  depth: number;
+  order: number;
+}
+
+export interface FractalDust3 {
+  x: number;
+  y: number;
+  z: number;
+  depth: number;
+  order: number;
+}
+
 export interface KumbhakaFractal {
   mode: KumbhakaFractalMode;
   holdTier: number;
@@ -267,6 +298,13 @@ export interface KumbhakaFractal {
   dust: FractalDustPoint[];
   fibers: HopfFiberCurve[];
   maxDepth: number;
+  width: number;
+  height: number;
+  orbitMidZ: number;
+  lifted: LiftedStar[];
+  segments3: FractalSegment3[];
+  vertices3: Array<Point3D & { depth: number; order: number }>;
+  dust3: FractalDust3[];
 }
 
 interface Point2D {
@@ -331,7 +369,7 @@ function circumcircleContains(
  * Bowyer–Watson Delaunay triangulation over a small set of anchor vertices.
  * Returns triangle index triples referring to the original input array indices.
  */
-function bowyerWatson(
+export function bowyerWatson(
   anchors: readonly Point2D[],
   keptIndices: readonly number[],
   w: number,
@@ -342,7 +380,6 @@ function bowyerWatson(
   const cx = w * 0.5;
   const cy = h * 0.5;
 
-  // Build local point array: 0..m-1 are kept anchors, m..m+2 are super-triangle
   const m = keptIndices.length;
   const pts: Point2D[] = keptIndices.map((idx) => anchors[idx]);
   pts.push(
@@ -358,14 +395,10 @@ function bowyerWatson(
     const bad: IndexedTri[] = [];
     const good: IndexedTri[] = [];
     for (const tri of tris) {
-      if (circumcircleContains(pts, tri, p)) {
-        bad.push(tri);
-      } else {
-        good.push(tri);
-      }
+      if (circumcircleContains(pts, tri, p)) bad.push(tri);
+      else good.push(tri);
     }
 
-    // Collect boundary edges appearing exactly once among bad triangles
     const edgeCounts = new Map<string, { u: number; v: number; count: number }>();
     for (const tri of bad) {
       const edges: readonly (readonly [number, number])[] = [
@@ -376,11 +409,8 @@ function bowyerWatson(
       for (const [eu, ev] of edges) {
         const key = eu < ev ? `${eu}:${ev}` : `${ev}:${eu}`;
         const prev = edgeCounts.get(key);
-        if (prev) {
-          prev.count++;
-        } else {
-          edgeCounts.set(key, { u: eu, v: ev, count: 1 });
-        }
+        if (prev) prev.count++;
+        else edgeCounts.set(key, { u: eu, v: ev, count: 1 });
       }
     }
 
@@ -396,7 +426,6 @@ function bowyerWatson(
     tris = good;
   }
 
-  // Filter out super-triangle connections and map back to original anchor indices
   const out: IndexedTri[] = [];
   for (const tri of tris) {
     if (tri.i >= m || tri.j >= m || tri.k >= m) continue;
@@ -439,21 +468,6 @@ export function euclideanMstEdges(points: readonly Point2D[]): Array<[number, nu
     }
   }
   return edges;
-}
-
-function segmentsCross(
-  a: Point2D,
-  b: Point2D,
-  c: Point2D,
-  d: Point2D,
-): boolean {
-  const orient = (p: Point2D, q: Point2D, r: Point2D) =>
-    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-  const o1 = orient(a, b, c);
-  const o2 = orient(a, b, d);
-  const o3 = orient(c, d, a);
-  const o4 = orient(c, d, b);
-  return o1 * o2 < 0 && o3 * o4 < 0;
 }
 
 export function fractalInversionAmount(solarize: number): number {
@@ -539,175 +553,188 @@ function computeWavefrontOrder(
   return clamp01(radNorm * 0.78 + angNorm * 0.22);
 }
 
-/**
- * Emits nested whirling pursuit triangles inside each Delaunay face.
- * Pure helper called by both buildKumbhakaFractal (tier 1) and live Hopf
- * breathing inside BreathSparkles.tsx.
- */
-export function evalPursuitSpiralSegments(
-  triangles: readonly FractalTriangle[],
-  ratio = 0.18,
-  maxLevels = 6,
-  maxSegments = 460,
-): FractalSegment[] {
-  if (triangles.length === 0 || maxSegments <= 0) return [];
-  const t = Math.max(0.05, Math.min(0.45, ratio));
-  const out: FractalSegment[] = [];
-
-  for (let level = 1; level <= maxLevels && out.length < maxSegments; level++) {
-    const depth = level <= 2 ? 1 : level <= 4 ? 2 : 3;
-    for (const tri of triangles) {
-      if (out.length >= maxSegments) break;
-      let ax = tri.ax;
-      let ay = tri.ay;
-      let bx = tri.bx;
-      let by = tri.by;
-      let cx = tri.cx;
-      let cy = tri.cy;
-
-      let alive = true;
-      for (let step = 0; step < level; step++) {
-        if (minSideLength(ax, ay, bx, by, cx, cy) < 10) {
-          alive = false;
-          break;
-        }
-        const nax = ax + (bx - ax) * t;
-        const nay = ay + (by - ay) * t;
-        const nbx = bx + (cx - bx) * t;
-        const nby = by + (cy - by) * t;
-        const ncx = cx + (ax - cx) * t;
-        const ncy = cy + (ay - cy) * t;
-        ax = nax;
-        ay = nay;
-        bx = nbx;
-        by = nby;
-        cx = ncx;
-        cy = ncy;
-      }
-      if (!alive || minSideLength(ax, ay, bx, by, cx, cy) < 10) continue;
-
-      const edges: readonly (readonly [number, number, number, number])[] = [
-        [ax, ay, bx, by],
-        [bx, by, cx, cy],
-        [cx, cy, ax, ay],
-      ];
-      for (const [x1, y1, x2, y2] of edges) {
-        if (out.length >= maxSegments) break;
-        out.push({ x1, y1, x2, y2, depth, order: tri.order });
-      }
-    }
-  }
-
-  return out;
+function lerp3(a: Point3D, b: Point3D, t: number): Point3D {
+  return {
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    z: a.z + (b.z - a.z) * t,
+  };
 }
 
-function generateIfsDust(
-  triangles: readonly FractalTriangle[],
+/** Next inner whirlpool triangle: each vertex slides toward the next by twist t. */
+export function whirlpoolNextTriangle(
+  a: Point3D,
+  b: Point3D,
+  c: Point3D,
+  t = WHIRLPOOL_TWIST,
+): { a: Point3D; b: Point3D; c: Point3D } {
+  const twist = Math.max(0.15, Math.min(0.19, t));
+  return {
+    a: lerp3(a, b, twist),
+    b: lerp3(b, c, twist),
+    c: lerp3(c, a, twist),
+  };
+}
+
+/**
+ * Depth-lift a spawn point onto a gentle dome. World xy is compensated so
+ * perspective projection at orbitAngle 0 returns the exact spawn coordinate.
+ */
+export function liftStarDepth(
+  sx: number,
+  sy: number,
+  width: number,
+  height: number,
+  salt: number,
+): LiftedStar {
+  const w = Math.max(80, width);
+  const h = Math.max(80, height);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const minDim = Math.min(w, h);
+  const nx = (sx - cx) / Math.max(40, minDim * 0.5);
+  const ny = (sy - cy) / Math.max(40, minDim * 0.5);
+  const r2 = Math.min(0.92, nx * nx + ny * ny);
+  const dome = Math.sqrt(Math.max(0, 1 - r2));
+  const layer = seededUnit(fnv1a32(`lift:${salt}:${Math.round(sx)}:${Math.round(sy)}`), 5);
+  const z = 36 + (1 - dome) * 88 + layer * 28;
+  const scale = (ORBIT_FOCAL + z) / ORBIT_FOCAL;
+  return {
+    sx,
+    sy,
+    x: cx + (sx - cx) * scale,
+    y: cy + (sy - cy) * scale,
+    z,
+  };
+}
+
+export function projectOrbitPoint(
+  point: Point3D,
+  orbitAngle: number,
+  width: number,
+  height: number,
+  orbitMidZ: number,
+): Point2D {
+  const w = Math.max(80, width);
+  const h = Math.max(80, height);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const dx = point.x - cx;
+  const dy = point.y - cy;
+  const dz = point.z - orbitMidZ;
+  const cos = Math.cos(orbitAngle);
+  const sin = Math.sin(orbitAngle);
+  const rx = dx * cos + dz * sin;
+  const rz = -dx * sin + dz * cos + orbitMidZ;
+  const persp = ORBIT_FOCAL / Math.max(90, ORBIT_FOCAL + rz);
+  return {
+    x: cx + rx * persp,
+    y: cy + dy * persp,
+  };
+}
+
+function nestDepthFor(holdTier: number, triangleCount: number): number {
+  const tier = Math.max(0, Math.floor(holdTier));
+  const wanted = Math.min(12, 9 + Math.min(3, tier));
+  if (triangleCount <= 0) return wanted;
+  const budget = Math.max(1, Math.floor((MAX_FRACTAL_SEGMENTS - 240) / (triangleCount * 3)));
+  return Math.max(1, Math.min(wanted, budget));
+}
+
+function generateStarIfsDust(
+  attractors: readonly Point3D[],
   seed: number,
-  maxPoints: number,
-): FractalDustPoint[] {
-  if (triangles.length === 0 || maxPoints <= 0) return [];
-  const totalArea = triangles.reduce((sum, tr) => sum + tr.area, 0);
-  if (totalArea <= 1) return [];
-
-  const points: FractalDustPoint[] = [];
-  let salt = 500;
-
-  for (let tIdx = 0; tIdx < triangles.length && points.length < maxPoints; tIdx++) {
-    const tr = triangles[tIdx];
-    const quota = Math.max(
-      12,
-      Math.round((tr.area / totalArea) * maxPoints),
-    );
-    const count = Math.min(quota, maxPoints - points.length);
-    const vx = [tr.ax, tr.bx, tr.cx];
-    const vy = [tr.ay, tr.by, tr.cy];
-
-    let px = (tr.ax + tr.bx + tr.cx) / 3;
-    let py = (tr.ay + tr.by + tr.cy) / 3;
-
-    // 12 burn-in steps onto the Sierpiński attractor
-    for (let b = 0; b < 12; b++) {
-      const k = Math.floor(seededUnit(seed, salt++) * 3) % 3;
-      px = 0.5 * (px + vx[k]);
-      py = 0.5 * (py + vy[k]);
-    }
-
-    for (let i = 0; i < count; i++) {
-      const k = Math.floor(seededUnit(seed, salt++) * 3) % 3;
-      px = 0.5 * (px + vx[k]);
-      py = 0.5 * (py + vy[k]);
-      const depth = i < count * 0.5 ? 2 : 3;
-      points.push({ x: px, y: py, depth, order: tr.order });
-    }
+  count: number,
+): FractalDust3[] {
+  if (attractors.length === 0 || count <= 0) return [];
+  const points: FractalDust3[] = [];
+  let px = attractors.reduce((sum, p) => sum + p.x, 0) / attractors.length;
+  let py = attractors.reduce((sum, p) => sum + p.y, 0) / attractors.length;
+  let pz = attractors.reduce((sum, p) => sum + p.z, 0) / attractors.length;
+  let salt = 700;
+  for (let b = 0; b < 10; b++) {
+    const star = attractors[Math.floor(seededUnit(seed, salt++) * attractors.length) % attractors.length];
+    px = 0.5 * (px + star.x);
+    py = 0.5 * (py + star.y);
+    pz = 0.5 * (pz + star.z);
   }
-
+  let guard = 0;
+  while (points.length < count && guard < count * 6) {
+    guard += 1;
+    const star = attractors[Math.floor(seededUnit(seed, salt++) * attractors.length) % attractors.length];
+    let nx = 0.5 * (px + star.x);
+    let ny = 0.5 * (py + star.y);
+    let nz = 0.5 * (pz + star.z);
+    if (attractors.length < 3) {
+      const spread = 10 + seededUnit(seed, salt++) * 28;
+      const ang = seededUnit(seed, salt++) * Math.PI * 2;
+      nx += Math.cos(ang) * spread;
+      ny += Math.sin(ang) * spread;
+    }
+    const jump = Math.hypot(nx - px, ny - py);
+    px = nx;
+    py = ny;
+    pz = nz;
+    if (jump < 1.4 && attractors.length >= 3) continue;
+    let nearStar = false;
+    for (const attractor of attractors) {
+      if (Math.hypot(px - attractor.x, py - attractor.y) < 3.2) {
+        nearStar = true;
+        break;
+      }
+    }
+    if (nearStar) continue;
+    points.push({
+      x: px,
+      y: py,
+      z: pz,
+      depth: points.length < count * 0.45 ? 1 : 2,
+      order: seededUnit(seed, salt++),
+    });
+  }
   return points;
 }
 
+function emptyFractal(holdTier: number, width: number, height: number): KumbhakaFractal {
+  return {
+    mode: 'whirlpool',
+    holdTier,
+    segments: [],
+    vertices: [],
+    triangles: [],
+    circles: [],
+    dust: [],
+    fibers: [],
+    maxDepth: 0,
+    width,
+    height,
+    orbitMidZ: 0,
+    lifted: [],
+    segments3: [],
+    vertices3: [],
+    dust3: [],
+  };
+}
+
 /**
- * Computes a progressive Kumbhaka fractal anchored directly on the living stars'
- * positions via Bowyer–Watson Delaunay triangulation:
- *   - holdTier 0: Sierpiński medial-triangle subdivision (depths 1–3)
- *   - holdTier 1: Whirling pursuit spirals (coupled live to Hopf ψ)
- *   - holdTier 2: Apollonian tangent circle packing + IFS chaos-game pixel dust
- *   - holdTier 3+: Lattice + incircles + IFS dust + projected S¹ Hopf fiber rings
+ * Builds a Delaunay web over every living star, then nests whirlpool
+ * golden-ratio triangles and a chaos-game stardust cloud in 3D.
  */
 export function buildKumbhakaFractal(
   stars: readonly { x: number; y: number }[],
   opts: { width: number; height: number; seed: number; holdTier?: number },
 ): KumbhakaFractal {
   const holdTier = Math.max(0, Math.floor(opts.holdTier ?? 0));
-  const mode: KumbhakaFractalMode =
-    holdTier === 0
-      ? 'sierpinski'
-      : holdTier === 1
-        ? 'pursuit'
-        : holdTier === 2
-          ? 'apollonian'
-          : 'hopf';
-
-  if (stars.length === 0) {
-    return {
-      mode,
-      holdTier,
-      segments: [],
-      vertices: [],
-      triangles: [],
-      circles: [],
-      dust: [],
-      fibers: [],
-      maxDepth: 0,
-    };
-  }
-
   const w = Math.max(80, opts.width);
   const h = Math.max(80, opts.height);
+  if (stars.length === 0) return emptyFractal(holdTier, w, h);
+
   const cx = w * 0.5;
   const cy = h * 0.5;
-  const minDim = Math.min(w, h);
   const maxRadius = Math.hypot(cx, cy);
   const seed = opts.seed >>> 0;
-
-  const realCount = stars.length;
   const anchors: Point2D[] = stars.map((s) => ({ x: s.x, y: s.y }));
-  const realStarCount = anchors.length;
 
-  // Pad early 1–2 star constellations onto a gentle ring while preserving real star coords
-  if (anchors.length < 3) {
-    const ringR = minDim * 0.34;
-    const baseAngle = Math.atan2(anchors[0].y - cy, anchors[0].x - cx);
-    const targetCount = 4;
-    for (let i = anchors.length; i < targetCount; i++) {
-      const a = baseAngle + (i / targetCount) * Math.PI * 2;
-      anchors.push({
-        x: Math.max(18, Math.min(w - 18, cx + Math.cos(a) * ringR)),
-        y: Math.max(18, Math.min(h - 18, cy + Math.sin(a) * ringR)),
-      });
-    }
-  }
-
-  // Deduplicate nearby anchors (< 4 px) strictly for Delaunay stability
   const keptIndices: number[] = [];
   for (let i = 0; i < anchors.length; i++) {
     let dup = false;
@@ -720,97 +747,55 @@ export function buildKumbhakaFractal(
     if (!dup) keptIndices.push(i);
   }
 
+  const lifted = anchors.map((star, i) => liftStarDepth(star.x, star.y, w, h, seed + i));
+  const orbitMidZ = lifted.reduce((sum, star) => sum + star.z, 0) / lifted.length;
   const rawTris = bowyerWatson(anchors, keptIndices, w, h);
 
-  // Filter out triangles whose centroid cuts straight across the central hyperbolic tree
-  const exclR = minDim * 0.14;
-  const filteredTris = rawTris.filter((t) => {
-    const tx = (anchors[t.i].x + anchors[t.j].x + anchors[t.k].x) / 3;
-    const ty = (anchors[t.i].y + anchors[t.j].y + anchors[t.k].y) / 3;
-    return Math.hypot(tx - cx, ty - cy) >= exclR;
-  });
-  const activeTris = filteredTris.length > 0 ? filteredTris : rawTris;
-
-  const segments: FractalSegment[] = [];
-  const vertices: FractalVertex[] = [];
-  const circles: FractalCircle[] = [];
-  let dust: FractalDustPoint[] = [];
-  const fibers: HopfFiberCurve[] = [];
-  let maxDepth = 0;
-
+  const segments3: FractalSegment3[] = [];
+  const vertices3: Array<Point3D & { depth: number; order: number }> = [];
   const usedEdges = new Set<string>();
-  const connectedAnchors = new Set<number>();
-  const addEdge = (i: number, j: number, depth = 0) => {
-    if (i === j) return;
+  const connected = new Set<number>();
+
+  const addEdge = (i: number, j: number, depth: number) => {
+    if (i === j || i < 0 || j < 0 || i >= lifted.length || j >= lifted.length) return;
     const key = i < j ? `${i}:${j}` : `${j}:${i}`;
     if (usedEdges.has(key)) return;
     usedEdges.add(key);
-    connectedAnchors.add(i);
-    connectedAnchors.add(j);
-    const a = anchors[i];
-    const b = anchors[j];
-    segments.push({
-      x1: a.x,
-      y1: a.y,
-      x2: b.x,
-      y2: b.y,
+    connected.add(i);
+    connected.add(j);
+    const a = lifted[i];
+    const b = lifted[j];
+    segments3.push({
+      a: { x: a.x, y: a.y, z: a.z },
+      b: { x: b.x, y: b.y, z: b.z },
       depth,
-      order: computeWavefrontOrder((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, cx, cy, maxRadius),
+      order: computeWavefrontOrder((a.sx + b.sx) * 0.5, (a.sy + b.sy) * 0.5, cx, cy, maxRadius),
     });
   };
 
-  const realPoints = anchors.slice(0, realStarCount);
-  const mstEdges = euclideanMstEdges(realPoints);
-  for (const [i, j] of mstEdges) addEdge(i, j, 0);
-
-  if (realStarCount === 1 && anchors.length > 1) {
-    addEdge(0, 1, 0);
+  if (anchors.length === 1) {
+    const star = lifted[0];
+    const filament = 18;
+    segments3.push({
+      a: { x: star.x, y: star.y, z: star.z },
+      b: { x: star.x + filament, y: star.y, z: star.z },
+      depth: 0,
+      order: 0.2,
+    });
+    connected.add(0);
+  } else if (anchors.length === 2 || rawTris.length === 0) {
+    for (let i = 1; i < anchors.length; i++) addEdge(i - 1, i, 0);
+    if (anchors.length === 2) addEdge(0, 1, 0);
   }
 
-  const delaunayEdges: Array<{ i: number; j: number; len: number }> = [];
-  const seenDelaunay = new Set<string>();
-  for (const t of rawTris) {
-    const pairs: ReadonlyArray<readonly [number, number]> = [
-      [t.i, t.j],
-      [t.j, t.k],
-      [t.k, t.i],
-    ];
-    for (const [i, j] of pairs) {
-      if (i >= realStarCount || j >= realStarCount) continue;
-      const key = i < j ? `${i}:${j}` : `${j}:${i}`;
-      if (seenDelaunay.has(key) || usedEdges.has(key)) continue;
-      seenDelaunay.add(key);
-      delaunayEdges.push({
-        i,
-        j,
-        len: Math.hypot(anchors[i].x - anchors[j].x, anchors[i].y - anchors[j].y),
-      });
-    }
-  }
-  delaunayEdges.sort((a, b) => a.len - b.len);
-  const crossCap = Math.min(8, Math.max(0, Math.floor(realStarCount / 4)));
-  let addedCross = 0;
-  for (const edge of delaunayEdges) {
-    if (addedCross >= crossCap) break;
-    const a = anchors[edge.i];
-    const b = anchors[edge.j];
-    let crosses = false;
-    for (const key of usedEdges) {
-      const [u, v] = key.split(':').map(Number);
-      if (u === edge.i || u === edge.j || v === edge.i || v === edge.j) continue;
-      if (segmentsCross(a, b, anchors[u], anchors[v])) {
-        crosses = true;
-        break;
-      }
-    }
-    if (crosses) continue;
-    addEdge(edge.i, edge.j, 0);
-    addedCross += 1;
+  for (const tri of rawTris) {
+    addEdge(tri.i, tri.j, 0);
+    addEdge(tri.j, tri.k, 0);
+    addEdge(tri.k, tri.i, 0);
   }
 
-  // Guarantee every living star is an exact depth-0 endpoint
-  for (let i = 0; i < realStarCount; i++) {
-    if (connectedAnchors.has(i)) continue;
+  for (let i = 0; i < anchors.length; i++) {
+    if (connected.has(i)) continue;
     let bestJ = -1;
     let bestD = Infinity;
     for (let j = 0; j < anchors.length; j++) {
@@ -821,57 +806,14 @@ export function buildKumbhakaFractal(
         bestJ = j;
       }
     }
-    if (bestJ >= 0) {
-      addEdge(i, bestJ, 0);
-    }
+    if (bestJ >= 0) addEdge(i, bestJ, 0);
   }
 
-  const subDepth = Math.min(3, 1 + holdTier);
-  const golden = 0.6180339887;
-  const subdivCap = Math.min(MAX_FRACTAL_SEGMENTS, segments.length + 280);
-  const seedBase = seed ^ 0x51f3;
-  const backbone = segments.filter((seg) => seg.depth === 0);
-  for (let e = 0; e < backbone.length && segments.length < subdivCap; e++) {
-    const edge = backbone[e];
-    const dx = edge.x2 - edge.x1;
-    const dy = edge.y2 - edge.y1;
-    const len = Math.hypot(dx, dy);
-    if (len < 16) continue;
-    const mx = (edge.x1 + edge.x2) * 0.5;
-    const my = (edge.y1 + edge.y2) * 0.5;
-    const nx = -dy / len;
-    const ny = dx / len;
-    const sign = seededUnit(seedBase, e) > 0.5 ? 1 : -1;
-    const disp = len * 0.11 * golden * sign;
-    const px = mx + nx * disp;
-    const py = my + ny * disp;
-    segments.push(
-      { x1: edge.x1, y1: edge.y1, x2: px, y2: py, depth: 1, order: edge.order },
-      { x1: px, y1: py, x2: edge.x2, y2: edge.y2, depth: 1, order: edge.order },
-    );
-    maxDepth = Math.max(maxDepth, 1);
-    if (subDepth >= 2 && segments.length < subdivCap) {
-      const qx = px + nx * disp * 0.55;
-      const qy = py + ny * disp * 0.55;
-      segments.push({ x1: px, y1: py, x2: qx, y2: qy, depth: 2, order: edge.order });
-      maxDepth = Math.max(maxDepth, 2);
-      if (subDepth >= 3 && segments.length < subdivCap) {
-        const rx = (px + qx) * 0.5 + nx * disp * 0.28;
-        const ry = (py + qy) * 0.5 + ny * disp * 0.28;
-        segments.push({ x1: qx, y1: qy, x2: rx, y2: ry, depth: 3, order: edge.order });
-        maxDepth = Math.max(maxDepth, 3);
-      }
-    }
-  }
-
-  // Build area-sorted FractalTriangle list for fair sky-wide allocation
-  const triangles: FractalTriangle[] = activeTris
+  const triangles: FractalTriangle[] = rawTris
     .map((t) => {
       const a = anchors[t.i];
       const b = anchors[t.j];
       const c = anchors[t.k];
-      const tx = (a.x + b.x + c.x) / 3;
-      const ty = (a.y + b.y + c.y) / 3;
       return {
         ax: a.x,
         ay: a.y,
@@ -880,159 +822,144 @@ export function buildKumbhakaFractal(
         cx: c.x,
         cy: c.y,
         area: triangleArea(a.x, a.y, b.x, b.y, c.x, c.y),
-        order: computeWavefrontOrder(tx, ty, cx, cy, maxRadius),
+        order: computeWavefrontOrder((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, cx, cy, maxRadius),
       };
     })
-    .filter((tr) => tr.area > 12)
-    .sort((a, b) => b.area - a.area);
+    .filter((tr) => tr.area > 12);
 
-  maxDepth = segments.reduce((deepest, seg) => Math.max(deepest, seg.depth), maxDepth);
-
-  // Breadth-first Sierpiński medial-triangle subdivision helper
-  const runSierpinski = (maxSubDepth: number, segCap: number) => {
-    let frontier: FractalTriangle[] = triangles;
-    for (let depth = 1; depth <= maxSubDepth && segments.length < segCap; depth++) {
-      const nextFrontier: FractalTriangle[] = [];
-      for (const tr of frontier) {
-        if (segments.length >= segCap) break;
-        if (tr.area < 60 || minSideLength(tr.ax, tr.ay, tr.bx, tr.by, tr.cx, tr.cy) < 12) {
-          continue;
-        }
-        const abx = (tr.ax + tr.bx) * 0.5;
-        const aby = (tr.ay + tr.by) * 0.5;
-        const bcx = (tr.bx + tr.cx) * 0.5;
-        const bcy = (tr.by + tr.cy) * 0.5;
-        const cax = (tr.cx + tr.ax) * 0.5;
-        const cay = (tr.cy + tr.ay) * 0.5;
-
-        const medial: readonly (readonly [number, number, number, number])[] = [
-          [abx, aby, bcx, bcy],
-          [bcx, bcy, cax, cay],
-          [cax, cay, abx, aby],
-        ];
-        for (const [x1, y1, x2, y2] of medial) {
-          if (segments.length >= segCap) break;
-          segments.push({ x1, y1, x2, y2, depth, order: tr.order });
-        }
-        if (depth <= 2) {
-          vertices.push(
-            { x: abx, y: aby, depth, order: tr.order },
-            { x: bcx, y: bcy, depth, order: tr.order },
-            { x: cax, y: cay, depth, order: tr.order },
-          );
-        }
-        maxDepth = Math.max(maxDepth, depth);
-
-        if (depth < maxSubDepth) {
-          const subArea = tr.area * 0.25;
-          nextFrontier.push(
-            { ax: tr.ax, ay: tr.ay, bx: abx, by: aby, cx: cax, cy: cay, area: subArea, order: tr.order },
-            { ax: abx, ay: aby, bx: tr.bx, by: tr.by, cx: bcx, cy: bcy, area: subArea, order: tr.order },
-            { ax: cax, ay: cay, bx: bcx, by: bcy, cx: tr.cx, cy: tr.cy, area: subArea, order: tr.order },
-          );
-        }
-      }
-      nextFrontier.sort((a, b) => b.area - a.area);
-      frontier = nextFrontier;
-    }
-  };
-
-  // Apollonian exact incircle + nested corner-tangent packing helper
-  const runApollonian = (circleCap: number, includeCorners: boolean) => {
-    for (const tr of triangles) {
-      if (circles.length >= circleCap) break;
-      const a = Math.hypot(tr.cx - tr.bx, tr.cy - tr.by);
-      const b = Math.hypot(tr.ax - tr.cx, tr.ay - tr.cy);
-      const c = Math.hypot(tr.bx - tr.ax, tr.by - tr.ay);
-      const perim = a + b + c;
-      if (perim <= 1e-3) continue;
-      const s = perim * 0.5;
-      const rIn = tr.area / s;
-      if (rIn < 5) continue;
-      const ix = (a * tr.ax + b * tr.bx + c * tr.cx) / perim;
-      const iy = (a * tr.ay + b * tr.by + c * tr.cy) / perim;
-
-      circles.push({ cx: ix, cy: iy, r: rIn, depth: 1, order: tr.order });
-      vertices.push({ x: ix, y: iy, depth: 1, order: tr.order });
-      maxDepth = Math.max(maxDepth, 1);
-
-      if (!includeCorners) continue;
-      const corners: readonly Point2D[] = [
-        { x: tr.ax, y: tr.ay },
-        { x: tr.bx, y: tr.by },
-        { x: tr.cx, y: tr.cy },
-      ];
-      for (const v of corners) {
-        if (circles.length >= circleCap) break;
-        const dV = Math.hypot(v.x - ix, v.y - iy);
-        if (dV <= rIn + 2) continue;
-        const kV = (dV - rIn) / (dV + rIn);
-        const r1 = rIn * kV;
-        if (r1 < 3) continue;
-        const c1x = v.x + kV * (ix - v.x);
-        const c1y = v.y + kV * (iy - v.y);
-        circles.push({ cx: c1x, cy: c1y, r: r1, depth: 2, order: tr.order });
-        maxDepth = Math.max(maxDepth, 2);
-
-        if (circles.length >= circleCap) break;
-        const r2 = r1 * kV;
-        if (r2 < 2.2) continue;
-        const c2x = v.x + kV * (c1x - v.x);
-        const c2y = v.y + kV * (c1y - v.y);
-        circles.push({ cx: c2x, cy: c2y, r: r2, depth: 3, order: tr.order });
-        maxDepth = Math.max(maxDepth, 3);
+  const nest = rawTris.length === 0 ? 1 : nestDepthFor(holdTier, rawTris.length);
+  for (const tri of rawTris) {
+    if (segments3.length >= MAX_FRACTAL_SEGMENTS) break;
+    let a: Point3D = { x: lifted[tri.i].x, y: lifted[tri.i].y, z: lifted[tri.i].z };
+    let b: Point3D = { x: lifted[tri.j].x, y: lifted[tri.j].y, z: lifted[tri.j].z };
+    let c: Point3D = { x: lifted[tri.k].x, y: lifted[tri.k].y, z: lifted[tri.k].z };
+    const order = computeWavefrontOrder(
+      (anchors[tri.i].x + anchors[tri.j].x + anchors[tri.k].x) / 3,
+      (anchors[tri.i].y + anchors[tri.j].y + anchors[tri.k].y) / 3,
+      cx,
+      cy,
+      maxRadius,
+    );
+    for (let depth = 1; depth <= nest && segments3.length + 3 <= MAX_FRACTAL_SEGMENTS; depth++) {
+      if (minSideLength(a.x, a.y, b.x, b.y, c.x, c.y) < 8) break;
+      const next = whirlpoolNextTriangle(a, b, c, WHIRLPOOL_TWIST);
+      a = next.a;
+      b = next.b;
+      c = next.c;
+      segments3.push(
+        { a, b, depth, order },
+        { a: b, b: c, depth, order },
+        { a: c, b: a, depth, order },
+      );
+      if (depth <= 3) {
+        vertices3.push(
+          { ...a, depth, order },
+          { ...b, depth, order },
+          { ...c, depth, order },
+        );
       }
     }
-  };
-
-  if (mode === 'sierpinski') {
-    runSierpinski(3, MAX_FRACTAL_SEGMENTS);
-  } else if (mode === 'pursuit') {
-    const budget = Math.max(0, MAX_FRACTAL_SEGMENTS - segments.length);
-    const pursuitSegs = evalPursuitSpiralSegments(triangles, 0.18, 6, budget);
-    for (const ps of pursuitSegs) {
-      segments.push(ps);
-      maxDepth = Math.max(maxDepth, ps.depth);
-    }
-  } else if (mode === 'apollonian') {
-    runSierpinski(1, Math.min(MAX_FRACTAL_SEGMENTS, segments.length + 120));
-    runApollonian(MAX_FRACTAL_CIRCLES, true);
-    dust = generateIfsDust(triangles, seed ^ 0x51a7, 340);
-    if (dust.length > 0) maxDepth = Math.max(maxDepth, 3);
-  } else {
-    // Tier 3+ ('hopf'): clean Sierpiński lattice + incircles + IFS dust + S¹ Hopf fiber rings
-    runSierpinski(2, Math.min(280, MAX_FRACTAL_SEGMENTS));
-    runApollonian(24, false);
-    dust = generateIfsDust(triangles, seed ^ 0x90f7, MAX_FRACTAL_DUST);
-    if (dust.length > 0) maxDepth = Math.max(maxDepth, 3);
-
-    const fiberCount = Math.min(MAX_HOPF_FIBERS, realCount);
-    const stride = realCount / Math.max(1, fiberCount);
-    for (let idx = 0; idx < fiberCount; idx++) {
-      const starIdx = Math.min(realCount - 1, Math.floor(idx * stride));
-      const st = anchors[starIdx];
-      const base = screenToHopfBase(st.x, st.y, w, h);
-      fibers.push({
-        theta: base.theta,
-        phi: base.phi,
-        depth: idx % 2 === 0 ? 1 : 2,
-        order: computeWavefrontOrder(st.x, st.y, cx, cy, maxRadius),
-      });
-    }
-    if (fibers.length > 0) maxDepth = Math.max(maxDepth, 2);
   }
 
-  return {
-    mode,
+  const dustCount = Math.min(
+    MAX_FRACTAL_DUST,
+    Math.max(300, 280 + anchors.length * 8),
+  );
+  const dust3 = generateStarIfsDust(
+    lifted.map((star) => ({ x: star.x, y: star.y, z: star.z })),
+    seed ^ 0x51a7,
+    dustCount,
+  );
+
+  const fractal: KumbhakaFractal = {
+    mode: 'whirlpool',
     holdTier,
+    segments: [],
+    vertices: [],
+    triangles,
+    circles: [],
+    dust: [],
+    fibers: [],
+    maxDepth: nest,
+    width: w,
+    height: h,
+    orbitMidZ,
+    lifted,
+    segments3,
+    vertices3,
+    dust3,
+  };
+  return projectKumbhakaFractal(fractal, 0);
+}
+
+/** Project the 3D hold mesh. orbitAngle 0 restores every star's spawn coordinate. */
+export function projectKumbhakaFractal(fractal: KumbhakaFractal, orbitAngle: number): KumbhakaFractal {
+  const angle = Number.isFinite(orbitAngle) ? orbitAngle : 0;
+  const project = (point: Point3D) =>
+    projectOrbitPoint(point, angle, fractal.width, fractal.height, fractal.orbitMidZ);
+
+  const segments: FractalSegment[] = fractal.segments3.map((seg) => {
+    const a = project(seg.a);
+    const b = project(seg.b);
+    return { x1: a.x, y1: a.y, x2: b.x, y2: b.y, depth: seg.depth, order: seg.order };
+  });
+  const vertices: FractalVertex[] = fractal.vertices3.map((vertex) => {
+    const p = project(vertex);
+    return { x: p.x, y: p.y, depth: vertex.depth, order: vertex.order };
+  });
+  const dust: FractalDustPoint[] = fractal.dust3.map((pt) => {
+    const p = project(pt);
+    return { x: p.x, y: p.y, depth: pt.depth, order: pt.order };
+  });
+
+  return {
+    ...fractal,
     segments,
     vertices,
-    triangles,
-    circles,
     dust,
-    fibers,
-    maxDepth,
   };
+}
+
+export function projectLiftedStars(
+  fractal: KumbhakaFractal,
+  orbitAngle: number,
+): Array<{ x: number; y: number }> {
+  return fractal.lifted.map((star) => {
+    const p = projectOrbitPoint(star, orbitAngle, fractal.width, fractal.height, fractal.orbitMidZ);
+    return { x: p.x, y: p.y };
+  });
+}
+
+/** Kept so older Hopf twinkle tests can still project a fiber ring. */
+export function evalPursuitSpiralSegments(
+  triangles: readonly FractalTriangle[],
+  ratio = WHIRLPOOL_TWIST,
+  maxLevels = 6,
+  maxSegments = 460,
+): FractalSegment[] {
+  if (triangles.length === 0 || maxSegments <= 0) return [];
+  const t = Math.max(0.15, Math.min(0.19, ratio));
+  const out: FractalSegment[] = [];
+  for (let level = 1; level <= maxLevels && out.length < maxSegments; level++) {
+    for (const tri of triangles) {
+      if (out.length >= maxSegments) break;
+      let a: Point3D = { x: tri.ax, y: tri.ay, z: 0 };
+      let b: Point3D = { x: tri.bx, y: tri.by, z: 0 };
+      let c: Point3D = { x: tri.cx, y: tri.cy, z: 0 };
+      for (let step = 0; step < level; step++) {
+        const next = whirlpoolNextTriangle(a, b, c, t);
+        a = next.a;
+        b = next.b;
+        c = next.c;
+      }
+      out.push(
+        { x1: a.x, y1: a.y, x2: b.x, y2: b.y, depth: level, order: tri.order },
+        { x1: b.x, y1: b.y, x2: c.x, y2: c.y, depth: level, order: tri.order },
+        { x1: c.x, y1: c.y, x2: a.x, y2: a.y, depth: level, order: tri.order },
+      );
+    }
+  }
+  return out;
 }
 
 /**

@@ -143,6 +143,10 @@ describe('NadiShodhana view', () => {
     expect(html).toContain('Begin');
     expect(html).toContain('Settings');
     expect(html).toContain('26 &amp; 2 deck');
+    expect(html).not.toContain('>Cards<');
+    expect(html).not.toContain('Jump to pose');
+    expect(html).not.toContain('Auto-Rotate');
+    expect(html).not.toContain('>Swap<');
     expect(html).toContain('Nadi');
     expect(html).toContain('Ujjayi');
     expect(html).not.toContain('Box');

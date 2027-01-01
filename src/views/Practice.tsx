@@ -8,9 +8,7 @@ import {
   compileClassTimeline,
   createClassAudioEngine,
   createWakeLock,
-  firstSetOnly,
   ladderProgram,
-  poseGridSeconds,
   segmentAtGlobalSec,
   sequenceFromProgram,
   snapshotAt,
@@ -27,7 +25,6 @@ import type {
 } from '../pacer';
 import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
-import { CardTrace } from '../components/CardTrace';
 import { DrawerSheet } from '../components/DrawerSheet';
 import { useStudioChrome } from '../components/StudioChromeContext';
 import { PoseFigure } from '../components/PoseFigure';
@@ -44,14 +41,12 @@ import type { BreathProbeMode } from '../sensors';
 import {
   buildSegmentSnapshots,
   clipSegmentsToDuration,
-  dateKeysForWindow,
   exportCardHitsJson,
   getAllCardHits,
   importCardHitsJson,
   localDateKey,
   nextUntouchedLabel,
   recordCardHit,
-  requestSessionReflection,
   summarizeDeck,
 } from '../storage';
 import {
@@ -136,39 +131,6 @@ function restorePrefs(): PracticePrefs {
   } catch {
     return { ...DEFAULT_PREFS };
   }
-}
-
-function formatCardTime(epochMs: number, showDate: boolean): string {
-  const d = new Date(epochMs);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (!showDate) return time;
-  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${time}`;
-}
-
-function formatCardDuration(sec: number): string {
-  const s = Math.max(0, Math.round(sec));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  return `${m}:${String(s % 60).padStart(2, '0')}`;
-}
-
-function compactHitSummary(hit: CardHit): string {
-  const parts: string[] = [];
-  if (hit.hrSummary) {
-    const rise = hit.hrSummary.peakBpm - hit.hrSummary.startBpm;
-    if (hit.hrSummary.recoveryDropBpm !== undefined && hit.hrSummary.recoveryDropBpm > 0) {
-      parts.push(`+${Math.max(0, rise)} peak · −${hit.hrSummary.recoveryDropBpm} rest`);
-    } else {
-      parts.push(`${hit.hrSummary.startBpm}→${hit.hrSummary.peakBpm}→${hit.hrSummary.endBpm} bpm`);
-    }
-  }
-  if (hit.breathSummary) {
-    parts.push(`~${hit.breathSummary.heardCount}/${hit.breathSummary.recommendedCount} br`);
-  }
-  if (parts.length === 0) {
-    parts.push(formatCardDuration(hit.durationSec));
-  }
-  return parts.join(' · ');
 }
 
 function dayIndex(): number {
@@ -273,15 +235,10 @@ export function Practice() {
 
   const [prefs, setPrefs] = useState<PracticePrefs>(restorePrefs);
   const [state, setState] = useState<PracticeState>('threshold');
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [cardRailOpen, setCardRailOpen] = useState(false);
   const [cardHits, setCardHits] = useState<CardHit[]>([]);
-  const [lastCheckoutRunId, setLastCheckoutRunId] = useState<string | null>(null);
-  const [expandedHitIds, setExpandedHitIds] = useState<Set<string>>(() => new Set());
   const [heartPaceLabel, setHeartPaceLabel] = useState<string | null>(null);
   const [transferMsg, setTransferMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const cardRailRef = useRef<HTMLElement>(null);
 
   const micActiveRef = useRef(sensors.micActive);
   micActiveRef.current = sensors.micActive;
@@ -297,19 +254,6 @@ export function Practice() {
     appliedKey.current = selectionKey;
     setSelection(parseSelection(selectionKey));
   }, [selectionKey, state]);
-
-  useEffect(() => {
-    if (!pickerOpen && !cardRailOpen) return;
-    const onEsc = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        setPickerOpen(false);
-        setCardRailOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onEsc);
-    return () => window.removeEventListener('keydown', onEsc);
-  }, [pickerOpen, cardRailOpen]);
 
   const cueGateRef = useRef(cueGateMic);
   cueGateRef.current = cueGateMic;
@@ -359,8 +303,6 @@ export function Practice() {
   const [loggedToast, setLoggedToast] = useState<string | null>(null);
   const [completedLabel, setCompletedLabel] = useState<string>('Practice complete');
   const [completedNextOrder, setCompletedNextOrder] = useState<number | null>(null);
-  const [reflectingId, setReflectingId] = useState<string | null>(null);
-  const [reflectErrors, setReflectErrors] = useState<Record<string, string>>({});
   const cardHitsRef = useRef<CardHit[]>([]);
 
   const engineRef = useRef<ClassAudioEngine | null>(null);
@@ -523,7 +465,6 @@ export function Practice() {
       const atSec = finalSec ?? tl.totalSec;
       logCompletedPosesAt(tl, atSec);
       setClockSec(atSec);
-      if (runIdRef.current) setLastCheckoutRunId(runIdRef.current);
       const isPartialLadder =
         runModeRef.current === 'ladder' &&
         ladderEndOrderRef.current !== null &&
@@ -683,7 +624,6 @@ export function Practice() {
       setLoggedToast(null);
       setClockSec(0);
       closeSheet();
-      setPickerOpen(false);
       setCompletedNextOrder(null);
 
       engine.updatePrefs({
@@ -816,13 +756,11 @@ export function Practice() {
           void recordCardHit(partialHit).catch(() => {});
           upsertHit(partialHit);
           setCardHits((prev) => [...prev, partialHit]);
-          setExpandedHitIds(new Set([partialHit.id]));
         }
       }
 
       engine.stop();
     }
-    if (runIdRef.current) setLastCheckoutRunId(runIdRef.current);
     resetPracticeBreathSession();
     clearToastTimer();
     setLoggedToast(null);
@@ -898,23 +836,6 @@ export function Practice() {
   const frontierPose = poses.find((p) => p.order === deckStats.frontierOrder) ?? poses[0];
   const nextUntouchedText = nextUntouchedLabel(frontierPose.order);
 
-  const previousHitById = useMemo(() => {
-    const byPose = new Map<string, CardHit[]>();
-    for (const hit of cardHits) {
-      const list = byPose.get(hit.poseId);
-      if (list) list.push(hit);
-      else byPose.set(hit.poseId, [hit]);
-    }
-    const map = new Map<string, CardHit>();
-    for (const list of byPose.values()) {
-      list.sort((a, b) => a.completedAt - b.completedAt || a.startedAt - b.startedAt);
-      for (let i = 1; i < list.length; i++) {
-        map.set(list[i].id, list[i - 1]);
-      }
-    }
-    return map;
-  }, [cardHits]);
-
   const windowCounts =
     prefs.coverageWindow === '7d' ? deckStats.weekCountByPoseId : deckStats.todayCountByPoseId;
   const windowTotalHits =
@@ -922,38 +843,7 @@ export function Practice() {
   const windowUniqueCards =
     prefs.coverageWindow === '7d' ? deckStats.weekUniqueCards : deckStats.todayUniqueCards;
 
-  const recentWindowHits = useMemo(() => {
-    const keys = new Set(dateKeysForWindow(prefs.coverageWindow));
-    return [...cardHits]
-      .filter((h) => h.poseOrder > 0 && keys.has(h.dateKey))
-      .sort((a, b) => b.completedAt - a.completedAt)
-      .slice(0, 20);
-  }, [cardHits, prefs.coverageWindow]);
-
   cardHitsRef.current = cardHits;
-
-  const handleReflectHit = useCallback(async (hit: CardHit, label: string) => {
-    setReflectingId(hit.id);
-    setReflectErrors((prev) => {
-      if (!(hit.id in prev)) return prev;
-      const next = { ...prev };
-      delete next[hit.id];
-      return next;
-    });
-    try {
-      const { note } = await requestSessionReflection(hit, cardHitsRef.current, label);
-      const updated: CardHit = { ...hit, reflection: note, reflectionAt: Date.now() };
-      await recordCardHit(updated).catch(() => {});
-      upsertHit(updated);
-      setCardHits((prev) => prev.map((h) => (h.id === hit.id ? updated : h)));
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Could not reach field-note reflection right now.';
-      setReflectErrors((prev) => ({ ...prev, [hit.id]: message }));
-    } finally {
-      setReflectingId((prev) => (prev === hit.id ? null : prev));
-    }
-  }, [upsertHit]);
 
   useEffect(() => {
     if (!inSession) return;
@@ -1020,21 +910,9 @@ export function Practice() {
   const liveHeartPreview =
     prefs.paceMode === 'heart' ? getHeartPhaseSec(prefs.heartBeatsPerPhase, 6) : null;
 
-  const hasCards = recentWindowHits.length > 0;
-  const showCardRail = hasCards && cardRailOpen;
-
-  const toggleExpandedHit = useCallback((id: string) => {
-    setExpandedHitIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
-
   return (
     <div className="page pr-page">
-      <div className="pr-layout" data-has-cards={showCardRail ? 'true' : undefined}>
+      <div className="pr-layout">
       <div className="pr-threshold">
         <div className="pr-disc" aria-hidden="true">
           <div className="pr-disc-ring" data-breath={restingBreath.phase} />
@@ -1104,14 +982,7 @@ export function Practice() {
                 aria-pressed={isSelected}
                 aria-label={pipLabel}
                 title={pipLabel}
-                onClick={() => {
-                  if (selection.kind === 'card' && selection.order === pose.order) {
-                    setSelection({ kind: 'none', order: null, sets: selection.sets });
-                    if (search) void navigate('/practice', { replace: true });
-                  } else {
-                    setSelection({ kind: 'card', order: pose.order, sets: selection.sets });
-                  }
-                }}
+                onClick={() => startFromCard(pose.order)}
               >
                 <span className="pr-stamp-bar" aria-hidden="true" />
               </button>
@@ -1138,38 +1009,8 @@ export function Practice() {
             <button
               type="button"
               className="pr-quiet-toggle"
-              aria-expanded={pickerOpen}
-              onClick={() => {
-                setPickerOpen((v) => !v);
-                if (settingsOpen) closeSheet();
-              }}
-            >
-              Jump to pose
-            </button>
-            {hasCards && (
-              <button
-                type="button"
-                className="pr-quiet-toggle"
-                aria-expanded={showCardRail}
-                onClick={() => {
-                  setCardRailOpen((open) => {
-                    const next = !open;
-                    if (next && expandedHitIds.size === 0 && recentWindowHits[0]) {
-                      setExpandedHitIds(new Set([recentWindowHits[0].id]));
-                    }
-                    return next;
-                  });
-                }}
-              >
-                Cards
-              </button>
-            )}
-            <button
-              type="button"
-              className="pr-quiet-toggle"
               aria-expanded={settingsOpen}
               onClick={() => {
-                setPickerOpen(false);
                 if (settingsOpen) closeSheet();
                 else openSheet('practice-settings');
               }}
@@ -1178,84 +1019,6 @@ export function Practice() {
             </button>
           </div>
         </div>
-
-        {pickerOpen && (
-          <section className="pr-popover pr-picker" aria-label="Jump to pose or ladder">
-            {frontierPose && (
-              <div className="pr-picker-frontier">
-                <button
-                  type="button"
-                  className="pr-picker-start"
-                  onClick={() => startFromCard(frontierPose.order)}
-                >
-                  <span className="pr-picker-frontier-tag">Next untouched</span>
-                  <span className="pr-picker-order">
-                    {String(frontierPose.order).padStart(2, '0')}
-                  </span>
-                  <span className="pr-picker-name">{shortPoseName(frontierPose)}</span>
-                </button>
-                {frontierPose.order >= 2 && (
-                  <button
-                    type="button"
-                    className="pr-picker-ladder"
-                    aria-label={`Run 1 to ${frontierPose.order}`}
-                    onClick={() => startLadder(frontierPose.order)}
-                  >
-                    1 → {frontierPose.order}
-                  </button>
-                )}
-              </div>
-            )}
-            <ul className="pr-picker-list">
-              {poses.map((pose) => {
-                const todayCount = deckStats.todayCountByPoseId[pose.id] ?? 0;
-                const effectivePose = prefs.sets === 1 ? firstSetOnly(pose) : pose;
-                const approxMin = Math.max(1, Math.round(poseGridSeconds(effectivePose, prefs.pace) / 60));
-                return (
-                  <li
-                    key={pose.id}
-                    className="pr-picker-item"
-                    data-touched={todayCount > 0 ? 'true' : undefined}
-                  >
-                    <button
-                      type="button"
-                      className="pr-picker-start"
-                      onClick={() => startFromCard(pose.order)}
-                    >
-                      <span className="pr-picker-order">{String(pose.order).padStart(2, '0')}</span>
-                      <span className="pr-picker-name">{shortPoseName(pose)}</span>
-                      <span className="pr-picker-meta">
-                        {todayCount > 0 ? 'touched' : 'untouched'} · ~{approxMin}m
-                      </span>
-                    </button>
-                    {pose.order >= 2 && (
-                      <button
-                        type="button"
-                        className="pr-picker-ladder"
-                        aria-label={`Run 1 to ${pose.order}`}
-                        onClick={() => startLadder(pose.order)}
-                      >
-                        1 → {pose.order}
-                      </button>
-                    )}
-                    <Link className="pr-picker-guide" to={`/pose/${pose.id}`}>
-                      Guide
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-            <div className="pr-picker-foot">
-              <button
-                type="button"
-                className="pr-secondary-btn"
-                onClick={() => launchProgram(SHORT_CLASS, { mode: 'class', sets: 1 })}
-              >
-                Short class (8 poses)
-              </button>
-            </div>
-          </section>
-        )}
 
         <DrawerSheet
           open={settingsOpen}
@@ -1500,101 +1263,6 @@ export function Practice() {
           </div>
         </DrawerSheet>
       </div>
-
-      {showCardRail && (
-        <aside ref={cardRailRef} className="pr-card-rail" aria-label="Completed pose cards">
-          <div className="pr-rail-head">
-            <span className="pr-rail-title">
-              {prefs.coverageWindow === '7d' ? 'Last 7 days' : 'Today'}
-            </span>
-            <span className="pr-rail-head-right">
-              <span className="pr-rail-count">
-                {recentWindowHits.length} card{recentWindowHits.length === 1 ? '' : 's'}
-              </span>
-              <button
-                type="button"
-                className="pr-rail-close"
-                aria-label="Hide cards"
-                onClick={() => setCardRailOpen(false)}
-              >
-                ×
-              </button>
-            </span>
-          </div>
-          <div className="pr-rail-list">
-            {recentWindowHits.map((hit) => {
-              const pose = poses.find((p) => p.id === hit.poseId);
-              const name = pose ? shortPoseName(pose) : `Card ${hit.poseOrder}`;
-              const label = `#${hit.poseOrder} ${name}`;
-              const isExpanded = expandedHitIds.has(hit.id);
-              const isJustLogged = lastCheckoutRunId !== null && hit.runId === lastCheckoutRunId;
-              const statusText =
-                hit.completed === false
-                  ? hit.plannedDurationSec && hit.plannedDurationSec > hit.durationSec
-                    ? `Partial · ${formatCardDuration(hit.durationSec)} / ${formatCardDuration(hit.plannedDurationSec)}`
-                    : `Partial · ${formatCardDuration(hit.durationSec)}`
-                  : 'Complete';
-
-              return (
-                <article
-                  key={hit.id}
-                  className="pr-hit-card"
-                  data-just-logged={isJustLogged ? 'true' : undefined}
-                >
-                  <button
-                    type="button"
-                    className="pr-hit-card-btn"
-                    aria-expanded={isExpanded}
-                    onClick={() => toggleExpandedHit(hit.id)}
-                  >
-                    <div className="pr-hit-card-top">
-                      <span className="pr-hit-card-left">
-                        <span className="pr-hit-order">{String(hit.poseOrder).padStart(2, '0')}</span>
-                        <span className="pr-hit-name">{name}</span>
-                      </span>
-                      <span className="pr-hit-status" data-partial={hit.completed === false ? 'true' : undefined}>
-                        {statusText}
-                      </span>
-                    </div>
-                    <div className="pr-hit-card-sub">
-                      <span className="pr-hit-metrics">{compactHitSummary(hit)}</span>
-                      <span className="pr-hit-time">
-                        {formatCardTime(hit.completedAt, prefs.coverageWindow === '7d')} {isExpanded ? '▾' : '▸'}
-                      </span>
-                    </div>
-                  </button>
-                  {isExpanded && (
-                    <div className="pr-hit-card-body">
-                      <CardTrace
-                        hit={hit}
-                        previousHit={previousHitById.get(hit.id)}
-                        allHits={cardHits}
-                        label={label}
-                        showDate={prefs.coverageWindow === '7d'}
-                        onReflect={() => void handleReflectHit(hit, label)}
-                        reflecting={reflectingId === hit.id}
-                        reflectError={reflectErrors[hit.id] ?? null}
-                      />
-                      <div className="pr-hit-actions">
-                        <button
-                          type="button"
-                          className="pr-hit-action-btn"
-                          onClick={() => startFromCard(hit.poseOrder, hit.sets)}
-                        >
-                          Redo
-                        </button>
-                        <Link className="pr-hit-action-link" to={`/pose/${hit.poseId}`}>
-                          Guide
-                        </Link>
-                      </div>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        </aside>
-      )}
       </div>
 
       {inSession &&

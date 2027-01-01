@@ -1,5 +1,5 @@
+import { chordForBreath } from './chordEngine';
 import {
-  chordForBreath,
   isChordToneHz,
   midiToHz,
   quantizeHzToChord,
@@ -12,8 +12,8 @@ export const STAR_PLUCK_MIN_HZ = 600;
 export const STAR_PLUCK_MAX_HZ = 2400;
 export const STAR_DECAY_MIN_SEC = 0.25;
 export const STAR_DECAY_MAX_SEC = 0.5;
-export const PAD_MIN_HZ = 250;
-export const PAD_MAX_HZ = 900;
+export const PAD_MIN_HZ = 130;
+export const PAD_MAX_HZ = 440;
 export const BASS_MAX_HZ = 180;
 
 export type ArrangementTier = 'early' | 'mid' | 'deep';
@@ -76,25 +76,12 @@ export function starPluckFor(
     pan: Math.max(-0.7, Math.min(0.7, (star.nx - 0.5) * 1.3)),
     velocity: 0.28 + Math.max(0, Math.min(1, star.nurtured)) * 0.32,
     decaySec,
-    shimmer: tier === 'deep',
+    shimmer: tier === 'mid' || tier === 'deep',
   };
 }
 
 export function bassPulseHz(chord: UjjayiChord): number {
   return quantizeHzToChord(midiToHz(36 + chord.rootPc), chord, 55, BASS_MAX_HZ - 1);
-}
-
-export function padVoicingHz(chord: UjjayiChord): number[] {
-  const raw = [chord.rootPc, chord.pitchClasses[1], chord.fifthPc, chord.pitchClasses[3]].map(
-    (pc) => midiToHz(60 + pc),
-  );
-  return raw.map((hz) => quantizeHzToChord(hz, chord, PAD_MIN_HZ, PAD_MAX_HZ));
-}
-
-export function arpNotesHz(chord: UjjayiChord): number[] {
-  return chord.pitchClasses.map((pc) =>
-    quantizeHzToChord(midiToHz(67 + pc), chord, STAR_PLUCK_MIN_HZ, 1400),
-  );
 }
 
 export function assertPluckOnChord(pluck: StarPluck, breathIndex: number): boolean {

@@ -5,13 +5,13 @@ import {
   buildKumbhakaFractal,
   computeTrailStrength,
   evalHopfStarTwinkle,
-  evalPursuitSpiralSegments,
   fnv1a32,
   fractalBackboneRgb,
   fractalBranchRgb,
   fractalInversionAmount,
   hopfAngularVelocity,
-  projectHopfFiberRing,
+  projectKumbhakaFractal,
+  projectLiftedStars,
   seededUnit,
   stepHoldCharge,
   stepSparkles,
@@ -21,7 +21,6 @@ import {
   writePracticeBreathStars,
 } from './practiceBreathSession';
 import type {
-  FractalCircle,
   FractalSegment,
   KumbhakaFractal,
   SparkleDissolve,
@@ -371,6 +370,7 @@ export function BreathSparkles({
     let activeFractal: KumbhakaFractal | null = null;
     let fractalPhaseKey = '';
     let fractalHoldTier = -1;
+    let fractalStarCount = -1;
     let lastConstellationSig = '';
     let raf = 0;
     let lastTime = performance.now();
@@ -506,35 +506,57 @@ export function BreathSparkles({
 
       // Compute the real-time fractal anchored directly on the living stars at Kumbhaka onset
       const holdKey = p.phaseKey ?? 'hold';
-      if ((p.active || p.persistHold) && p.plannedPhase === 'hold') {
-        if (activeFractal === null || fractalPhaseKey !== holdKey || fractalHoldTier !== activeHoldTier) {
+      if ((p.active || p.persistHold) && (p.plannedPhase === 'hold' || holdCharge > 0.005)) {
+        if (
+          activeFractal === null ||
+          fractalPhaseKey !== holdKey ||
+          fractalHoldTier !== activeHoldTier ||
+          fractalStarCount !== particles.length
+        ) {
           activeFractal = buildKumbhakaFractal(particles, {
             width: dimW,
             height: dimH,
-            seed: fnv1a32(`fractal:${holdKey}:${activeHoldTier}`),
+            seed: fnv1a32(`fractal:${holdKey}:${activeHoldTier}:${particles.length}`),
             holdTier: activeHoldTier,
           });
           fractalPhaseKey = holdKey;
           fractalHoldTier = activeHoldTier;
+          fractalStarCount = particles.length;
         }
       } else if (holdCharge <= 0.005) {
         activeFractal = null;
         fractalPhaseKey = '';
+        fractalStarCount = -1;
       }
 
-      // Stars sit calmly at their true coordinates (0 px off fractal vertices during Kumbhaka)
-      const renderedStars = particles.map((m) => ({
+      const orbitAngle = prefersReduced
+        ? 0
+        : holdCharge * Math.sin(animTimeSec * 0.22) * 0.26;
+      const drawnFractal =
+        activeFractal && holdCharge > 0.01
+          ? projectKumbhakaFractal(activeFractal, orbitAngle)
+          : null;
+      const projectedStars =
+        activeFractal && holdCharge > 0.01 && activeFractal.lifted.length === particles.length
+          ? projectLiftedStars(activeFractal, orbitAngle)
+          : null;
+
+      // Spawn seats stay fixed while breathing; the hold orbit eases back to those seats.
+      const renderedStars = particles.map((m, idx) => ({
         m,
         key: m.seatKey ?? `legacy:${m.colorIdx}:${m.twinklePhase.toFixed(4)}`,
-        drawX: m.x,
-        drawY: m.y,
+        drawX: projectedStars?.[idx]?.x ?? m.x,
+        drawY: projectedStars?.[idx]?.y ?? m.y,
         seed: starSeedOf(m),
       }));
 
       // Notify Pure Star Orchestra whenever constellation topology changes
       if (p.onConstellationChange) {
-        const sig = renderedStars
-          .map((rs) => `${rs.key}:${Math.round(rs.drawX / 16)},${Math.round(rs.drawY / 16)}`)
+        const sig = particles
+          .map((m, idx) => {
+            const key = m.seatKey ?? `legacy:${m.colorIdx}:${m.twinklePhase.toFixed(4)}`;
+            return `${key}:${Math.round(m.x / 16)},${Math.round(m.y / 16)}:${idx}`;
+          })
           .join('|');
         if (sig !== lastConstellationSig) {
           lastConstellationSig = sig;
@@ -636,89 +658,62 @@ export function BreathSparkles({
         }
       }
 
-      // Layer 1.5: Progressive holdTier Kumbhaka fractal with wavefront reveal
-      if (activeFractal && holdCharge > 0.01) {
+      // Layer 1.5: 3D whirlpool mesh projected from the lifted star cluster
+      if (drawnFractal && holdCharge > 0.01) {
         const inversionT = fractalInversionAmount(p.solarize ?? 0);
         const shimmer = 0.5 + 0.5 * Math.sin(animTimeSec * 2.4);
-        const depthStarts: readonly number[] = [0.0, 0.22, 0.52, 0.88];
-        const depthMaxAlphas: readonly number[] = [0.24, 0.18, 0.13, 0.09];
         const invBoost = darkCoreT > 0.45 ? 1.22 : 1.0;
+        const visibleNest = Math.max(1, Math.round(1 + holdCharge * Math.max(0, drawnFractal.maxDepth - 1)));
 
-        const revealBucket = (depth: number, order: number): number => {
-          const d = Math.max(0, Math.min(3, depth));
-          const reveal = clamp01((holdCharge - (depthStarts[d] + order * 0.28)) / 0.34);
-          if (reveal <= 0.02) return 0;
-          return Math.min(4, Math.max(1, Math.ceil(reveal * 4)));
-        };
-
-        // Choose live Hopf-breathing pursuit spirals on tier 1, static segments otherwise
-        const segSource: readonly FractalSegment[] =
-          activeFractal.mode === 'pursuit'
-            ? [
-                ...activeFractal.segments.filter((s) => s.depth === 0),
-                ...evalPursuitSpiralSegments(
-                  activeFractal.triangles,
-                  0.15 + 0.055 * Math.sin(hopfPsi),
-                  6,
-                  460,
-                ),
-              ]
-            : activeFractal.segments;
-
-        ctx.lineWidth = 1;
-        // Batched segment strokes grouped by (depth, quantized reveal bucket)
-        const segBuckets: FractalSegment[][][] = Array.from({ length: 4 }, () => [[], [], [], []]);
-        for (const seg of segSource) {
-          const b = revealBucket(seg.depth, seg.order);
-          if (b === 0) continue;
-          const d = Math.max(0, Math.min(3, seg.depth));
-          segBuckets[d][b - 1].push(seg);
+        const segBuckets = new Map<number, FractalSegment[]>();
+        for (const seg of drawnFractal.segments) {
+          if (seg.depth > visibleNest) continue;
+          const list = segBuckets.get(seg.depth);
+          if (list) list.push(seg);
+          else segBuckets.set(seg.depth, [seg]);
         }
-        for (let d = 0; d < 4; d++) {
-          for (let b = 0; b < 4; b++) {
-            const list = segBuckets[d][b];
-            if (list.length === 0) continue;
-            const segAlpha = Math.min(0.48, ((b + 1) / 4) * depthMaxAlphas[d] * invBoost * (1 + holdCharge * 0.35));
-            const sample = list[0];
-            const angle = Math.atan2(sample.y2 - sample.y1, sample.x2 - sample.x1);
-            const fRgb =
-              d === 0
-                ? fractalBackboneRgb(
-                    inversionT,
-                    0.35 + 0.45 * shimmer,
-                    theme.fractalGoldRgb,
-                    theme.fractalGoldHiRgb,
-                    theme.fractalBlueDeepRgb,
-                    theme.fractalBlueHiRgb,
-                  )
-                : fractalBranchRgb(
-                    inversionT,
-                    d,
-                    angle,
-                    shimmer,
-                    theme.fractalBlueMidRgb,
-                    theme.fractalBlueHiRgb,
-                  );
-            ctx.strokeStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${segAlpha.toFixed(3)})`;
-            ctx.lineWidth = d === 0 ? 1.15 + holdCharge * 0.35 : 1;
-            ctx.beginPath();
-            for (const seg of list) {
-              ctx.moveTo(Math.round(seg.x1) + 0.5, Math.round(seg.y1) + 0.5);
-              ctx.lineTo(Math.round(seg.x2) + 0.5, Math.round(seg.y2) + 0.5);
-            }
-            ctx.stroke();
+        for (const [depth, list] of segBuckets) {
+          const depthFade = depth === 0 ? 1 : Math.max(0.28, 1 - depth * 0.055);
+          const segAlpha = Math.min(
+            0.52,
+            (depth === 0 ? 0.28 : 0.16) * depthFade * invBoost * (0.55 + holdCharge * 0.7),
+          );
+          const sample = list[0];
+          const angle = Math.atan2(sample.y2 - sample.y1, sample.x2 - sample.x1);
+          const fRgb =
+            depth === 0
+              ? fractalBackboneRgb(
+                  inversionT,
+                  0.35 + 0.45 * shimmer,
+                  theme.fractalGoldRgb,
+                  theme.fractalGoldHiRgb,
+                  theme.fractalBlueDeepRgb,
+                  theme.fractalBlueHiRgb,
+                )
+              : fractalBranchRgb(
+                  inversionT,
+                  depth,
+                  angle,
+                  shimmer,
+                  theme.fractalBlueMidRgb,
+                  theme.fractalBlueHiRgb,
+                );
+          ctx.strokeStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${segAlpha.toFixed(3)})`;
+          ctx.lineWidth = depth === 0 ? 1.15 + holdCharge * 0.45 : 1;
+          ctx.beginPath();
+          for (const seg of list) {
+            ctx.moveTo(seg.x1, seg.y1);
+            ctx.lineTo(seg.x2, seg.y2);
           }
+          ctx.stroke();
         }
 
-        // Faint 1×1 fractal vertex glints revealing sub-fractal nodes
-        for (const v of activeFractal.vertices) {
-          const b = revealBucket(v.depth, v.order);
-          if (b === 0) continue;
-          const d = Math.max(0, Math.min(3, v.depth));
-          const vAlpha = Math.min(0.55, ((b + 1) / 4) * depthMaxAlphas[d] * invBoost * 1.45);
+        for (const v of drawnFractal.vertices) {
+          if (v.depth > visibleNest) continue;
+          const vAlpha = Math.min(0.5, 0.22 * invBoost * holdCharge);
           const fRgb = fractalBranchRgb(
             inversionT,
-            d,
+            v.depth,
             v.x * 0.01,
             shimmer,
             theme.fractalBlueMidRgb,
@@ -728,93 +723,18 @@ export function BreathSparkles({
           ctx.fillRect(Math.round(v.x), Math.round(v.y), 1, 1);
         }
 
-        // Apollonian tangent circles batched by (depth, reveal bucket)
-        if (activeFractal.circles.length > 0) {
-          const circBuckets: FractalCircle[][][] = Array.from({ length: 4 }, () => [[], [], [], []]);
-          for (const c of activeFractal.circles) {
-            const b = revealBucket(c.depth, c.order);
-            if (b === 0) continue;
-            const d = Math.max(0, Math.min(3, c.depth));
-            circBuckets[d][b - 1].push(c);
-          }
-          for (let d = 0; d < 4; d++) {
-            for (let b = 0; b < 4; b++) {
-              const list = circBuckets[d][b];
-              if (list.length === 0) continue;
-              const cAlpha = Math.min(0.42, ((b + 1) / 4) * depthMaxAlphas[d] * invBoost * 1.05);
-              const fRgb = fractalBranchRgb(
-                inversionT,
-                d,
-                animTimeSec,
-                shimmer,
-                theme.fractalBlueMidRgb,
-                theme.fractalBlueHiRgb,
-              );
-              ctx.strokeStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${cAlpha.toFixed(3)})`;
-              ctx.beginPath();
-              for (const c of list) {
-                ctx.moveTo(c.cx + c.r, c.cy);
-                ctx.arc(c.cx, c.cy, c.r, 0, Math.PI * 2);
-              }
-              ctx.stroke();
-            }
-          }
-        }
-
-        // IFS Chaos Game 1×1 pixel dust crystallizing inside triangular hulls
-        if (activeFractal.dust.length > 0) {
-          for (const pt of activeFractal.dust) {
-            const b = revealBucket(pt.depth, pt.order);
-            if (b === 0) continue;
-            const d = Math.max(0, Math.min(3, pt.depth));
-            const dustAlpha = Math.min(0.46, ((b + 1) / 4) * depthMaxAlphas[d] * invBoost * 2.1);
-            const fRgb = fractalBranchRgb(
-              inversionT,
-              d,
-              pt.x * 0.02,
-              shimmer,
-              theme.fractalBlueMidRgb,
-              theme.fractalBlueHiRgb,
-            );
-            ctx.fillStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${dustAlpha.toFixed(3)})`;
-            ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 1, 1);
-          }
-        }
-
-        // Tier 3+: Projected S¹ Hopf Villarceau fiber rings with traveling phase bead
-        if (activeFractal.fibers.length > 0) {
-          for (const fiber of activeFractal.fibers) {
-            const b = revealBucket(fiber.depth, fiber.order);
-            if (b === 0) continue;
-            const reveal = (b / 4);
-            const ring = projectHopfFiberRing(fiber, hopfPsi, { width: dimW, height: dimH });
-            if (ring.points.length < 3) continue;
-            const depthCue = clamp01(0.55 + ring.avgZ * 0.35);
-            const rAlpha = Math.min(0.38, reveal * 0.22 * depthCue * invBoost);
-            const fRgb = fractalBackboneRgb(
-              inversionT,
-              shimmer,
-              theme.fractalGoldRgb,
-              theme.fractalGoldHiRgb,
-              theme.fractalBlueDeepRgb,
-              theme.fractalBlueHiRgb,
-            );
-            ctx.strokeStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${rAlpha.toFixed(3)})`;
-            ctx.beginPath();
-            ctx.moveTo(ring.points[0].x, ring.points[0].y);
-            for (let i = 1; i < ring.points.length; i++) {
-              ctx.lineTo(ring.points[i].x, ring.points[i].y);
-            }
-            ctx.closePath();
-            ctx.stroke();
-
-            if (reveal > 0.35) {
-              const beadCol = deepIridescentRgb(hopfPsi + fiber.phi, darkCoreT);
-              const beadAlpha = Math.min(0.88, reveal * 0.65 * depthCue);
-              ctx.fillStyle = `rgba(${beadCol[0]}, ${beadCol[1]}, ${beadCol[2]}, ${beadAlpha.toFixed(3)})`;
-              ctx.fillRect(Math.round(ring.bead.x - 1), Math.round(ring.bead.y - 1), 2, 2);
-            }
-          }
+        const dustAlpha = Math.min(0.42, 0.08 + holdCharge * 0.28);
+        for (const pt of drawnFractal.dust) {
+          const fRgb = fractalBranchRgb(
+            inversionT,
+            pt.depth,
+            pt.x * 0.02,
+            shimmer,
+            theme.fractalBlueMidRgb,
+            theme.fractalBlueHiRgb,
+          );
+          ctx.fillStyle = `rgba(${fRgb[0]}, ${fRgb[1]}, ${fRgb[2]}, ${dustAlpha.toFixed(3)})`;
+          ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 1, 1);
         }
       }
 

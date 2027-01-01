@@ -31,23 +31,17 @@ import {
   createUjjayiEngine,
   createWakeLock,
   isWalkBeatsPerBreath,
-  migrateSoundscapeId,
-  migrateSoundscapePref,
   nadiHapticPattern,
-  nextSwapSoundscape,
   pranayamaMeta,
   recordNadiOutcome,
-  resolveSessionSoundscape,
+  SIGNATURE_SOUNDSCAPE_ID,
   songStageLabel,
-  soundscapeLabel,
-  soundscapeUsesHum,
   syncMediaSession,
   vibratePattern,
   walkBeatRatioLabel,
   walkPhaseSec,
   WALK_BEATS_PER_BREATH,
   WALK_DEFAULT_BEATS,
-  SOUNDSCAPE_IDS,
 } from '../pacer';
 import type {
   DubSynth,
@@ -57,8 +51,6 @@ import type {
   NadiStep,
   PranayamaKind,
   SongArcState,
-  SoundscapeId,
-  SoundscapePref,
   StarVoiceInput,
   UjjayiEngine,
   WakeLock,
@@ -145,13 +137,9 @@ interface NadiPrefs {
   drumOn: boolean;
   orchestraOn: boolean;
   breathToneOn: boolean;
-  vocalsOn: boolean;
   drumVolume: number;
   orchestraVolume: number;
   breathToneVolume: number;
-  vocalsVolume: number;
-  soundscapePref: SoundscapePref;
-  lastAutoSoundscape: SoundscapeId | null;
   walkPaceEpoch: 2;
 }
 
@@ -181,13 +169,9 @@ const DEFAULT_PREFS: NadiPrefs = {
   drumOn: true,
   orchestraOn: true,
   breathToneOn: true,
-  vocalsOn: true,
   drumVolume: 0.7,
   orchestraVolume: 0.7,
   breathToneVolume: 0.7,
-  vocalsVolume: 0.7,
-  soundscapePref: 'auto',
-  lastAutoSoundscape: null,
   walkPaceEpoch: 2,
 };
 
@@ -247,13 +231,9 @@ function restorePrefs(): NadiPrefs {
       drumOn: p.drumOn !== false,
       orchestraOn: p.orchestraOn !== false,
       breathToneOn: p.breathToneOn !== false,
-      vocalsOn: p.vocalsOn !== false,
       drumVolume: clampVolume(p.drumVolume, 0.7),
       orchestraVolume: clampVolume(p.orchestraVolume, 0.7),
       breathToneVolume: clampVolume(p.breathToneVolume, 0.7),
-      vocalsVolume: clampVolume(p.vocalsVolume, 0.7),
-      soundscapePref: migrateSoundscapePref(p.soundscapePref),
-      lastAutoSoundscape: migrateSoundscapeId(p.lastAutoSoundscape),
       walkPaceEpoch: 2,
     };
   } catch {
@@ -377,13 +357,8 @@ export function NadiShodhana() {
   const breathNonBreathRef = useRef(false);
   const songArcRef = useRef<SongArcState>(createSongArcState());
   const [songArc, setSongArc] = useState<SongArcState>(createSongArcState);
-  const sessionSoundscapeRef = useRef<SoundscapeId>('lush-chops');
-  const [sessionSoundscape, setSessionSoundscape] = useState<SoundscapeId>('lush-chops');
-  const pendingSoundscapeRef = useRef<SoundscapeId | null>(null);
   const cycleHeardRef = useRef(false);
   const cycleClearRef = useRef(false);
-  const humAmplitudeRef = useRef(0);
-  const humHzRef = useRef<number | null>(null);
   const lastArcRoundRef = useRef(1);
   const verdictRef = useRef(createPhaseVerdictState());
   const [phaseVerdict, setPhaseVerdict] = useState<SparkleSync>('neutral');
@@ -681,19 +656,10 @@ export function NadiShodhana() {
         snrDb: frame.snrDb,
         neuralTopLabel: frame.neuralVerdict?.topLabel,
       });
-      const humMode =
-        prefsRef.current.pranayama === 'ujjayi' && soundscapeUsesHum(sessionSoundscapeRef.current);
+      const humMode = prefsRef.current.pranayama === 'ujjayi';
       breathNonBreathRef.current = Boolean(
         (frame.nonBreathRejected || timbreMismatch || neuralNonBreath) && !(humMode && humNow.humming),
       );
-      if (humMode && humNow.humming) {
-        humAmplitudeRef.current = humNow.amplitude;
-        if (typeof frame.centroidHz === 'number' && Number.isFinite(frame.centroidHz)) {
-          humHzRef.current = frame.centroidHz;
-        }
-      } else if (frame.liveState === 'quiet') {
-        humAmplitudeRef.current *= 0.82;
-      }
       if (!runningRef.current) return;
       if (
         prefsRef.current.pranayama === 'ujjayi' &&
@@ -1037,7 +1003,7 @@ export function NadiShodhana() {
           : {}),
         ...(prefsRef.current.pranayama === 'ujjayi'
           ? {
-              soundscapeId: sessionSoundscapeRef.current,
+              soundscapeId: SIGNATURE_SOUNDSCAPE_ID,
               peakStage: songArcRef.current.peakStage,
             }
           : {}),
@@ -1068,12 +1034,9 @@ export function NadiShodhana() {
     setCompletedSummary(null);
     songArcRef.current = createSongArcState();
     setSongArc(songArcRef.current);
-    pendingSoundscapeRef.current = null;
     cycleHeardRef.current = false;
     cycleClearRef.current = false;
     lastArcRoundRef.current = 1;
-    humAmplitudeRef.current = 0;
-    humHzRef.current = null;
     setHeartPaceNote(null);
     const p = overridePrefs ?? prefsRef.current;
     if (overridePrefs) {
@@ -1343,22 +1306,11 @@ export function NadiShodhana() {
         setSessionTargetRounds(target);
         if (walking) resetWalkTrack();
         if (p.pranayama === 'ujjayi') {
-          const resolved = resolveSessionSoundscape(p.soundscapePref, p.lastAutoSoundscape);
-          sessionSoundscapeRef.current = resolved.id;
-          setSessionSoundscape(resolved.id);
-          pendingSoundscapeRef.current = null;
-          if (p.soundscapePref === 'auto') {
-            const nextPrefs = { ...p, lastAutoSoundscape: resolved.nextAuto };
-            prefsRef.current = nextPrefs;
-            setPrefs(nextPrefs);
-          }
           songArcRef.current = createSongArcState();
           setSongArc(songArcRef.current);
           cycleHeardRef.current = false;
           cycleClearRef.current = false;
           lastArcRoundRef.current = 1;
-          humAmplitudeRef.current = 0;
-          humHzRef.current = null;
         }
         sessionStartedAtRef.current = Date.now();
         sessionHrRef.current = [];
@@ -1539,19 +1491,14 @@ export function NadiShodhana() {
           steadyBreaths: songArc.consecutiveClear,
           stage: songArc.stage,
           breakdown: pausedMid || songArc.brokenDown,
-          soundscapeId: sessionSoundscape,
-          humAmplitude: humAmplitudeRef.current,
-          humHz: humHzRef.current,
           stars: starVoicesRef.current,
           mixer: {
             drums: prefs.drumVolume,
             orchestra: prefs.orchestraVolume,
             breath: prefs.breathToneVolume,
-            vocals: prefs.vocalsVolume,
             drumsOn: prefs.drumOn,
             orchestraOn: prefs.orchestraOn && dubSynthEnabled,
             breathOn: prefs.breathToneOn,
-            vocalsOn: prefs.vocalsOn,
           },
         });
       } else {
@@ -1591,15 +1538,12 @@ export function NadiShodhana() {
     prefs.drumOn,
     prefs.orchestraOn,
     prefs.breathToneOn,
-    prefs.vocalsOn,
     prefs.drumVolume,
     prefs.orchestraVolume,
     prefs.breathToneVolume,
-    prefs.vocalsVolume,
     prefs.outdoorWalk,
     prefs.walkBeatsPerBreath,
     songArc,
-    sessionSoundscape,
     elapsedSec,
     completedSummary,
     sensors.hrStatus,
@@ -1616,20 +1560,10 @@ export function NadiShodhana() {
 
   useEffect(() => {
     const humOn =
-      prefs.pranayama === 'ujjayi' &&
-      (running || (elapsedSec > 0 && completedSummary === null)) &&
-      soundscapeUsesHum(sessionSoundscape);
+      prefs.pranayama === 'ujjayi' && (running || (elapsedSec > 0 && completedSummary === null));
     setAcceptExhaleHum(humOn);
     return () => setAcceptExhaleHum(false);
-  }, [
-    prefs.pranayama,
-    running,
-    elapsedSec,
-    completedSummary,
-    sessionSoundscape,
-    sensors.micActive,
-    setAcceptExhaleHum,
-  ]);
+  }, [prefs.pranayama, running, elapsedSec, completedSummary, sensors.micActive, setAcceptExhaleHum]);
 
   useEffect(() => {
     if (prefs.pranayama !== 'ujjayi') return;
@@ -1647,11 +1581,6 @@ export function NadiShodhana() {
     if (!running || prefs.pranayama !== 'ujjayi') return;
     if (snap.round === lastArcRoundRef.current) return;
     if (snap.round > lastArcRoundRef.current) {
-      if (pendingSoundscapeRef.current) {
-        sessionSoundscapeRef.current = pendingSoundscapeRef.current;
-        setSessionSoundscape(pendingSoundscapeRef.current);
-        pendingSoundscapeRef.current = null;
-      }
       if (micActiveRef.current) {
         const synced = verdictRef.current.verdict !== 'counter';
         if (cycleHeardRef.current && cycleClearRef.current && synced) {
@@ -2088,35 +2017,6 @@ export function NadiShodhana() {
                   >
                     Breath Tones {prefs.breathToneOn ? 'On' : 'Off'}
                   </button>
-                  <button
-                    type="button"
-                    aria-pressed={prefs.vocalsOn}
-                    onClick={() => setPrefs((p) => ({ ...p, vocalsOn: !p.vocalsOn }))}
-                  >
-                    Vocals / Arp {prefs.vocalsOn ? 'On' : 'Off'}
-                  </button>
-                </div>
-                <div className="ns-field">
-                  <span className="ns-field-label">Soundscape</span>
-                  <div className="ns-pills" role="group" aria-label="Soundscape">
-                    <button
-                      type="button"
-                      aria-pressed={prefs.soundscapePref === 'auto'}
-                      onClick={() => setPrefs((p) => ({ ...p, soundscapePref: 'auto' }))}
-                    >
-                      Auto-Rotate
-                    </button>
-                    {SOUNDSCAPE_IDS.map((id) => (
-                      <button
-                        key={id}
-                        type="button"
-                        aria-pressed={prefs.soundscapePref === id}
-                        onClick={() => setPrefs((p) => ({ ...p, soundscapePref: id }))}
-                      >
-                        {soundscapeLabel(id)}
-                      </button>
-                    ))}
-                  </div>
                 </div>
                 <label className="ns-note">
                   Drum Beat
@@ -2154,19 +2054,6 @@ export function NadiShodhana() {
                     value={prefs.breathToneVolume}
                     onChange={(event) =>
                       setPrefs((p) => ({ ...p, breathToneVolume: Number(event.target.value) }))
-                    }
-                  />
-                </label>
-                <label className="ns-note">
-                  Vocals / Arp
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={prefs.vocalsVolume}
-                    onChange={(event) =>
-                      setPrefs((p) => ({ ...p, vocalsVolume: Number(event.target.value) }))
                     }
                   />
                 </label>
@@ -2312,39 +2199,8 @@ export function NadiShodhana() {
               </p>
             </div>
 
-            {prefs.pranayama === 'ujjayi' && (running || (elapsedSec > 0 && !completedSummary) || !completedSummary) && (
-              <div className="ns-soundscape-live">
-                <p className="ns-soundscape-chip">
-                  {soundscapeLabel(
-                    running || elapsedSec > 0
-                      ? sessionSoundscape
-                      : prefs.soundscapePref === 'auto'
-                        ? resolveSessionSoundscape('auto', prefs.lastAutoSoundscape).id
-                        : prefs.soundscapePref,
-                  )}
-                  {running || elapsedSec > 0 ? ` · ${songStageLabel(songArc.stage)}` : ''}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const current =
-                      running || elapsedSec > 0
-                        ? sessionSoundscape
-                        : prefs.soundscapePref === 'auto'
-                          ? resolveSessionSoundscape('auto', prefs.lastAutoSoundscape).id
-                          : prefs.soundscapePref;
-                    const next = nextSwapSoundscape(current);
-                    if (running || elapsedSec > 0) pendingSoundscapeRef.current = next;
-                    else {
-                      sessionSoundscapeRef.current = next;
-                      setSessionSoundscape(next);
-                      setPrefs((p) => ({ ...p, soundscapePref: next }));
-                    }
-                  }}
-                >
-                  Swap
-                </button>
-              </div>
+            {prefs.pranayama === 'ujjayi' && (running || (elapsedSec > 0 && !completedSummary)) && (
+              <p className="ns-soundscape-chip">{songStageLabel(songArc.stage)}</p>
             )}
 
             {walkingNow && (running || elapsedSec > 0) && !completedSummary && (
