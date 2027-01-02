@@ -5,6 +5,7 @@ import { Practice } from './views/Practice';
 import { PoseDetail } from './views/PoseDetail';
 import { NotFound } from './views/NotFound';
 import { SensorsSheet } from './components/SensorsSheet';
+import { SetupWizardHost } from './components/SetupWizard';
 import { StatsSheet } from './components/StatsSheet';
 import { ActivitySettingsProvider } from './components/ActivitySettingsContext';
 import { StudioChromeProvider, useStudioChrome } from './components/StudioChromeContext';
@@ -121,6 +122,7 @@ export default function App() {
           </Routes>
         </main>
         <SensorsSheet />
+        <SetupWizardHost />
         <StatsSheet />
         </ActivitySettingsProvider>
       </StudioChromeProvider>

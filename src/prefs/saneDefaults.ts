@@ -9,6 +9,9 @@ export const PRACTICE_LEGACY_STORAGE_KEY = 'bikram-practice-v2';
 export const SENSORS_STORAGE_KEY = 'bikram-sensors-v1';
 export const DUB_SYNTH_KEY = 'bikram-dub-synth-v1';
 export const CUE_GATE_STORAGE_KEY = 'bikram-cue-gate-v1';
+export const SETUP_WIZARD_ELIGIBILITY_KEY = 'bikram-setup-wizard-eligibility-v1';
+const FINGERPRINT_STORAGE_KEY = 'bikram-breath-fingerprint-v1';
+const JOURNAL_STORAGE_KEY = 'yoga-journal-v1';
 
 export type CueGateMode = 'auto' | 'on' | 'off';
 export type MicCategory = 'earbud' | 'built-in';
@@ -80,7 +83,37 @@ function writeJson(key: string, value: unknown): void {
  * Apply the unified sane defaults once. Later explicit changes stay put
  * because the epoch flag is written after the first pass.
  */
+function storageHas(key: string): boolean {
+  try {
+    return localStorage.getItem(key) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Record whether this browser is a fresh install before the sane-default
+ * migration writes preference keys. Returning installs keep their history.
+ */
+export function captureSetupWizardEligibility(): void {
+  try {
+    if (localStorage.getItem(SETUP_WIZARD_ELIGIBILITY_KEY)) return;
+    const returning =
+      storageHas(SANE_DEFAULTS_EPOCH_KEY) ||
+      storageHas(FINGERPRINT_STORAGE_KEY) ||
+      storageHas(NADI_STORAGE_KEY) ||
+      storageHas(PRACTICE_STORAGE_KEY) ||
+      storageHas(PRACTICE_LEGACY_STORAGE_KEY) ||
+      storageHas(SENSORS_STORAGE_KEY) ||
+      storageHas(JOURNAL_STORAGE_KEY);
+    localStorage.setItem(SETUP_WIZARD_ELIGIBILITY_KEY, returning ? 'returning' : 'fresh');
+  } catch {
+    // storage optional
+  }
+}
+
 export function applySaneDefaultsMigration(): boolean {
+  captureSetupWizardEligibility();
   try {
     if (localStorage.getItem(SANE_DEFAULTS_EPOCH_KEY) === String(SANE_DEFAULTS_EPOCH)) {
       return false;
@@ -151,4 +184,14 @@ export function saveCueGateMode(mode: CueGateMode): void {
   } catch {
     // storage optional
   }
+}
+
+/** Restore sane defaults without touching breath calibration, logs, or the setup flag. */
+export function resetToSaneDefaults(): void {
+  try {
+    localStorage.removeItem(SANE_DEFAULTS_EPOCH_KEY);
+  } catch {
+    return;
+  }
+  applySaneDefaultsMigration();
 }

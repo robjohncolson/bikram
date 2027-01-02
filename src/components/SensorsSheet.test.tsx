@@ -13,6 +13,14 @@ const activityState: {
   practice: null,
 };
 
+const sensorState: {
+  breathFingerprint: { micCategory: 'earbud' | 'built-in' } | null;
+  micSource: string;
+} = {
+  breathFingerprint: null,
+  micSource: 'built-in',
+};
+
 vi.mock('../sensors', () => ({
   useSensors: () => ({
     btSupported: true,
@@ -24,14 +32,14 @@ vi.mock('../sensors', () => ({
     disconnectHr: () => {},
     micActive: false,
     micLabel: '',
-    micSource: 'built-in',
+    micSource: sensorState.micSource,
     micError: '',
-    availableMics: [],
+    availableMics: [{ deviceId: 'mic-1', label: 'Built-in mic' }],
     preferredMicId: '',
     refreshMics: async () => [],
     toggleMic: async () => {},
     selectMic: async () => {},
-    breathFingerprint: null,
+    breathFingerprint: sensorState.breathFingerprint,
     startMic: async () => {},
     subscribeBreathFrames: () => () => {},
     saveBreathFingerprint: () => {},
@@ -129,63 +137,89 @@ const practiceBridge = {
   transferMsg: null,
 };
 
-function renderSheet(): string {
+function renderSheet(advancedOpen = false): string {
   return renderToStaticMarkup(
     <MemoryRouter>
-      <SensorsSheet />
+      <SensorsSheet advancedOpen={advancedOpen} />
     </MemoryRouter>,
   );
 }
 
-describe('unified Settings sheet', () => {
+describe('compact Settings sheet', () => {
   beforeEach(() => {
     activityState.screen = 'nadi';
     activityState.nadi = nadiBridge;
     activityState.practice = null;
+    sensorState.breathFingerprint = null;
+    sensorState.micSource = 'built-in';
   });
 
-  it('shows Nadi controls only on the Nadi screen and drops retired controls', () => {
-    const html = renderSheet();
-    expect(html).toContain('Settings');
+  it('shows three Nadi rows and hides secondary controls until Advanced opens', () => {
+    const html = renderSheet(false);
+    expect(html).toContain('Sensors &amp; Setup');
     expect(html).toContain('Connect HR');
-    expect(html).toContain('Calibrate My Breath (10s)');
-    expect(html).toContain('Star synth On');
-    expect(html).toContain('Noisy Room Filter (YAMNet)');
+    expect(html).toContain('Setup / Calibrate');
+    expect(html).toContain('Default detector');
+    expect(html).toContain('Breath / Hold');
+    expect(html).toContain('6:6:6');
     expect(html).toContain('Noisy Room Filter Off');
-    expect(html).toContain('Nadi Shodhana');
-    expect(html).toContain('Kumbhaka hold');
-    expect(html).toContain('Stereo chimes stay on');
-    expect(html).not.toContain('Ujjayi / Outdoor Walk');
-    expect(html).not.toContain('26 &amp; 2');
+    expect(html).toContain('Advanced ▸');
+    expect(html).not.toContain('Drum Beat');
+    expect(html).not.toContain('Star Orchestra');
+    expect(html).not.toContain('Star Synth');
+    expect(html).not.toContain('Cue-Gate Auto');
+    expect(html).not.toContain('Breath microphone');
+    expect(html).not.toContain('Reset Breath Calibration');
+    expect(html).not.toContain('Reset to Sane Defaults');
+    expect(html).not.toContain('Calibrate My Breath (10s)');
     expect(html).not.toContain('Reconnect Powerbeats');
     expect(html).not.toContain('Swap in/out');
-    expect(html).not.toContain('Swap In/Out');
   });
 
-  it('shows Ujjayi controls only on the Ujjayi screen', () => {
+  it('badges a saved headset calibration on the daily sheet', () => {
+    sensorState.breathFingerprint = { micCategory: 'earbud' };
+    sensorState.micSource = 'unknown';
+    const html = renderSheet(false);
+    expect(html).toContain('Calibrated · headset');
+    expect(html).not.toContain('Default detector');
+  });
+
+  it('shows the Ujjayi pace stepper and hides the mixer until Advanced opens', () => {
     activityState.screen = 'ujjayi';
     activityState.nadi = { ...nadiBridge, pranayama: 'ujjayi' };
-    const html = renderSheet();
-    expect(html).toContain('Ujjayi / Outdoor Walk');
-    expect(html).toContain('Drum Beat');
-    expect(html).toContain('Ujjayi breath count');
-    expect(html).toContain('Ujjayi hold');
-    expect(html).not.toContain('Nadi Shodhana');
-    expect(html).not.toContain('26 &amp; 2');
+    const closed = renderSheet(false);
+    expect(closed).toContain('3:3');
+    expect(closed).toContain('4:4');
+    expect(closed).toContain('5:5');
+    expect(closed).toContain('6:6');
+    expect(closed).not.toContain('Breath / Hold');
+    expect(closed).not.toContain('Drum Beat');
+    expect(closed).not.toContain('Outdoor Walk');
+
+    const open = renderSheet(true);
+    expect(open).toContain('Drum Beat');
+    expect(open).toContain('Star Orchestra');
+    expect(open).toContain('Breath Tones');
+    expect(open).toContain('Star Synth On');
   });
 
-  it('shows 26 & 2 controls only on the practice screen', () => {
+  it('shows Narration Voice on 26 & 2 and hides overrides until Advanced opens', () => {
     activityState.screen = 'practice';
     activityState.nadi = null;
     activityState.practice = practiceBridge;
-    const html = renderSheet();
-    expect(html).toContain('26 &amp; 2');
-    expect(html).toContain('1 set');
-    expect(html).toContain('Last 7 days');
-    expect(html).toContain('Swell');
-    expect(html).toContain('Narration On');
-    expect(html).toContain('Narration Off');
-    expect(html).not.toContain('Nadi Shodhana');
-    expect(html).not.toContain('Ujjayi / Outdoor Walk');
+    const closed = renderSheet(false);
+    expect(closed).toContain('Narration Voice On');
+    expect(closed).not.toContain('1 set');
+    expect(closed).not.toContain('Last 7 days');
+    expect(closed).not.toContain('Swell');
+
+    const open = renderSheet(true);
+    expect(open).toContain('1 set');
+    expect(open).toContain('Last 7 days');
+    expect(open).toContain('Swell');
+    expect(open).toContain('Cue-Gate Auto');
+    expect(open).toContain('Breath microphone');
+    expect(open).toContain('Reset Breath Calibration');
+    expect(open).toContain('Reset to Sane Defaults');
   });
 });

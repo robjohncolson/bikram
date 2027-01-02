@@ -10,6 +10,7 @@ import './BreathCalibration.css';
 
 export interface BreathCalibrationProps {
   tone?: 'surface' | 'stage';
+  hideReset?: boolean;
 }
 
 function frameEnergy(frame: {
@@ -25,7 +26,7 @@ function frameEnergy(frame: {
   return null;
 }
 
-export function BreathCalibration({ tone = 'surface' }: BreathCalibrationProps) {
+export function BreathCalibration({ tone = 'surface', hideReset = false }: BreathCalibrationProps) {
   const sensors = useSensors();
   const { startMic, subscribeBreathFrames, saveBreathFingerprint, clearBreathFingerprint } = sensors;
   const [phase, setPhase] = useState<'idle' | 'quiet' | 'breath' | 'done'>('idle');
@@ -126,7 +127,7 @@ export function BreathCalibration({ tone = 'surface' }: BreathCalibrationProps) 
         <button type="button" className="bc-btn" onClick={() => void begin()}>
           {profile ? 'Recalibrate' : 'Calibrate My Breath (10s)'}
         </button>
-        {profile && (
+        {profile && !hideReset && (
           <button
             type="button"
             className="bc-link-btn"
