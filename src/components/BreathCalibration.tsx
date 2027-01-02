@@ -39,6 +39,7 @@ export function BreathCalibration({ tone = 'surface', hideReset = false }: Breat
 
   const micCategory = sensors.micSource === 'earbud' ? 'earbud' : 'built-in';
   const profile = sensors.breathFingerprint;
+  const statusCategory = profile?.micCategory ?? micCategory;
 
   useEffect(() => {
     if (phase !== 'quiet' && phase !== 'breath') return;
@@ -122,7 +123,7 @@ export function BreathCalibration({ tone = 'surface', hideReset = false }: Breat
 
   return (
     <div className="bc-wrap" data-tone={tone}>
-      <p className="bc-status">{fingerprintStatusLabel(profile, micCategory)}</p>
+      <p className="bc-status">{fingerprintStatusLabel(profile, statusCategory)}</p>
       <div className="bc-row">
         <button type="button" className="bc-btn" onClick={() => void begin()}>
           {profile ? 'Recalibrate' : 'Calibrate My Breath (10s)'}
