@@ -89,7 +89,7 @@ describe('personal 7-band breath fingerprint', () => {
     expect(bandSnr(breath, profile.quietMean, profile.quietVar)).toBeGreaterThan(profile.threshold);
   });
 
-  it('accepts a spectrally shifted single-nostril breath and a strong broadband SNR override', () => {
+  it('accepts a spectrally shifted single-nostril breath and a strong active-band SNR override', () => {
     const profile = buildBreathFingerprintProfile(
       'earbud',
       [quiet, quiet, quiet, quiet],
@@ -101,7 +101,7 @@ describe('personal 7-band breath fingerprint', () => {
     expect(shifted.cosineSim).toBeGreaterThanOrEqual(FINGERPRINT_COSINE_MIN);
     expect(shifted.matched).toBe(true);
 
-    const overrideFrame = [0.35, 0.3, 0.28, 0.04, 0.03, 0.04, 0.05];
+    const overrideFrame = [0.02, 0.02, 0.03, 0.08, 0.03, 0.03, 0.5];
     const overridden = matchBreathFingerprint(overrideFrame, profile, { flatness: 0.42, crestFactor: 2.1 });
     expect(overridden.cosineSim).toBeLessThan(FINGERPRINT_COSINE_MIN);
     expect(overridden.snr).toBeGreaterThan(profile.threshold * 2.4);

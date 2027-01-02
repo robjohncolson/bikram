@@ -1,7 +1,12 @@
 import { NEURAL_NONBREATH_CONFIDENCE } from './neuralBreathClassifier';
 import type { NeuralAudioVerdict, NeuralBreathClassifier } from './neuralBreathClassifier';
 import { detectExhaleHum, isYamnetSpeechLabel } from './humDetect';
-import { matchBreathFingerprint } from './breathFingerprint';
+import {
+  CALIBRATION_WARMUP_SEC,
+  UNCALIBRATED_SNR_MIN,
+  matchBreathFingerprint,
+  matchUncalibratedBreath,
+} from './breathFingerprint';
 import type { BreathFingerprintProfile } from './breathFingerprint';
 
 export type BreathProbeMode = 'standard' | 'pulse';
@@ -35,6 +40,9 @@ export interface BreathSpectralFeatures {
   crestFactor?: number;
   /** Optional on-device neural audio classifier verdict (YAMNet). */
   neuralVerdict?: NeuralAudioVerdict;
+  acousticSnr?: number;
+  breathThreshold?: number;
+  calibrationMatchPct?: number;
 }
 
 export interface CalibrationSample {
@@ -90,6 +98,13 @@ export interface BreathDetectorFrame {
   neuralVerdict?: NeuralAudioVerdict;
   /** True when tonal chime, voiced speech/music, sharp impulse, or neural non-breath rejected this frame. */
   nonBreathRejected?: boolean;
+  /** Live acoustic SNR used by the breath meter. */
+  acousticSnr?: number;
+  /** Threshold tick for the breath meter, in the same SNR units as acousticSnr. */
+  breathThreshold?: number;
+  /** Personal fingerprint cosine match, 0–100, when a calibration is loaded. */
+  calibrationMatchPct?: number;
+  detectorState?: 'Silent' | 'Breath' | 'Vetoed';
   calibrating: boolean;
   liveState: BreathLiveState;
   confidence: BreathProbeConfidence;
@@ -171,6 +186,23 @@ const MAX_PAIR_GAP_SEC = 6.0;
 const PULSE_REFRACTORY_SEC = 0.42;
 const DEFAULT_CENTROID_SPLIT_HZ = 1350;
 const CONTRAST_OVERRIDE_SCORE = 2.2;
+
+/** YAMNet may only veto a frame the acoustic detector already accepted. */
+export function yamnetVetoesBreath(verdict?: NeuralAudioVerdict | null): boolean {
+  return (
+    verdict?.label === 'non-breath' && verdict.confidence >= NEURAL_NONBREATH_CONFIDENCE
+  );
+}
+
+export function finalBreathDetected(
+  acousticBreathDetected: boolean,
+  yamnetEnabled: boolean,
+  verdict?: NeuralAudioVerdict | null,
+): boolean {
+  if (!acousticBreathDetected) return false;
+  if (!yamnetEnabled) return true;
+  return !yamnetVetoesBreath(verdict);
+}
 
 function confidenceFor(snrDb: number, floorDb: number): BreathProbeConfidence {
   if (floorDb >= -28) return 'noisy';
@@ -752,8 +784,9 @@ export function createBreathDetector(
 
       if (calibrating) {
         if (calStartSec === null) calStartSec = tSec;
-        calSamples.push(levelDb);
-        floorDb = percentile(calSamples, 0.35);
+        const warmedUp = calibrationSec < 2 || tSec - calStartSec >= CALIBRATION_WARMUP_SEC;
+        if (warmedUp) calSamples.push(levelDb);
+        if (calSamples.length > 0) floorDb = percentile(calSamples, 0.35);
         if (tSec - calStartSec >= calibrationSec && calSamples.length >= 2) {
           calibrating = false;
         }
@@ -806,21 +839,24 @@ export function createBreathDetector(
           neuralTopLabel: spectral?.neuralVerdict?.topLabel,
         }).humming;
       const isNeuralNonBreath =
-        spectral?.neuralVerdict?.label === 'non-breath' &&
-        spectral.neuralVerdict.confidence >= NEURAL_NONBREATH_CONFIDENCE &&
-        !(humBreath && !isYamnetSpeechLabel(spectral.neuralVerdict.topLabel));
+        yamnetVetoesBreath(spectral?.neuralVerdict) &&
+        !(humBreath && !isYamnetSpeechLabel(spectral?.neuralVerdict?.topLabel ?? ''));
       const isRoadRumble =
         floorDb >= RUMBLE_FLOOR_DB &&
         spectral?.centroidHz !== undefined &&
         spectral.centroidHz < RUMBLE_MAX_CENTROID_HZ &&
         spectral?.highLowRatioDb !== undefined &&
         spectral.highLowRatioDb < RUMBLE_MAX_HIGHLOW_DB;
-      const isRejectedNonBreath =
+      const acousticRejected =
         ((isTonal || isVoiced) && !humBreath) ||
         isImpulse ||
-        isNeuralNonBreath ||
         isRoadRumble ||
         spectral?.fingerprintRejected === true;
+      const neuralVeto =
+        yamnetVetoesBreath(spectral?.neuralVerdict) &&
+        !(humBreath && !isYamnetSpeechLabel(spectral?.neuralVerdict?.topLabel ?? ''));
+      // Acoustic detection is mandatory. YAMNet may only veto a frame that already passed it.
+      const isRejectedNonBreath = acousticRejected || neuralVeto;
       const adaptFloor = () => {
         const rate = levelDb < floorDb ? 0.04 : 0.004;
         floorDb += rate * (levelDb - floorDb);
@@ -960,6 +996,13 @@ export function createBreathDetector(
       const displaySnr = Math.max(0, levelDb - floorDb);
       const confidence = confidenceFor(Math.max(displaySnr, peakSessionSnrDb * 0.8), floorDb);
 
+      const breathing = liveState === 'inhaling' || liveState === 'exhaling' || liveState === 'pulse';
+      const detectorState: BreathDetectorFrame['detectorState'] = breathing
+        ? 'Breath'
+        : neuralVeto && !acousticRejected && snrDb >= enterDb
+          ? 'Vetoed'
+          : 'Silent';
+
       return {
         levelDb,
         floorDb,
@@ -973,6 +1016,10 @@ export function createBreathDetector(
         crestFactor: spectral?.crestFactor,
         neuralVerdict: spectral?.neuralVerdict,
         nonBreathRejected: isRejectedNonBreath,
+        acousticSnr: spectral?.acousticSnr ?? displaySnr,
+        breathThreshold: spectral?.breathThreshold ?? enterDb,
+        calibrationMatchPct: spectral?.calibrationMatchPct,
+        detectorState,
         calibrating: false,
         liveState,
         confidence,
@@ -1267,6 +1314,23 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
         const track = stream.getAudioTracks()[0];
+        const opened = track?.getSettings?.() ?? {};
+        if (
+          track &&
+          (opened.echoCancellation === true ||
+            opened.noiseSuppression === true ||
+            opened.autoGainControl === true)
+        ) {
+          try {
+            await track.applyConstraints({
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+            });
+          } catch {
+            // Some headset drivers ignore a second constraint pass.
+          }
+        }
         const settings = track?.getSettings?.() ?? {};
 
         const Ctor =
@@ -1345,19 +1409,26 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
             analyser.fftSize,
             floorBandPower,
           );
+          const fingerprintMatch = activeFingerprint
+            ? matchBreathFingerprint(analysis.rawBandPower, activeFingerprint, {
+                flatness: analysis.spectral.flatness,
+                crestFactor,
+              })
+            : floorBandPower
+              ? matchUncalibratedBreath(analysis.rawBandPower, floorBandPower)
+              : null;
           const spectral = {
             ...analysis.spectral,
             bandEnergy: [...analysis.rawBandPower],
             harmonicity,
             crestFactor,
             neuralVerdict,
-            fingerprintRejected:
-              activeFingerprint && !neuralClassifier
-                ? !matchBreathFingerprint(analysis.rawBandPower, activeFingerprint, {
-                    flatness: analysis.spectral.flatness,
-                    crestFactor,
-                  }).matched
-                : false,
+            fingerprintRejected: fingerprintMatch ? !fingerprintMatch.matched : false,
+            acousticSnr: fingerprintMatch?.snr,
+            breathThreshold: activeFingerprint?.threshold ?? UNCALIBRATED_SNR_MIN,
+            calibrationMatchPct: activeFingerprint
+              ? Math.round(Math.max(0, fingerprintMatch?.cosineSim ?? 0) * 100)
+              : undefined,
           };
           const rawLevelDb = analysis.bandLevelDb ?? timeLevelDb;
           if (smoothLevelDb === null) {
@@ -1370,8 +1441,10 @@ export function createMicBreathProbe(callbacks: MicBreathProbeCallbacks = {}): M
           const frame = detector.push(tSec, smoothLevelDb, spectral);
 
           if (frame.calibrating) {
-            for (let b = 0; b < BREATH_BAND_COUNT; b++) {
-              calBandSamples[b].push(analysis.rawBandPower[b]);
+            if (tSec >= CALIBRATION_WARMUP_SEC) {
+              for (let b = 0; b < BREATH_BAND_COUNT; b++) {
+                calBandSamples[b].push(analysis.rawBandPower[b]);
+              }
             }
           } else if (!floorBandPower) {
             floorBandPower = calBandSamples.map((samples) =>

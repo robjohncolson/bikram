@@ -49,6 +49,8 @@ vi.mock('../sensors', () => ({
     neuralError: '',
     neuralTopLabel: '',
     setNeuralEnabled: async () => {},
+    breathMeterEnabled: false,
+    setBreathMeterEnabled: () => {},
     activeEntropySources: ['crypto'],
   }),
 }));
@@ -171,6 +173,7 @@ describe('compact Settings sheet', () => {
     expect(html).not.toContain('Breath microphone');
     expect(html).not.toContain('Reset Breath Calibration');
     expect(html).not.toContain('Reset to Sane Defaults');
+    expect(html).not.toContain('Show Breath Meter');
     expect(html).not.toContain('Calibrate My Breath (10s)');
     expect(html).not.toContain('Reconnect Powerbeats');
     expect(html).not.toContain('Swap in/out');
@@ -221,5 +224,6 @@ describe('compact Settings sheet', () => {
     expect(open).toContain('Breath microphone');
     expect(open).toContain('Reset Breath Calibration');
     expect(open).toContain('Reset to Sane Defaults');
+    expect(open).toContain('Show Breath Meter Off');
   });
 });

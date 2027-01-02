@@ -49,6 +49,8 @@ export {
   classifyWithProfile,
   classifyWithProfileConfidence,
   createBreathDetector,
+  finalBreathDetected,
+  yamnetVetoesBreath,
   listAudioInputs,
   createMicBreathProbe,
 } from './breathProbe';
@@ -57,9 +59,11 @@ export type { BreathFingerprintProfile } from './breathFingerprint';
 export {
   CALIBRATION_QUIET_SEC,
   CALIBRATION_TOTAL_SEC,
+  CALIBRATION_WARMUP_SEC,
   FINGERPRINT_COSINE_MIN,
   buildBreathFingerprintProfile,
   matchBreathFingerprint,
+  matchUncalibratedBreath,
   loadFingerprintMap,
   saveFingerprintProfile,
   clearFingerprintProfile,

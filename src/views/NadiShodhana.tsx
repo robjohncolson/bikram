@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { BreathMeter } from '../components/BreathMeter';
 import { BreathSparkles } from '../components/BreathSparkles';
 import { HyperbolicTree } from '../components/HyperbolicTree';
 import { WalkPocket } from '../components/WalkPocket';
@@ -2160,6 +2161,7 @@ export function NadiShodhana() {
           )}
         </footer>
       </div>
+      <BreathMeter active={sensors.micActive} />
       {pocketOpen && walkingNow && running && (
         <WalkPocket
           bpm={sensors.hrStatus === 'connected' ? sensors.liveBpm : null}

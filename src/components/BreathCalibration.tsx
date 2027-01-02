@@ -3,6 +3,7 @@ import { useSensors } from '../sensors';
 import {
   CALIBRATION_QUIET_SEC,
   CALIBRATION_TOTAL_SEC,
+  CALIBRATION_WARMUP_SEC,
   buildBreathFingerprintProfile,
   fingerprintStatusLabel,
 } from '../sensors/breathFingerprint';
@@ -49,7 +50,7 @@ export function BreathCalibration({ tone = 'surface', hideReset = false }: Breat
       const t = (performance.now() - startedAtRef.current) / 1000;
       setElapsed(t);
       if (t < CALIBRATION_QUIET_SEC) {
-        quietRef.current.push(energy);
+        if (t >= CALIBRATION_WARMUP_SEC) quietRef.current.push(energy);
         if (phaseRef.current !== 'quiet') setPhase('quiet');
         return;
       }

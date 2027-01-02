@@ -53,6 +53,15 @@ import { applySaneDefaultsMigration, micCategoryFromLabel } from '../prefs/saneD
 import type { MicCategory } from '../prefs/saneDefaults';
 
 const STORAGE_KEY = 'bikram-sensors-v1';
+const BREATH_METER_KEY = 'bikram-breath-meter-v1';
+
+function loadBreathMeterEnabled(): boolean {
+  try {
+    return localStorage.getItem(BREATH_METER_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 const PROFILE_STORAGE_KEY = 'bikram-breath-profile-v1';
 const PROFILES_STORAGE_KEY = 'bikram-breath-profiles-v2';
 
@@ -112,6 +121,8 @@ export interface SensorsContextValue {
   neuralError: string;
   neuralTopLabel: string;
   setNeuralEnabled(on: boolean): Promise<void>;
+  breathMeterEnabled: boolean;
+  setBreathMeterEnabled(on: boolean): void;
 
   entropy: PhysicalEntropySource;
   activeEntropySources: EntropySourceKind[];
@@ -164,6 +175,8 @@ const DEFAULT_VALUE: SensorsContextValue = {
   neuralError: '',
   neuralTopLabel: '',
   setNeuralEnabled: async () => {},
+  breathMeterEnabled: false,
+  setBreathMeterEnabled: () => {},
   entropy: FALLBACK_ENTROPY,
   activeEntropySources: ['crypto'],
   subscribeHrPackets: () => NOOP_UNSUB,
@@ -310,6 +323,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
   const [neuralStatus, setNeuralStatus] = useState<NeuralClassifierStatus>('off');
   const [neuralError, setNeuralError] = useState('');
   const [neuralTopLabel, setNeuralTopLabel] = useState('');
+  const [breathMeterEnabled, setBreathMeterEnabledState] = useState(loadBreathMeterEnabled);
   const neuralEnabledRef = useRef(neuralEnabled);
   neuralEnabledRef.current = neuralEnabled;
   const neuralClassifierRef = useRef<NeuralBreathClassifier | null>(null);
@@ -472,12 +486,21 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
     await clf.start();
   }, []);
 
+  const setBreathMeterEnabled = useCallback((on: boolean) => {
+    setBreathMeterEnabledState(on);
+    try {
+      localStorage.setItem(BREATH_METER_KEY, on ? '1' : '0');
+    } catch {
+      // storage optional
+    }
+  }, []);
+
   const setNeuralEnabled = useCallback(
     async (on: boolean) => {
       setNeuralEnabledState(on);
       neuralEnabledRef.current = on;
       if (on) {
-        micProbeRef.current?.setFingerprint(null);
+        micProbeRef.current?.setFingerprint(breathFingerprintRef.current);
         await ensureNeuralStarted();
       } else {
         micProbeRef.current?.setFingerprint(breathFingerprintRef.current);
@@ -607,7 +630,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
         setMicSource(category);
         const nextFingerprint = fingerprintMapRef.current?.[category] ?? null;
         setBreathFingerprint(nextFingerprint);
-        probe.setFingerprint(neuralEnabledRef.current ? null : nextFingerprint);
+        probe.setFingerprint(nextFingerprint);
         setMicActive(true);
       } catch {
         setMicActive(false);
@@ -691,9 +714,7 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
     saveFingerprintProfile(profile);
     fingerprintMapRef.current = { ...(fingerprintMapRef.current ?? {}), [profile.micCategory]: profile };
     setBreathFingerprint(profile);
-    if (!neuralEnabledRef.current) {
-      micProbeRef.current?.setFingerprint(profile);
-    }
+    micProbeRef.current?.setFingerprint(profile);
   }, []);
 
   const clearBreathFingerprint = useCallback(() => {
@@ -767,6 +788,8 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       neuralError,
       neuralTopLabel,
       setNeuralEnabled,
+      breathMeterEnabled,
+      setBreathMeterEnabled,
       entropy,
       activeEntropySources,
       subscribeHrPackets,
@@ -813,6 +836,8 @@ export function SensorsProvider({ children }: { children: ReactNode }) {
       neuralError,
       neuralTopLabel,
       setNeuralEnabled,
+      breathMeterEnabled,
+      setBreathMeterEnabled,
       entropy,
       activeEntropySources,
       subscribeHrPackets,

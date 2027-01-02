@@ -25,6 +25,7 @@ import type {
 } from '../pacer';
 import type { Pose } from '../data';
 import { applyFigureFlag, figureRenderer, poses, preloadRigData, rigBridgeIds } from '../data';
+import { BreathMeter } from '../components/BreathMeter';
 import { useStudioChrome } from '../components/StudioChromeContext';
 import { useActivitySettings } from '../components/ActivitySettingsContext';
 import { applySaneDefaultsMigration, resolveAutoPace } from '../prefs/saneDefaults';
@@ -1119,6 +1120,7 @@ export function Practice() {
           document.body,
         )}
 
+      <BreathMeter active={inSession && sensors.micActive} />
       {dataRouter && <ClassNavigationGuard active={inSession} onLeave={checkOut} />}
     </div>
   );

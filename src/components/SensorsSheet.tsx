@@ -194,6 +194,18 @@ export function SensorsSheet({ advancedOpen: advancedOpenProp }: SensorsSheetPro
         {advancedOpen && (
           <div className="sh-advanced-body">
             <div className="sh-section">
+              <span className="sh-label">Breath meter</span>
+              <div className="sh-pills">
+                <button
+                  type="button"
+                  aria-pressed={sensors.breathMeterEnabled}
+                  onClick={() => sensors.setBreathMeterEnabled(!sensors.breathMeterEnabled)}
+                >
+                  {sensors.breathMeterEnabled ? 'Show Breath Meter On' : 'Show Breath Meter Off'}
+                </button>
+              </div>
+            </div>
+            <div className="sh-section">
               <span className="sh-label">Audio mixer</span>
               <div className="sh-pills">
                 <button
