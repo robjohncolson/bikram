@@ -12,7 +12,6 @@ import {
   padVoicesForBreath,
   resetChordWalkForTests,
   voiceLeadDistance,
-  voiceLeadPad,
 } from './chordEngine';
 import { hzToMidi, midiToHz } from './harmony';
 
@@ -104,7 +103,7 @@ describe('procedural Ujjayi chord engine', () => {
     expect(c.pitchClasses.includes(0) && ab.pitchClasses.includes(0)).toBe(true);
   });
 
-  it('chooses the pad voicing with minimum semitone movement inside 130–440 Hz', () => {
+  it('keeps pad voices on chord tones inside 130–440 Hz', () => {
     const first = padVoicesForBreath(0);
     expect(first.length).toBeGreaterThanOrEqual(4);
     for (const hz of first) {
@@ -114,32 +113,72 @@ describe('procedural Ujjayi chord engine', () => {
 
     const walk = chordWalkSnapshot(24);
     for (let slot = 1; slot < walk.length; slot++) {
-      const prev = padVoicesForBreath((slot - 1) * CHORD_HOLD_BREATHS);
       const next = padVoicesForBreath(slot * CHORD_HOLD_BREATHS);
-      const chosen = voiceLeadDistance(prev, next);
-      expect(chosen).toBe(voiceLeadDistance(prev, voiceLeadPad(prev, walk[slot])));
-
-      const naive = walk[slot].pitchClasses.slice(0, prev.length).map((tone, i) => {
-        const target = hzToMidi(prev[Math.min(i, prev.length - 1)]) + 7;
-        let best = midiToHz(Math.round(hzToMidi(PAD_VOICE_MIN_HZ)));
-        let bestDist = Infinity;
-        for (let midi = Math.ceil(hzToMidi(PAD_VOICE_MIN_HZ)); midi <= Math.floor(hzToMidi(PAD_VOICE_MAX_HZ)); midi++) {
-          if (pc(midi) !== pc(tone)) continue;
-          const dist = Math.abs(midi - target);
-          if (dist < bestDist) {
-            best = midiToHz(midi);
-            bestDist = dist;
-          }
-        }
-        return best;
-      });
-      expect(chosen).toBeLessThanOrEqual(voiceLeadDistance(prev, naive) + 1e-6);
-
       for (const hz of next) {
         expect(hz).toBeGreaterThanOrEqual(PAD_VOICE_MIN_HZ - 0.05);
         expect(hz).toBeLessThanOrEqual(PAD_VOICE_MAX_HZ + 0.05);
+        const midi = Math.round(hzToMidi(hz));
+        expect(walk[slot].pitchClasses).toContain(pc(midi));
       }
-      expect(chosen).toBeLessThan(28);
     }
+  });
+
+  it('steps the soprano through 40+ chord changes while inner voices stay close', () => {
+    const slots = 48;
+    const walk = chordWalkSnapshot(slots);
+    expect(walk.length - 1).toBeGreaterThanOrEqual(40);
+
+    const tops: number[] = [];
+    let repeats = 0;
+    let singable = 0;
+    let rises = 0;
+    let falls = 0;
+    let innerTotal = 0;
+
+    for (let slot = 0; slot < walk.length; slot++) {
+      const voices = padVoicesForBreath(slot * CHORD_HOLD_BREATHS)
+        .map((hz) => Math.round(hzToMidi(hz)))
+        .sort((a, b) => a - b);
+      expect(voices.length).toBeGreaterThanOrEqual(4);
+      for (const midi of voices) {
+        expect(walk[slot].pitchClasses).toContain(pc(midi));
+        expect(midiToHz(midi)).toBeGreaterThanOrEqual(PAD_VOICE_MIN_HZ - 0.05);
+        expect(midiToHz(midi)).toBeLessThanOrEqual(PAD_VOICE_MAX_HZ + 0.05);
+      }
+      const top = voices[voices.length - 1];
+      expect(top).toBeGreaterThanOrEqual(62);
+      expect(top).toBeLessThanOrEqual(69);
+      tops.push(top);
+
+      if (slot === 0) continue;
+      const prev = padVoicesForBreath((slot - 1) * CHORD_HOLD_BREATHS)
+        .map((hz) => Math.round(hzToMidi(hz)))
+        .sort((a, b) => a - b);
+      const step = Math.abs(top - prev[prev.length - 1]);
+      if (step === 0) repeats += 1;
+      if (step >= 1 && step <= 5) singable += 1;
+      if (top > prev[prev.length - 1]) rises += 1;
+      if (top < prev[prev.length - 1]) falls += 1;
+      innerTotal += voiceLeadDistance(
+        prev.slice(0, -1).map((midi) => midiToHz(midi)),
+        voices.slice(0, -1).map((midi) => midiToHz(midi)),
+      );
+      expect(step).toBeLessThanOrEqual(7);
+    }
+
+    const transitions = walk.length - 1;
+    expect(repeats / transitions).toBeLessThan(0.22);
+    expect(singable / transitions).toBeGreaterThan(0.7);
+    expect(rises).toBeGreaterThan(6);
+    expect(falls).toBeGreaterThan(6);
+    expect(innerTotal / transitions).toBeLessThan(14);
+
+    let directionChanges = 0;
+    for (let i = 2; i < tops.length; i++) {
+      const prevDir = Math.sign(tops[i - 1] - tops[i - 2]);
+      const dir = Math.sign(tops[i] - tops[i - 1]);
+      if (prevDir !== 0 && dir !== 0 && prevDir !== dir) directionChanges += 1;
+    }
+    expect(directionChanges).toBeGreaterThanOrEqual(4);
   });
 });

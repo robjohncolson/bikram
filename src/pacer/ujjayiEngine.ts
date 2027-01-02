@@ -30,6 +30,17 @@ import {
   starPluckFor,
 } from './ujjayiOrchestra';
 import type { WalkBeatsPerBreath } from './walkPace';
+import {
+  SIDECHAIN_MUTE_RELEASE_SEC,
+  SIDECHAIN_REST_GAIN,
+  planSidechainDuck,
+  sidechainReleaseCurve,
+  type SidechainDuckEvent,
+  type SidechainHitKind,
+} from './sidechainPump';
+
+/** +2.0 dB soprano lift, inside the requested 1.5–2.5 dB spotlight. */
+export const PAD_SOPRANO_LIFT = 10 ** (2 / 20);
 
 export const SIGNATURE_SOUNDSCAPE_ID = 'lush-procedural';
 
@@ -93,10 +104,15 @@ export function createUjjayiEngine(
   let master: GainNode | null = null;
   let drumBus: GainNode | null = null;
   let orchestraBus: GainNode | null = null;
+  let padBus: GainNode | null = null;
+  let bassBus: GainNode | null = null;
   let breathBus: GainNode | null = null;
   let vocalBus: GainNode | null = null;
+  let sidechainDuckGain: GainNode | null = null;
   let stageFilter: BiquadFilterNode | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let sidechainEvents: SidechainDuckEvent[] = [];
+  let sidechainReleased = true;
 
   let smoothedBpm: number | null = null;
   let beatIndex = 0;
@@ -167,8 +183,12 @@ export function createUjjayiEngine(
     master.gain.value = 0.0001;
     drumBus = ctx.createGain();
     orchestraBus = ctx.createGain();
+    padBus = ctx.createGain();
+    bassBus = ctx.createGain();
     breathBus = ctx.createGain();
     vocalBus = ctx.createGain();
+    sidechainDuckGain = ctx.createGain();
+    sidechainDuckGain.gain.value = SIDECHAIN_REST_GAIN;
 
     const vocalHigh = ctx.createBiquadFilter();
     vocalHigh.type = 'highpass';
@@ -179,6 +199,9 @@ export function createUjjayiEngine(
 
     drumBus.connect(eqLow);
     orchestraBus.connect(eqLow);
+    padBus.connect(sidechainDuckGain);
+    bassBus.connect(sidechainDuckGain);
+    sidechainDuckGain.connect(eqLow);
     breathBus.connect(eqLow);
     vocalBus.connect(vocalHigh);
     vocalHigh.connect(vocalLow);
@@ -200,9 +223,49 @@ export function createUjjayiEngine(
     delayLp.connect(delayFb);
     delayFb.connect(delayR);
     delayR.connect(delayL);
-    delayL.connect(vocalBus);
-    delayR.connect(vocalBus);
+    delayL.connect(sidechainDuckGain);
+    delayR.connect(sidechainDuckGain);
     return true;
+  }
+
+  function releaseSidechain(when: number) {
+    if (!ctx || !sidechainDuckGain) return;
+    sidechainDuckGain.gain.cancelScheduledValues(when);
+    sidechainDuckGain.gain.setTargetAtTime(SIDECHAIN_REST_GAIN, when, SIDECHAIN_MUTE_RELEASE_SEC);
+    sidechainEvents = [];
+    sidechainReleased = true;
+  }
+
+  function triggerSidechain(when: number, kind: SidechainHitKind) {
+    if (!ctx || !sidechainDuckGain || !current.mixer.drumsOn || current.paused) return;
+    const planned = planSidechainDuck(
+      when,
+      current.stage,
+      kind,
+      smoothedBpm ?? 72,
+      sidechainEvents,
+      true,
+    );
+    if (!planned) return;
+    const param = sidechainDuckGain.gain;
+    param.cancelScheduledValues(when);
+    param.setValueAtTime(Math.max(0.0001, planned.fromGain), when);
+    param.linearRampToValueAtTime(planned.depth, when + planned.attackSec);
+    try {
+      param.setValueCurveAtTime(
+        sidechainReleaseCurve(planned.depth),
+        when + planned.attackSec,
+        planned.recoverySec,
+      );
+    } catch {
+      param.exponentialRampToValueAtTime(
+        SIDECHAIN_REST_GAIN,
+        when + planned.attackSec + planned.recoverySec,
+      );
+    }
+    sidechainEvents.push(planned);
+    if (sidechainEvents.length > 12) sidechainEvents.shift();
+    sidechainReleased = false;
   }
 
   function setBus(bus: GainNode | null, on: boolean, volume: number) {
@@ -317,6 +380,7 @@ export function createUjjayiEngine(
         DRUM_KICK_LOWPASS_HZ,
         0.22,
       );
+      triggerSidechain(when, 'kick');
     } else if (hit.kind === 'dub') {
       playKickSweep(
         when,
@@ -327,6 +391,7 @@ export function createUjjayiEngine(
         DRUM_DUB_LOWPASS_HZ,
         0.14,
       );
+      triggerSidechain(when, 'dub');
     } else if (hit.kind === 'rim') playRim(when, hit.velocity, false);
     else if (hit.kind === 'ghost') playRim(when, hit.velocity, true);
     else if (hit.kind === 'hat') playNoiseHit(when, hit.velocity, 6400, 0.12, 0.035);
@@ -386,7 +451,7 @@ export function createUjjayiEngine(
   }
 
   function playBass(when: number, freqHz: number) {
-    if (!ctx || !orchestraBus) return;
+    if (!ctx || !bassBus) return;
     const osc = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();
@@ -399,31 +464,46 @@ export function createUjjayiEngine(
     gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.42);
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(orchestraBus);
+    gain.connect(bassBus);
     osc.start(when);
     osc.stop(when + 0.46);
   }
 
-  function playPad(when: number, freqs: readonly number[], dur: number, warm: boolean) {
-    if (!ctx || !orchestraBus) return;
+  function playPadVoice(
+    when: number,
+    freq: number,
+    dur: number,
+    cutoffHz: number,
+    peak: number,
+  ) {
+    if (!ctx || !padBus) return;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(warm ? 720 : 900, when);
+    filter.frequency.setValueAtTime(cutoffHz, when);
     const gain = ctx.createGain();
-    const peak = warm ? 0.068 : 0.05;
     gain.gain.setValueAtTime(0.0001, when);
     gain.gain.exponentialRampToValueAtTime(peak, when + 0.4);
     gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(Math.max(PAD_VOICE_MIN_HZ, Math.min(PAD_VOICE_MAX_HZ, freq)), when);
+    osc.connect(filter);
     filter.connect(gain);
-    gain.connect(orchestraBus);
-    for (const freq of freqs) {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(Math.max(PAD_VOICE_MIN_HZ, Math.min(PAD_VOICE_MAX_HZ, freq)), when);
-      osc.connect(filter);
-      osc.start(when);
-      osc.stop(when + dur + 0.05);
+    gain.connect(padBus);
+    osc.start(when);
+    osc.stop(when + dur + 0.05);
+  }
+
+  function playPad(when: number, freqs: readonly number[], dur: number, warm: boolean) {
+    if (!ctx || !padBus || freqs.length === 0) return;
+    const ranked = [...freqs].sort((a, b) => a - b);
+    const top = ranked[ranked.length - 1];
+    const peak = warm ? 0.068 : 0.05;
+    const cutoff = warm ? 720 : 900;
+    for (const freq of ranked.slice(0, -1)) {
+      playPadVoice(when, freq, dur, cutoff, peak);
     }
+    playPadVoice(when, top, dur, warm ? 980 : 1240, peak * PAD_SOPRANO_LIFT);
   }
 
   function playChop(when: number, freqHz: number, vowel: number, pan: number) {
@@ -531,8 +611,13 @@ export function createUjjayiEngine(
     master.gain.setTargetAtTime(0.9, ctx.currentTime, 0.08);
     setBus(drumBus, current.mixer.drumsOn && !current.paused, current.mixer.drums);
     setBus(orchestraBus, current.mixer.orchestraOn, current.mixer.orchestra);
+    setBus(padBus, current.mixer.orchestraOn, current.mixer.orchestra);
+    setBus(bassBus, current.mixer.orchestraOn, current.mixer.orchestra);
     setBus(breathBus, current.mixer.breathOn && !current.paused, current.mixer.breath);
     setBus(vocalBus, !current.paused, 0.72);
+    if ((!current.mixer.drumsOn || current.paused || current.breakdown) && !sidechainReleased) {
+      releaseSidechain(ctx.currentTime);
+    }
     setBreakdown(current.paused || current.breakdown);
     if (!running) {
       running = true;
@@ -557,9 +642,14 @@ export function createUjjayiEngine(
       if (ctx) {
         setBus(drumBus, state.mixer.drumsOn && !state.paused, state.mixer.drums);
         setBus(orchestraBus, state.mixer.orchestraOn, state.mixer.orchestra);
+        setBus(padBus, state.mixer.orchestraOn, state.mixer.orchestra);
+        setBus(bassBus, state.mixer.orchestraOn, state.mixer.orchestra);
         setBus(breathBus, state.mixer.breathOn && !state.paused, state.mixer.breath);
         setBus(vocalBus, !state.paused && state.stage >= 3, 0.72);
         setBreakdown(state.paused || state.breakdown);
+        if ((!state.mixer.drumsOn || state.paused || state.breakdown) && !sidechainReleased) {
+          releaseSidechain(ctx.currentTime);
+        }
       }
     },
 
@@ -637,6 +727,15 @@ export function createUjjayiEngine(
       if (ctx) void ctx.close().catch(() => {});
       ctx = null;
       master = null;
+      drumBus = null;
+      orchestraBus = null;
+      padBus = null;
+      bassBus = null;
+      breathBus = null;
+      vocalBus = null;
+      sidechainDuckGain = null;
+      sidechainEvents = [];
+      sidechainReleased = true;
     },
   };
 }
